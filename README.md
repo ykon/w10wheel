@@ -13,6 +13,8 @@ Enable the Windows option to scroll inactive windows when hovering over them.
 1. Download `W10Wheel-<version>-x64.zip` from [Releases](https://github.com/ykon/w10wheel/releases). `W10Wheel-<version>-x64.zip.sha256` has its SHA-256 hash.
 2. Extract it to any folder and run `W10Wheel.exe`. Keep `W10Wheel.exe` together with the `app` and `runtime` folders next to it: it cannot be moved alone.
 
+At the exit of the first run, W10Wheel writes `app\W10Wheel-<version>.jsa` (about 17 MB): the classes it loads at startup, so that the next starts are faster (Java's class data sharing). It is not written if the folder is not writable (e.g. in Program Files, not as administrator), and can be deleted at any time.
+
 `W10Wheel.exe` is not code-signed, so Windows SmartScreen may show "Windows protected your PC" when you run it for the first time.
 If you downloaded it from the Releases page above, click "More info" and then "Run anyway".
 ## Upgrading from 2.7

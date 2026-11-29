@@ -101,6 +101,31 @@ if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
+# W10Wheel runs JNA: the same option for the CDS archive of the JDK below (or else the JVM disables
+# a part of the archive at startup: "Mismatched values for property jdk.module.enable.native.access")
+$nativeAccess = '--enable-native-access=ALL-UNNAMED'
+
+# The runtime, as jpackage would make it (its default jlink options), with the CDS archive of the
+# JDK's classes (bin\server\classes.jsa): they are not loaded and verified again at every startup.
+# The archive is made with bin\java.exe, so the commands are removed after it (as
+# --strip-native-commands does). Not jlink --generate-cds-archive: without the option above.
+$runtimeDir = Join-Path $jpackageDir "runtime"
+if (Test-Path $runtimeDir) { Remove-Item -Recurse -Force $runtimeDir }
+$jlinkExe = Join-Path $JavaHome "bin\jlink.exe"
+& $jlinkExe --add-modules "java.base,java.desktop,java.logging,jdk.unsupported" `
+    --strip-debug --no-man-pages --no-header-files --output $runtimeDir
+if ($LASTEXITCODE -ne 0) {
+    throw "jlink failed with exit code $LASTEXITCODE"
+}
+& (Join-Path $runtimeDir "bin\java.exe") -Xshare:dump $nativeAccess
+if ($LASTEXITCODE -ne 0) {
+    throw "CDS archive dump failed with exit code $LASTEXITCODE"
+}
+Remove-Item -Force (Join-Path $runtimeDir "bin\*.exe")
+if (-not (Test-Path (Join-Path $runtimeDir "bin\server\classes.jsa"))) {
+    throw "CDS archive not found in the runtime: $runtimeDir\bin\server\classes.jsa"
+}
+
 $jpackageArgs = @(
     "--type", "app-image",
     "--name", "W10Wheel",
@@ -112,8 +137,14 @@ $jpackageArgs = @(
     "--main-jar", $mainJar,
     "--main-class", "hooktest.W10Wheel",
     "--icon", (Join-Path $RepoRoot "icon\AppIcon.ico"),
-    "--add-modules", "java.base,java.desktop,java.logging,jdk.unsupported",
-    "--java-options", '--enable-native-access=ALL-UNNAMED',
+    "--runtime-image", $runtimeDir,
+    "--java-options", $nativeAccess,
+    # The classes of W10Wheel and its libraries: archived at the exit of the first run, in the app
+    # folder. Without it if the folder is not writable. The JVM does not make it again when a JAR has
+    # changed (it runs without it): named by the version, a new version extracted over an old one
+    # makes its own.
+    "--java-options", '-XX:+AutoCreateSharedArchive',
+    "--java-options", ('-XX:SharedArchiveFile=$APPDIR\W10Wheel-' + $displayVersion + '.jsa'),
     "--dest", $outputDir
 )
 
