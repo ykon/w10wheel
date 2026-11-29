@@ -377,8 +377,17 @@ object Windows {
 
     // Called by the mouse hook before handling a button down or up that is not dropped: a physical
     // down starts a new press
+    // A button still held by direct remapping has had its up missed (e.g. Windows skipped the hook):
+    // the button sent for it is released now, before the triggers, which may take this down
+    // (applyDirectRemap would not see it, e.g. the scroll trigger pressed out of an excluded
+    // program).
     def handlingButton(button: Int, isDown: Boolean, info: HookInfo): Unit = {
         if (isDown && !isInjected(info)) {
+            unpackDirect(remappedDirect.getAndSet(button, -1)).foreach { case (oldId, oldTarget) =>
+                logger.debug("handlingButton: a remapped down whose up was missed")
+                presses(button).queueRelease(oldId, true)
+                sendRemapUp(button, oldId, oldTarget, info.pt)
+            }
             val p = presses(button)
             lastPressId = lastPressId % (PRESS_ID_MASK - 1) + 1
             p.id = lastPressId
@@ -445,6 +454,15 @@ object Windows {
             p.downSuppressed = false
     }
 
+    // Whether the physical up of the button's press has no down of its own in the application: its
+    // physical down was suppressed, and no down of this button was resent for it (a down sent as
+    // another button for it is not: e.g. a remapped down sent late, after the mapping was turned
+    // off, is released by the up queued for it)
+    private def hasNoDownPassed(button: Int, info: HookInfo): Boolean = {
+        val p = presses(button)
+        !isInjected(info) && p.downSuppressed && !(p.downPassedId == p.id && p.downPassedButton == button)
+    }
+
     // Called by the mouse hook when a button up is about to be passed on (by the handlers, or in
     // Pass Mode): true to suppress it instead. If the physical down of its press was suppressed
     // and no down resent alone for it reached the application, the application has the button
@@ -457,7 +475,7 @@ object Windows {
             false
         else {
             val p = presses(button)
-            if (!isInjected(info) && p.downSuppressed && p.downPassedId != p.id) {
+            if (hasNoDownPassed(button, info)) {
                 logger.debug("dropLoneUp: an up whose down did not reach the application")
                 p.upPassed = true
                 true
@@ -478,12 +496,7 @@ object Windows {
             case X2Up(_) => 4
             case _ => throw new IllegalArgumentException(s"Not an up: ${up.name}")
         }
-        if (remappedDirect.get(button) >= 0)
-            false
-        else {
-            val p = presses(button)
-            !isInjected(up.info) && p.downSuppressed && p.downPassedId != p.id
-        }
+        remappedDirect.get(button) < 0 && hasNoDownPassed(button, up.info)
     }
 
     // dropLoneUp for a left or right up (on the hook thread)
@@ -680,11 +693,7 @@ object Windows {
             }
         }
         else {
-            // A down whose up was missed: its button sent is released first
-            unpackDirect(remappedDirect.getAndSet(button, -1)).foreach { case (oldId, oldTarget) =>
-                presses(button).queueRelease(oldId, true)
-                sendRemapUp(button, oldId, oldTarget, info.pt)
-            }
+            // (A remapped down whose up was missed has been released by handlingButton)
             if (ctx.isPassMode || !Remap.isActive)
                 passOriginal()
             else Remap.getTarget(button) match {

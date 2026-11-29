@@ -710,6 +710,74 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(delayed.map(receive), List(Pass, Pass))
     }
 
+    test("a button held by direct remapping whose up was missed is released by its next down, also a trigger's") {
+        // X1 is the trigger and sent as Left: over an excluded program it is remapped (Left down),
+        // its up missed; pressed again over another program, it starts the scroll, and Left is
+        // released then
+        reset(DataID.X1, DataID.None)
+        exclude()
+        addExcludedPoint(100, 100)
+        setRemap(true, 3 -> Target.Button(0))
+        assertEquals(down(X1, 100, 100, 100), Suppress)
+        val lDown = sentInputs(1)
+        assertEquals(buttonsOf(lDown), List((Left, true)))
+        receiveAll(lDown)
+
+        assertEquals(down(X1, 10, 10, 300), Suppress)
+        scrolling()
+        val released = sentInputs(1)
+        assertEquals(buttonsOf(released), List((Left, false)))
+        receiveAll(released)
+        assertEquals(up(X1, 10, 10, 900), Suppress)
+        notScrolling()
+        assert(noneSent(50))
+    }
+
+    test("the LR trigger's down resent as another button is released on inputLost after a later resend failed") {
+        // Left sent as Middle: the first resent Middle down passed, the Left up missed; the next
+        // press's resent Middle down cannot be sent. inputLost still releases the first Middle.
+        reset(DataID.LR, DataID.None)
+        setRemap(true, 0 -> Target.Button(2), 2 -> Target.Button(0))
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        waitTimesOut()
+        val first = sentInputs(1)
+        assertEquals(buttonsOf(first), List((Middle, true)))
+        receiveAll(first)
+
+        setFailSendInput(input => buttonOfInput(input) == Some((Middle, true)))
+        assertEquals(down(Left, 10, 10, 1000), Suppress)
+        waitTimesOut()
+        assert(noneSent(50))
+        setFailSendInput(_ => false)
+
+        Context.inputLost()
+        val released = sentInputs(1)
+        assertEquals(buttonsOf(released), List((Middle, false)))
+        receiveAll(released)
+        assert(noneSent(50))
+    }
+
+    test("remapping turned off while a remapped down is queued: the physical up does not pass alone") {
+        // Right sent as Middle, its Middle down still queued when remapping is turned off: Middle
+        // is released after it, and the physical Right up released between them is dropped (an up
+        // whose down did not reach the application, e.g. a context menu)
+        reset(DataID.None, DataID.None)
+        setRemap(true, 1 -> Target.Button(2), 2 -> Target.Button(1))
+        holdSender()
+        assertEquals(down(Right, 10, 10, 100), Suppress)
+        setRemap(false)
+        releaseSender()
+        val sent = sentInputs(2)
+        assertEquals(buttonsOf(sent), List((Middle, true), (Middle, false)))
+        assertEquals(receive(sent(0)), Pass)
+        assertEquals(up(Right, 10, 10, 150), Suppress)
+        assertEquals(receive(sent(1)), Pass)
+        assert(noneSent(50))
+        // The next press passes as it is
+        assertEquals(down(Right, 10, 10, 200), Pass)
+        assertEquals(up(Right, 10, 10, 250), Pass)
+    }
+
     private def dialog(lang: String, admin: Boolean): RemapDialog =
         new RemapDialog(Locale.convLang(lang, _), Locale.convRemapTarget(lang, _), () => admin, _ => (),
                         () => false, () => ())

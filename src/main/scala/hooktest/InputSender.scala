@@ -66,12 +66,36 @@ object InputSender {
     // left pressed. Written under sendLock.
     @volatile private var unsent: Vector[INPUT] = Vector.empty
 
+    // The latest presses of a button, in their order: the oldest forgotten past MAX_PRESSES (more
+    // than a sender held back that long could have queued)
+    private final class Presses {
+        private val ids = scala.collection.mutable.LinkedHashSet.empty[Int]
+
+        def contains(id: Int): Boolean = ids.contains(id)
+
+        def add(id: Int): Unit = {
+            ids -= id
+            ids += id
+            while (ids.size > MAX_PRESSES)
+                ids -= ids.head
+        }
+
+        def remove(id: Int): Boolean = ids.remove(id)
+    }
+
+    private val MAX_PRESSES = 16
+
     // The physical presses of the buttons (the IDs given by the hook, see Windows.pressIdOf), by
     // physical button (0..4): a down resent alone or remapped and its up are matched by them. Under
     // sendLock:
-    private val sentPress = Array.fill(Remap.BUTTON_COUNT)(0)      // the down sent alone and not released (0: none)
-    private val handledPress = Array.fill(Remap.BUTTON_COUNT)(0)   // the last down sent alone or dropped
-    private val earlyRelease: Array[Option[Batch]] = Array.fill(Remap.BUTTON_COUNT)(None) // an up queued before its down was handled
+    // - the downs sent alone and not released yet. Several: a press whose up was missed (e.g. the
+    //   LR trigger's down resent as another button) is still released by the up queued for it later
+    //   (Windows.releaseRemappedDowns), after a later press of the button.
+    private val sentPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)
+    // - the downs sent alone or dropped
+    private val handledPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)
+    // - an up queued before its down was handled
+    private val earlyRelease: Array[Option[Batch]] = Array.fill(Remap.BUTTON_COUNT)(None)
 
     def enqueue(kind: Kind, inputs: Array[INPUT]): Unit =
         enqueue(Context.getPassModeGeneration, kind, inputs)
@@ -129,13 +153,13 @@ object InputSender {
     private def isPassModeSince(generation: Int): Boolean =
         Context.isPassMode || Context.getPassModeGeneration != generation
 
-    private def sendRelease(button: Int, b: Batch): Unit = {
-        sentPress(button) = 0
+    private def sendRelease(button: Int, press: Int, b: Batch): Unit = {
+        sentPresses(button).remove(press)
         sendUps(b.inputs.toSeq)
     }
 
     private def sendDown(b: Batch, button: Int, press: Int): Unit = {
-        handledPress(button) = press
+        handledPresses(button).add(press)
 
         val sent =
             if (unsent.nonEmpty) {
@@ -151,7 +175,7 @@ object InputSender {
                 false
             }
 
-        sentPress(button) = if (sent) press else 0
+        if (sent) sentPresses(button).add(press)
 
         // The up of this press was queued before this down was (see sendNow): send it now, or
         // drop it with its down. An earlier press's up is dropped: its down was handled before.
@@ -160,7 +184,7 @@ object InputSender {
         early.foreach(r => r.kind match {
             case Release(_, p) if p == press && sent =>
                 Thread.sleep(BATCH_INPUT_INTERVAL_MS)
-                sendRelease(button, r)
+                sendRelease(button, press, r)
             case _ =>
                 logger.debug("InputSender: dropped an up (its down was not sent)")
         })
@@ -180,9 +204,9 @@ object InputSender {
             case Down(button, press) =>
                 sendDown(b, button, press)
             case Release(button, press) =>
-                if (press != 0 && sentPress(button) == press)
-                    sendRelease(button, b)
-                else if (press != 0 && press != handledPress(button))
+                if (press != 0 && sentPresses(button).contains(press))
+                    sendRelease(button, press, b)
+                else if (press != 0 && !handledPresses(button).contains(press))
                     // Its down is still queued (the up came first): wait for it. (If it never
                     // comes, the up is dropped when the next down of the button is handled.)
                     earlyRelease(button) = Some(b)
@@ -208,8 +232,8 @@ object InputSender {
     // The hooks are removed (or about to be), and nothing drops the up of a down resent alone that
     // was not sent: it is sent only if that down was, or it would be an up without a down.
     private def upsAtExit(b: Batch): Seq[INPUT] = b.kind match {
-        case Release(button, press) if press != 0 && sentPress(button) == press =>
-            sentPress(button) = 0
+        case Release(button, press) if press != 0 && sentPresses(button).contains(press) =>
+            sentPresses(button).remove(press)
             b.inputs.toSeq
         case _ =>
             logger.debug("InputSender: dropped (closing)")
