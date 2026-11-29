@@ -454,13 +454,17 @@ object Windows {
             p.downSuppressed = false
     }
 
-    // Whether the physical up of the button's press has no down of its own in the application: its
-    // physical down was suppressed, and no down of this button was resent for it (a down sent as
-    // another button for it is not: e.g. a remapped down sent late, after the mapping was turned
-    // off, is released by the up queued for it)
+    // Whether the physical up of the button's press has no down in the application to release: its
+    // physical down was suppressed, and no down was resent for it, or one sent as another button
+    // whose up is queued already (e.g. a remapped down sent late, after the mapping was turned off:
+    // the up queued releases it, the physical up would pass alone). A down sent as another button
+    // whose up is not queued is still held: the physical up releases it (applyDirectRemap), also
+    // after ending the LR trigger's wait of the other button.
     private def hasNoDownPassed(button: Int, info: HookInfo): Boolean = {
         val p = presses(button)
-        !isInjected(info) && p.downSuppressed && !(p.downPassedId == p.id && p.downPassedButton == button)
+        def downPassed =
+            p.downPassedId == p.id && (p.downPassedButton == button || !p.isReleaseQueued(p.id))
+        !isInjected(info) && p.downSuppressed && !downPassed
     }
 
     // Called by the mouse hook when a button up is about to be passed on (by the handlers, or in
