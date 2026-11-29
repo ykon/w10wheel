@@ -46,6 +46,9 @@ object Harness {
     @volatile var rawInputFails = false
     private val sent = new ConcurrentLinkedQueue[INPUT]()
 
+    // The inputs SendInput fails to send (setFailSendInput)
+    @volatile private var failSendInput: INPUT => Boolean = _ => false
+
     // The sender held (holdSender): SendInput waits, as when it is slow or busy
     @volatile private var senderGate = new CountDownLatch(0)
 
@@ -61,9 +64,13 @@ object Harness {
     private def installHost(): Unit = {
         Host.sendInput = input => {
             senderGate.await()
-            sent.add(input)
-            appLog.add(scala.util.Right(input))
-            true
+            if (failSendInput(input))
+                false
+            else {
+                sent.add(input)
+                appLog.add(scala.util.Right(input))
+                true
+            }
         }
         Host.getAsyncKeyState = vk => if (keysDown.contains(vk)) 0x8000.toShort else 0.toShort
         Host.setSystemCursor = (_, _) => ()
@@ -85,6 +92,8 @@ object Harness {
         Host.rootWindow = hWnd => hWnd
         Host.processIdOfWindow = hWnd => Pointer.nativeValue(hWnd.getPointer).toInt
         Host.fullPathOfProcess = pid => Some(if (pid == EXCLUDED_WINDOW) EXCLUDED_PROGRAM else OTHER_PROGRAM)
+        // As administrator: remapping works (setAdmin)
+        Host.isAdmin = () => true
         // No box waiting for a click (e.g. a load of a file a test locks): the message is logged
         Dialog.showErrorMessage = (_, _) => ()
     }
@@ -113,6 +122,8 @@ object Harness {
         // Before any test changes a setting: the defaults (Reset to defaults) are those of a start
         Context.ForTests.saveDefaults()
         installHost()
+        // No hook thread runs the tasks: Apply of the mapping on the test's thread
+        Remap.ForTests.applyOnCallingThread()
     }
 
     def setKeyDown(vk: Int, down: Boolean): Unit =
@@ -148,12 +159,21 @@ object Harness {
 
     def isScrolling: Boolean = Context.isScrollMode
 
+    def setAdmin(b: Boolean): Unit = Host.isAdmin = () => b
+    def setPassMode(b: Boolean): Unit = Context.ForTests.setPassMode(b)
+    def setFailSendInput(f: INPUT => Boolean): Unit = failSendInput = f
+
     // The settings and the state as at a start (the given mouse trigger, keyboard trigger and
     // locktime), the desktop as the fake one is at first. Waits for the sender to send what an
     // earlier test queued.
     def reset(trigger: String, targetVK: String): Unit = {
         initialized
         releaseSender()
+        failSendInput = _ => false
+        setPassMode(false)
+        Host.isAdmin = () => true
+        // No mapping, as at a start (inputLost then releases what an earlier test held)
+        Remap.ForTests.reset()
         Context.inputLost()
         takeSent(Int.MaxValue, 50)
         appLog.clear()
@@ -240,6 +260,9 @@ object Harness {
         else if ((flags & MOUSEEVENTF_XUP) != 0) Some((x, false))
         else inputEvents.collectFirst { case (flag, e) if (flags & flag) != 0 => e }
     }
+
+    // An injected event of other software (not W10Wheel's), its message and mouseData
+    def injected(msg: Int, mouseData: Int): Decision = mouse(msg, mouseInfo(10, 10, mouseData, 1, 100, 0))
 
     // The sent input coming back to the hook: its decision (the hook may drop it)
     def receive(input: INPUT): Decision = buttonOfInput(input) match {

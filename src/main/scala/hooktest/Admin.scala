@@ -24,6 +24,8 @@ object Admin {
     val RESTART_ADMIN_ARG = "--restartAdmin"
     // After RESTART_ADMIN_ARG: the settings dialog is opened again (restarted from it)
     val OPEN_SETTINGS_ARG = "--openSettings"
+    // After RESTART_ADMIN_ARG: the remap settings dialog is opened again (restarted from it)
+    val OPEN_REMAP_ARG = "--openRemapSettings"
 
     enum AdminStart {
         case Started
@@ -55,14 +57,15 @@ object Admin {
         appPath.isDefined
 
     // Starts W10Wheel as administrator (UAC) with the properties name (a name has no quotes: see
-    // Context.isValidPropertiesName), and the settings dialog if openSettings. Waits for the answer
-    // to UAC (not on the hook thread: the hooks would wait, and time out).
-    def startAsAdmin(propertiesName: String, openSettings: Boolean): AdminStart = {
+    // Context.isValidPropertiesName), and openArg after RESTART_ADMIN_ARG (the dialog to open again:
+    // OPEN_SETTINGS_ARG, OPEN_REMAP_ARG). Waits for the answer to UAC (not on the hook thread: the
+    // hooks would wait, and time out).
+    def startAsAdmin(propertiesName: String, openArg: Option[String]): AdminStart = {
         appPath match {
             case None => AdminStart.Failed(new IllegalStateException("W10Wheel.exe not found"))
             case Some(path) =>
                 try {
-                    val args = (Seq(RESTART_ADMIN_ARG) ++ (if (openSettings) Seq(OPEN_SETTINGS_ARG) else Nil) ++
+                    val args = (Seq(RESTART_ADMIN_ARG) ++ openArg.toSeq ++
                                 (if (propertiesName == Properties.DEFAULT_DEF) Nil else Seq("\"" + propertiesName + "\""))).mkString(" ")
                     val info = new ShellAPI.SHELLEXECUTEINFO()
                     info.cbSize = info.size()

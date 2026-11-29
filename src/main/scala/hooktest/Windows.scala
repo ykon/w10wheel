@@ -179,27 +179,45 @@ object Windows {
     private def isInjected(info: HookInfo): Boolean =
         (info.flags & 0x3) != 0
 
-    // The kind of a resent input and the ID of the physical press it is for, in the upper half of
-    // dwExtraInfo (resendTag in the lower half): see dropResent. W10Wheel runs as a 64-bit
-    // process only (x64), so dwExtraInfo has 64 bits.
+    // Not the same as resendTag and resendClickTag: the buttons sent for a remapped button (see
+    // applyDirectRemap), passed by the triggers and not remapped again
+    private val remapTag = {
+        var res = createRandomNumber
+        while (res == resendTag || res == resendClickTag)
+            res = createRandomNumber
+        res
+    }
+
+    // The kind of a resent (or remapped) input, the physical button it is for (its source: the
+    // button sent may be another one, Remap), and the ID of the physical press it is for, in the
+    // upper half of dwExtraInfo (resendTag or remapTag in the lower half): see dropResent. W10Wheel
+    // runs as a 64-bit process only (x64), so dwExtraInfo has 64 bits.
     private enum ResendKind(val bits: Long) {
         case Plain extends ResendKind(0)   // passed as is (e.g. a down and up pair)
         case Down extends ResendKind(1)    // a down resent alone (its up comes later)
         case Release extends ResendKind(2) // the up resent for a down resent alone
     }
 
-    private val PRESS_ID_MASK = 0xFFFFFF
+    private val PRESS_ID_MASK = 0xFFFFF
 
-    private def resendExtra(kind: ResendKind, press: Int): Long = {
-        val upper = (kind.bits << 24) | (press & PRESS_ID_MASK).toLong
-        (upper << 32) | resendTag.toLong
+    private def taggedExtra(tag: Int, kind: ResendKind, srcButton: Int, press: Int): Long = {
+        val upper = (kind.bits << 24) | ((srcButton & 0xF).toLong << 20) | (press & PRESS_ID_MASK).toLong
+        (upper << 32) | tag.toLong
     }
 
-    // The kind and press in the upper half of dwExtraInfo (see resendExtra): None for kind bits of
-    // none (not W10Wheel's: passed as the others)
-    private def decodeKind(extra: Long): Option[(ResendKind, Int)] = {
+    private def resendExtra(kind: ResendKind, srcButton: Int, press: Int): Long =
+        taggedExtra(resendTag, kind, srcButton, press)
+
+    private def remapExtra(kind: ResendKind, srcButton: Int, press: Int): Long =
+        taggedExtra(remapTag, kind, srcButton, press)
+
+    // The kind, the source button and the press in the upper half of dwExtraInfo (see taggedExtra):
+    // None for kind bits of none or a source that is not a button (not W10Wheel's: passed as the
+    // others)
+    private def decodeKind(extra: Long): Option[(ResendKind, Int, Int)] = {
         val upper = extra >>> 32
         val press = (upper & PRESS_ID_MASK).toInt
+        val srcButton = ((upper >>> 20) & 0xF).toInt
         // The bits of each kind (ResendKind.bits), matched: not looked up in ResendKind.values (a
         // new array at each call), in the hook
         val kind = (upper >>> 24) match {
@@ -208,22 +226,29 @@ object Windows {
             case 2L => Some(ResendKind.Release)
             case _ => None
         }
-        kind.map(k => (k, press))
+        if (srcButton >= Remap.BUTTON_COUNT) None
+        else kind.map(k => (k, srcButton, press))
     }
 
     // dwExtraInfo is pointer-sized: compare all of it (the tag in the lower half for resends)
     private def isResendInfo(info: HookInfo): Boolean =
         (info.dwExtraInfo.longValue() & 0xFFFFFFFFL) == resendTag.toLong
 
+    private def isRemapInfo(info: HookInfo): Boolean =
+        (info.dwExtraInfo.longValue() & 0xFFFFFFFFL) == remapTag.toLong
+
     def isResendEvent(me: MouseEvent): Boolean =
         isResendInfo(me.info)
+
+    def isRemapEvent(me: MouseEvent): Boolean =
+        isRemapInfo(me.info)
 
     def isResendClickEvent(me: MouseEvent): Boolean =
         me.info.dwExtraInfo.longValue() == resendClickTag.toLong
 
-    // (kind, press) of a resent input
-    private def resendKind(info: HookInfo): Option[(ResendKind, Int)] = {
-        if (isInjected(info) && isResendInfo(info))
+    // (kind, source button, press) of a resent or remapped input
+    private def resendKind(info: HookInfo): Option[(ResendKind, Int, Int)] = {
+        if (isInjected(info) && (isResendInfo(info) || isRemapInfo(info)))
             decodeKind(info.dwExtraInfo.longValue())
         else
             None
@@ -231,8 +256,8 @@ object Windows {
 
     private val NO_PRESS = 0 // the IDs are 1 to PRESS_ID_MASK - 1
 
-    // The latest physical press of a button and the downs resent alone for it (LR trigger), as the
-    // hook sees them: in the order the target application gets the inputs, whenever SendInput
+    // The latest physical press of a button and the downs resent (LR trigger) or remapped for it, as
+    // the hook sees them: in the order the target application gets the inputs, whenever SendInput
     // returns. What reached the application, not what the triggers do with the up
     // (Context.LastFlags).
     private class Press {
@@ -242,56 +267,104 @@ object Windows {
         // The physical up of that press has passed W10Wheel (e.g. in Pass Mode, or after initState
         // reset the flags)
         var upPassed = false
-        // The press whose down (physical, or resent alone) has reached the application, with no up
-        // since (NO_PRESS if none)
+        // The press whose down (physical, resent alone, or remapped) has reached the application,
+        // with no up since (NO_PRESS if none)
         var downPassedId = NO_PRESS
+        // The button (0..4, -1 if none) of that down as it reached the application (another one if
+        // it was remapped)
+        var downPassedButton = -1
         // The physical down of that press did not pass (W10Wheel suppressed it)
         var downSuppressed = false
-        // The presses whose up has been resent (queued, see resendUp) for their down resent alone,
-        // until that up reaches the hook: their down is not dropped if a later press has started
+        // The presses whose up has been queued (see resendUp, applyDirectRemap,
+        // releaseRemappedDowns) for their down resent or remapped, until that up reaches the hook,
+        // with whether it was remapped: their down is not dropped if a later press has started
         // before it is sent (e.g. the sender busy with a click), it is released by that up.
         // Several, in their order: a press can follow before the sender has sent the earlier one's
         // (e.g. slow, while each LR trigger's wait is ended by another button). The oldest are
         // forgotten past MAX_RELEASES_QUEUED (an up that never comes: its down was not sent either,
         // InputSender).
-        // Cleared if a later physical down passes directly to the application, so a stale resent
-        // click cannot break a held press or fire out of order after it.
-        val releasesQueued = scala.collection.mutable.LinkedHashSet.empty[Int]
+        // The resent ones (not remapped) are cleared if a later physical down passes directly to
+        // the application, so a stale resent click cannot break a held press or fire out of order
+        // after it. Under pressLock.
+        val releasesQueued = scala.collection.mutable.LinkedHashMap.empty[Int, Boolean]
+        // The downs resent or remapped as another button (press, the button sent) that have passed
+        // the hook, and whose up has not yet. Under pressLock.
+        val remappedDownsPassed = scala.collection.mutable.LinkedHashMap.empty[Int, Int]
 
-        def queueRelease(id: Int): Unit = {
+        def isReleaseQueued(id: Int): Boolean = pressLock.synchronized {
+            releasesQueued.contains(id)
+        }
+
+        def queueRelease(id: Int, isRemapped: Boolean): Unit = pressLock.synchronized {
             releasesQueued -= id
-            releasesQueued += id
+            releasesQueued += (id -> isRemapped)
             while (releasesQueued.size > MAX_RELEASES_QUEUED)
-                releasesQueued -= releasesQueued.head
+                releasesQueued -= releasesQueued.head._1
         }
     }
 
     // More presses than a sender held back that long could have queued
     private val MAX_RELEASES_QUEUED = 16
 
-    // By button (0: left, 1: right, 2: middle, 3: X1, 4: X2; only left and right are resent alone).
-    // Used on the hook thread only.
-    private val presses = Array.fill(5)(new Press)
+    // The lists of the presses (releasesQueued, remappedDownsPassed): changed on the hook thread, and
+    // at exit (releaseRemappedDowns) by the thread that exits
+    private val pressLock = new Object
+
+    // By button (0: left, 1: right, 2: middle, 3: X1, 4: X2). Used on the hook thread, the lists
+    // under pressLock.
+    private val presses = Array.fill(Remap.BUTTON_COUNT)(new Press)
     private var lastPressId = 0
+
+    // The press and the button sent (packDirect) of the down held by direct remapping
+    // (applyDirectRemap), by physical button: -1 if none
+    private val remappedDirect = new java.util.concurrent.atomic.AtomicIntegerArray(Array.fill(Remap.BUTTON_COUNT)(-1))
+
+    private def packDirect(press: Int, targetButton: Int): Int =
+        (press << 4) | (targetButton & 0xF)
+
+    private def unpackDirect(packed: Int): Option[(Int, Int)] =
+        if (packed < 0) None else Some((packed >>> 4, packed & 0xF))
+
+    // The press and the target of the down resent alone (resendDown), for the left and right buttons:
+    // its up (resendUp, releaseRemappedDowns) releases the same button, even if the mapping changes
+    // while it is held. Written by EventWaiter's thread (resendDown), read by the hook thread.
+    private val NO_RESENT_TARGET = (NO_PRESS, Remap.Target.NoChange)
+    private val resentTargets =
+        new java.util.concurrent.atomic.AtomicReferenceArray[(Int, Remap.Target)](Array.fill(2)(NO_RESENT_TARGET))
+
+    private def clearResentTargetIf(srcButton: Int, expectedId: Int): Unit = {
+        if (srcButton >= 0 && srcButton < resentTargets.length) {
+            val cur = resentTargets.get(srcButton)
+            if (cur._1 == expectedId)
+                resentTargets.compareAndSet(srcButton, cur, NO_RESENT_TARGET)
+        }
+    }
 
     // Called by the mouse hook for a button down or up before it is handled, also in Pass Mode:
     // true to drop it.
-    // - A down resent alone for a press whose physical up has passed (or for an earlier press)
-    //   would leave the button pressed. Not if its up has been resent (releasesQueued): it comes
+    // - A down resent or remapped for a press whose physical up has passed (or for an earlier press)
+    //   would leave the button pressed. Not if its up has been queued (releasesQueued): it comes
     //   after, and the press would be lost.
-    // - The up resent for a down resent alone that did not reach the application (dropped above,
-    //   or not sent) would be an up without a down (e.g. a right up opens a context menu).
-    // The up resent ends its press's wait for its down (releasesQueued), dropped or passed.
+    // - The up queued for a down that did not reach the application (dropped above, or not sent)
+    //   would be an up without a down (e.g. a right up opens a context menu).
+    // The up queued ends its press's wait for its down (releasesQueued), dropped or passed.
     def dropResent(button: Int, isDown: Boolean, info: HookInfo): Boolean = {
-        val p = presses(button)
         resendKind(info) match {
-            case Some((ResendKind.Down, id))
-                    if isDown && (id != p.id || p.upPassed) && !p.releasesQueued.contains(id) =>
-                logger.debug("dropResent: a down after its physical up")
-                true
-            case Some((ResendKind.Release, id)) if !isDown =>
-                p.releasesQueued -= id
-                if (id != p.downPassedId) {
+            case Some((ResendKind.Down, srcButton, id)) if isDown =>
+                val p = presses(srcButton)
+                if ((id != p.id || p.upPassed) && !p.isReleaseQueued(id)) {
+                    logger.debug("dropResent: a down after its physical up")
+                    true
+                }
+                else
+                    false
+            case Some((ResendKind.Release, srcButton, id)) if !isDown =>
+                val p = presses(srcButton)
+                val allow = pressLock.synchronized {
+                    p.releasesQueued -= id
+                    id == p.downPassedId || p.remappedDownsPassed.contains(id)
+                }
+                if (!allow) {
                     logger.debug("dropResent: an up for a down not passed")
                     true
                 }
@@ -323,17 +396,45 @@ object Windows {
         if (passed) {
             if (isDown) {
                 resendKind(info) match {
-                    case Some((ResendKind.Down, id)) => p.downPassedId = id
+                    case Some((ResendKind.Down, srcButton, id)) =>
+                        val src = presses(srcButton)
+                        src.downPassedId = id
+                        src.downPassedButton = button
+                        if (button != srcButton) pressLock.synchronized {
+                            src.remappedDownsPassed -= id
+                            src.remappedDownsPassed += (id -> button)
+                            while (src.remappedDownsPassed.size > MAX_RELEASES_QUEUED)
+                                src.remappedDownsPassed -= src.remappedDownsPassed.head._1
+                        }
                     case _ if !isInjected(info) =>
                         p.downPassedId = p.id
-                        p.releasesQueued.clear()
+                        p.downPassedButton = button
+                        // The remapped ones are kept: their up releases another button
+                        pressLock.synchronized {
+                            p.releasesQueued.filterInPlace((_, isRemapped) => isRemapped)
+                        }
                     case _ => ()
                 }
             }
             else {
-                p.downPassedId = NO_PRESS
-                if (!isInjected(info))
-                    p.upPassed = true
+                resendKind(info) match {
+                    case Some((ResendKind.Release, srcButton, id)) =>
+                        val src = presses(srcButton)
+                        pressLock.synchronized {
+                            src.remappedDownsPassed -= id
+                        }
+                        if (src.downPassedId == id) {
+                            src.downPassedId = NO_PRESS
+                            src.downPassedButton = -1
+                        }
+                    case _ if !isInjected(info) =>
+                        if (p.downPassedButton == button || p.downPassedButton < 0) {
+                            p.downPassedId = NO_PRESS
+                            p.downPassedButton = -1
+                        }
+                        p.upPassed = true
+                    case _ => ()
+                }
             }
         }
 
@@ -350,31 +451,19 @@ object Windows {
     // released (or got a whole click instead): the up alone would be an up without a down (e.g. a
     // right up opens a context menu). The press is ended then: a down resent late for it is
     // dropped (dropResent).
+    // Not for a button held by direct remapping (its up releases the button sent, applyDirectRemap).
     def dropLoneUp(button: Int, info: HookInfo): Boolean = {
-        val p = presses(button)
-        if (!isInjected(info) && p.downSuppressed && p.downPassedId != p.id) {
-            logger.debug("dropLoneUp: an up whose down did not reach the application")
-            p.upPassed = true
-            true
-        }
-        else
+        if (remappedDirect.get(button) >= 0)
             false
-    }
-
-    // The buttons' ups may have been missed (no hook saw them; the physical up reached the
-    // application then): the session was locked or the system suspended (Context.inputLost), or
-    // Windows had removed the mouse hook. The suppressed downs are forgotten, so that the up of a
-    // press made meanwhile (which reached the application too) is not taken for an up without its
-    // down (dropLoneUp). A down resent alone still queued for a press whose up has not been resent
-    // (releasesQueued) is dropped when it comes (as after a passed up, dropResent), or it would
-    // reach the application alone and the button stay pressed (e.g. the LR trigger's wait timed
-    // out, then the up missed); one whose up is queued passes with it (the click is whole). The
-    // press IDs are kept (resent events in flight are still told). On the hook thread.
-    def forgetPresses(): Unit = {
-        for (p <- presses) {
-            p.downSuppressed = false
-            if (!p.releasesQueued.contains(p.id))
+        else {
+            val p = presses(button)
+            if (!isInjected(info) && p.downSuppressed && p.downPassedId != p.id) {
+                logger.debug("dropLoneUp: an up whose down did not reach the application")
                 p.upPassed = true
+                true
+            }
+            else
+                false
         }
     }
 
@@ -389,8 +478,12 @@ object Windows {
             case X2Up(_) => 4
             case _ => throw new IllegalArgumentException(s"Not an up: ${up.name}")
         }
-        val p = presses(button)
-        !isInjected(up.info) && p.downSuppressed && p.downPassedId != p.id
+        if (remappedDirect.get(button) >= 0)
+            false
+        else {
+            val p = presses(button)
+            !isInjected(up.info) && p.downSuppressed && p.downPassedId != p.id
+        }
     }
 
     // dropLoneUp for a left or right up (on the hook thread)
@@ -421,6 +514,189 @@ object Windows {
         val input = createInputArray(1)(0)
         setInput(input, pt, data, flags, time, extra)
         input
+    }
+
+    // A down or an up of a button (0..4)
+    private def createButtonInput(pt: POINT, button: Int, isDown: Boolean, extra: Long): INPUT = {
+        val (data, flags) = button match {
+            case 0 => (0, if (isDown) MOUSEEVENTF_LEFTDOWN else MOUSEEVENTF_LEFTUP)
+            case 1 => (0, if (isDown) MOUSEEVENTF_RIGHTDOWN else MOUSEEVENTF_RIGHTUP)
+            case 2 => (0, if (isDown) MOUSEEVENTF_MIDDLEDOWN else MOUSEEVENTF_MIDDLEUP)
+            case 3 => (XBUTTON1, if (isDown) MOUSEEVENTF_XDOWN else MOUSEEVENTF_XUP)
+            case 4 => (XBUTTON2, if (isDown) MOUSEEVENTF_XDOWN else MOUSEEVENTF_XUP)
+            case _ => throw new IndexOutOfBoundsException(s"button: $button")
+        }
+        createInput(pt, data, flags, 0, extra)
+    }
+
+    // The down of the button sent for a remapped button (srcButton), and its up: matched by the press
+    // (InputSender.Down, Release)
+    private def sendRemapDown(srcButton: Int, press: Int, targetButton: Int, pt: POINT): Unit =
+        InputSender.enqueue(InputSender.Down(srcButton, press),
+            Array(createButtonInput(pt, targetButton, true, remapExtra(ResendKind.Down, srcButton, press))))
+
+    private def sendRemapUp(srcButton: Int, press: Int, targetButton: Int, pt: POINT): Unit =
+        InputSender.enqueue(InputSender.Release(srcButton, press),
+            Array(createButtonInput(pt, targetButton, false, remapExtra(ResendKind.Release, srcButton, press))))
+
+    // The up of a down resent alone as another button (resendDown), sent for srcButton
+    private def sendResentUp(srcButton: Int, press: Int, targetButton: Int, pt: POINT): Unit =
+        InputSender.enqueue(InputSender.Release(srcButton, press),
+            Array(createButtonInput(pt, targetButton, false, resendExtra(ResendKind.Release, srcButton, press))))
+
+    private def cursorPos: POINT = {
+        val pt = new POINT()
+        if (Host.getCursorPos(pt)) pt else new POINT(0, 0)
+    }
+
+    // Releases the buttons sent for remapped buttons that are still held: held by direct remapping,
+    // a down resent as another button that has passed the hook, or one still queued (resendDown).
+    // Their ups are queued (InputSender sends each only if its down was sent). At exit (before the
+    // hooks are removed), and by forgetPresses and resetRemapState (on the hook thread).
+    def releaseRemappedDowns(): Unit = {
+        val pt = cursorPos
+        // (source button, press, button sent, remapped directly)
+        val toRelease = scala.collection.mutable.ArrayBuffer.empty[(Int, Int, Int, Boolean)]
+
+        for (i <- 0 until Remap.BUTTON_COUNT) {
+            unpackDirect(remappedDirect.getAndSet(i, -1)).foreach { case (id, target) =>
+                presses(i).queueRelease(id, true)
+                toRelease += ((i, id, target, true))
+            }
+        }
+
+        pressLock.synchronized {
+            for (i <- 0 until Remap.BUTTON_COUNT) {
+                val p = presses(i)
+                for ((id, target) <- p.remappedDownsPassed.toList if !p.releasesQueued.contains(id)) {
+                    p.queueRelease(id, true)
+                    toRelease += ((i, id, target, false))
+                }
+            }
+        }
+
+        for (i <- 0 until resentTargets.length) {
+            resentTargets.getAndSet(i, NO_RESENT_TARGET) match {
+                case (id, Remap.Target.Button(dst)) if id != NO_PRESS && dst != i =>
+                    val added = pressLock.synchronized {
+                        val p = presses(i)
+                        if (p.releasesQueued.contains(id)) false
+                        else {
+                            p.queueRelease(id, true)
+                            true
+                        }
+                    }
+                    if (added) toRelease += ((i, id, dst, false))
+                case _ => ()
+            }
+        }
+
+        toRelease.foreach { case (src, id, target, direct) =>
+            if (direct) sendRemapUp(src, id, target, pt)
+            else sendResentUp(src, id, target, pt)
+        }
+    }
+
+    // The buttons' ups may have been missed (no hook saw them; the physical up reached the
+    // application then): the session was locked or the system suspended (Context.inputLost), or
+    // Windows had removed the mouse hook. The buttons sent for remapped buttons are released
+    // (releaseRemappedDowns). The suppressed downs are forgotten, so that the up of a press made
+    // meanwhile (which reached the application too) is not taken for an up without its down
+    // (dropLoneUp). A down resent alone still queued for a press whose up has not been resent
+    // (releasesQueued) is dropped when it comes (as after a passed up, dropResent), or it would
+    // reach the application alone and the button stay pressed (e.g. the LR trigger's wait timed
+    // out, then the up missed); one whose up is queued passes with it (the click is whole). The
+    // press IDs are kept (resent events in flight are still told). On the hook thread.
+    def forgetPresses(): Unit = {
+        releaseRemappedDowns()
+        for (i <- 0 until Remap.BUTTON_COUNT) {
+            val p = presses(i)
+            p.downSuppressed = false
+            if (p.downPassedButton == i)
+                p.downPassedButton = -1
+            if (!p.isReleaseQueued(p.id))
+                p.upPassed = true
+        }
+    }
+
+    // The mapping applied, or turned on or off by a trigger change (Remap.resetHeld): the presses
+    // held as remapped are not continued. Their targets are released now, and the physical up of
+    // their button, which comes later, is dropped as an up whose down did not reach the application
+    // (dropLoneUp; the LR trigger's up resent for it is dropped by the sender, its down's release
+    // sent first). Nothing is held as remapped after it, so an inactive mapping passes the buttons as
+    // before remapping existed (Hook.procMouse). On the hook thread.
+    def resetRemapState(): Unit = {
+        val held = Array.tabulate(Remap.BUTTON_COUNT)(i => {
+            val p = presses(i)
+            remappedDirect.get(i) >= 0 ||
+            (p.id != NO_PRESS && p.downPassedId == p.id && p.downPassedButton >= 0 && p.downPassedButton != i) ||
+            // The LR trigger's down resent as another button only (as releaseRemappedDowns): one
+            // resent as it is (not remapped) is kept, its up resent later passes
+            (i < resentTargets.length && p.id != NO_PRESS && (resentTargets.get(i) match {
+                case (id, Remap.Target.Button(dst)) => id == p.id && dst != i
+                case _ => false
+            }))
+        })
+        releaseRemappedDowns()
+        for (i <- 0 until Remap.BUTTON_COUNT if held(i)) {
+            val p = presses(i)
+            p.downSuppressed = true
+            p.downPassedId = NO_PRESS
+            p.downPassedButton = -1
+        }
+    }
+
+    // A button event that is about to pass to the application (after the triggers) while a mapping
+    // is active (Hook.procMouse): the down of a remapped button is replaced with the target's (or
+    // dropped if Disabled), and its up with the target's up. passOriginal: passes the event as it is.
+    // The injected events pass as they are (the buttons of other software, and W10Wheel's own).
+    def applyDirectRemap(button: Int, isDown: Boolean, info: HookInfo, passOriginal: () => LRESULT): LRESULT = {
+        if (isInjected(info))
+            passOriginal()
+        else if (!isDown) {
+            unpackDirect(remappedDirect.getAndSet(button, -1)) match {
+                case Some((id, target)) =>
+                    presses(button).queueRelease(id, true)
+                    sendRemapUp(button, id, target, info.pt)
+                    new LRESULT(1)
+                case None =>
+                    val p = presses(button)
+                    if (p.downPassedId == p.id && p.downPassedButton >= 0 && p.downPassedButton != button &&
+                        !p.isReleaseQueued(p.downPassedId)) {
+                        // The physical up of a down resent as another button (e.g. the LR trigger's
+                        // wait ended in Pass Mode): the button sent is released instead
+                        val id = p.downPassedId
+                        val target = p.downPassedButton
+                        p.queueRelease(id, true)
+                        clearResentTargetIf(button, id)
+                        p.upPassed = true
+                        sendResentUp(button, id, target, info.pt)
+                        new LRESULT(1)
+                    }
+                    else if (dropLoneUp(button, info))
+                        new LRESULT(1)
+                    else
+                        passOriginal()
+            }
+        }
+        else {
+            // A down whose up was missed: its button sent is released first
+            unpackDirect(remappedDirect.getAndSet(button, -1)).foreach { case (oldId, oldTarget) =>
+                presses(button).queueRelease(oldId, true)
+                sendRemapUp(button, oldId, oldTarget, info.pt)
+            }
+            if (ctx.isPassMode || !Remap.isActive)
+                passOriginal()
+            else Remap.getTarget(button) match {
+                case Remap.Target.NoChange => passOriginal()
+                case Remap.Target.Disabled => new LRESULT(1)
+                case Remap.Target.Button(target) =>
+                    val id = presses(button).id
+                    remappedDirect.set(button, packDirect(id, target))
+                    sendRemapDown(button, id, target, info.pt)
+                    new LRESULT(1)
+            }
+        }
     }
 
     // A wheel event of scroll mode (see InputSender.Wheel)
@@ -743,28 +1019,39 @@ object Windows {
         }
     }
 
-    private def createClick(mc: MouseClick) = {
-        val extra = resendClickTag
-        val input = createInputArray(2)
-
-        def set(mouseData: Int, down: Int, up: Int): Unit = {
-            setInput(input(0), mc.info.pt, mouseData, down, 0, extra)
-            setInput(input(1), mc.info.pt, mouseData, up, 0, extra)
-        }
-
-        mc match {
-            case LeftClick(_) => set(0, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
-            case RightClick(_) => set(0, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
-            case MiddleClick(_) => set(0, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP)
-            case X1Click(_) => set(XBUTTON1, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP)
-            case X2Click(_) => set(XBUTTON2, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP)
-        }
-        input
+    private def buttonOfClick(mc: MouseClick): Int = mc match {
+        case LeftClick(_) => 0
+        case RightClick(_) => 1
+        case MiddleClick(_) => 2
+        case X1Click(_) => 3
+        case X2Click(_) => 4
     }
 
+    private def createClickFor(pt: POINT, button: Int, extra: Long): Array[INPUT] =
+        Array(createButtonInput(pt, button, true, extra), createButtonInput(pt, button, false, extra))
+
+    // The button sent for a physical button resent (a click, or a down and up pair): its target
+    // while a mapping is active, None if Disabled. Not in Pass Mode.
+    private def resolveResendButton(physButton: Int): Option[Int] = {
+        if (ctx.isPassMode || !Remap.isActive)
+            Some(physButton)
+        else Remap.getTarget(physButton) match {
+            case Remap.Target.NoChange => Some(physButton)
+            case Remap.Target.Button(dst) => Some(dst)
+            case Remap.Target.Disabled => None
+        }
+    }
+
+    // The click of a physical button (e.g. a drag trigger released without dragging): its target
+    // while a mapping is active
     def resendClick(mc: MouseClick): Unit = {
-        InputSender.enqueue(InputSender.Click, createClick(mc))
+        resolveResendButton(buttonOfClick(mc)).foreach(dst =>
+            InputSender.enqueue(InputSender.Click, createClickFor(mc.info.pt, dst, resendClickTag.toLong)))
     }
+
+    // Send MiddleClick: a middle click of its own, never remapped
+    def sendMiddleClick(info: HookInfo): Unit =
+        InputSender.enqueue(InputSender.Click, createClickFor(info.pt, 2, resendClickTag.toLong))
 
     // Left (0) or right (1): only their downs and ups are resent alone
     def getButton(me: MouseEvent): Int = me match {
@@ -773,51 +1060,71 @@ object Windows {
         case _ => throw new IllegalArgumentException(s"Not a left/right event: ${me.name}")
     }
 
-    private def createResendDown(me: MouseEvent, extra: Long): INPUT = me match {
-        case LeftDown(info) => createInput(info.pt, 0, MOUSEEVENTF_LEFTDOWN, 0, extra)
-        case RightDown(info) => createInput(info.pt, 0, MOUSEEVENTF_RIGHTDOWN, 0, extra)
-        case _ => throw new IllegalArgumentException(s"Not a left/right down: ${me.name}")
-    }
-
-    private def createResendUp(me: MouseEvent, extra: Long): INPUT = me match {
-        case LeftUp(info) => createInput(info.pt, 0, MOUSEEVENTF_LEFTUP, 0, extra)
-        case RightUp(info) => createInput(info.pt, 0, MOUSEEVENTF_RIGHTUP, 0, extra)
-        case _ => throw new IllegalArgumentException(s"Not a left/right up: ${me.name}")
-    }
-
     // The functions taking a generation and a press are for EventWaiter, which resends on its own
     // thread some time after the physical down: it passes the Pass Mode generation and the press
     // (pressIdOf) recorded when the physical down was received (EventWaiter.start)
 
-    // A down resent alone: its up is resent later by resendUp
+    // A down resent alone: its up is resent later by resendUp. As its target while a mapping is
+    // active (nothing if Disabled), kept for its up (resentTargets).
     def resendDown(generation: Int, press: Int, me: MouseEvent): Unit = {
-        val input = createResendDown(me, resendExtra(ResendKind.Down, press))
-        InputSender.enqueue(generation, InputSender.Down(getButton(me), press), Array(input))
+        val src = getButton(me)
+        val target =
+            if (ctx.isPassMode || !Remap.isActive) Remap.Target.NoChange
+            else Remap.getTarget(src)
+        resentTargets.set(src, (press, target))
+        val dst = target match {
+            case Remap.Target.Disabled => None
+            case Remap.Target.NoChange => Some(src)
+            case Remap.Target.Button(b) => Some(b)
+        }
+        dst.foreach(b =>
+            InputSender.enqueue(generation, InputSender.Down(src, press),
+                Array(createButtonInput(me.info.pt, b, true, resendExtra(ResendKind.Down, src, press)))))
     }
 
     // The up of a down resent alone (resendDown), for the physical up (suppressed) of the current
-    // press: called on the hook thread. Sent only if that down was sent (InputSender), and passed
-    // only if it reached the application (dropResent).
+    // press: called on the hook thread. Of the button its down was sent as. Sent only if that down
+    // was sent (InputSender), and passed only if it reached the application (dropResent).
     def resendUp(me: MouseEvent): Unit = {
+        val src = getButton(me)
         val press = pressIdOf(me)
-        presses(getButton(me)).queueRelease(press)
-        val input = createResendUp(me, resendExtra(ResendKind.Release, press))
-        InputSender.enqueue(InputSender.Release(getButton(me), press), Array(input))
+        val (recordedId, target) = resentTargets.get(src)
+        val dst =
+            if (recordedId == press) {
+                clearResentTargetIf(src, press)
+                target match {
+                    case Remap.Target.Disabled => None
+                    case Remap.Target.NoChange => Some(src)
+                    case Remap.Target.Button(b) => Some(b)
+                }
+            }
+            else
+                Some(src)
+        dst.foreach(b => {
+            presses(src).queueRelease(press, b != src)
+            InputSender.enqueue(InputSender.Release(src, press),
+                Array(createButtonInput(me.info.pt, b, false, resendExtra(ResendKind.Release, src, press))))
+        })
     }
 
-    // Resends a down and an up (at different points). The same button's down and up are sent as
-    // one batch, like resendClick: 10 ms apart, the up with retries.
+    // Resends a down and an up (at different points), as their target while a mapping is active.
+    // The same button's down and up are sent as one batch, like resendClick: 10 ms apart, the up
+    // with retries.
     def resendDownUp(generation: Int, down: MouseEvent, up: MouseEvent): Unit = {
-        val plain = resendExtra(ResendKind.Plain, NO_PRESS)
-        (down, up) match {
-            case (LeftDown(_), LeftUp(_)) | (RightDown(_), RightUp(_)) =>
-                InputSender.enqueue(generation, InputSender.Click,
-                    Array(createResendDown(down, plain), createResendUp(up, plain)))
+        val src = (down, up) match {
+            case (LeftDown(_), LeftUp(_)) => 0
+            case (RightDown(_), RightUp(_)) => 1
             // Not of different buttons: the other button's up passes as it is (EventHandler.
             // offerEventWaiter)
             case _ =>
                 throw new IllegalArgumentException(s"Not a pair: ${down.name}, ${up.name}")
         }
+        resolveResendButton(src).foreach(dst => {
+            val plain = resendExtra(ResendKind.Plain, src, NO_PRESS)
+            InputSender.enqueue(generation, InputSender.Click,
+                Array(createButtonInput(down.info.pt, dst, true, plain),
+                      createButtonInput(up.info.pt, dst, false, plain)))
+        })
     }
 
     // https://github.com/java-native-access/jna/blob/master/contrib/platform/src/com/sun/jna/platform/win32/Kernel32Util.java

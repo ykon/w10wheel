@@ -57,7 +57,8 @@ object Context {
     private object Pass {
         @volatile private var __mode = false
         def mode = __mode
-        def mode_= (b: Boolean): Unit = {
+        // Without the tray and the hooks (also for the tests)
+        def setModeCore(b: Boolean): Unit = {
             passModeLock.synchronized {
                 if (b) passModeGeneration.incrementAndGet()
                 __mode = b
@@ -68,6 +69,10 @@ object Context {
             // scroll mode could not be left: leave it, cancel the wait and reset their state
             Scroll.setPassMode(b)
             if (b) onPassModeOn()
+        }
+
+        def mode_= (b: Boolean): Unit = {
+            setModeCore(b)
 
             // The icon and the menu of the tray
             Tray.update()
@@ -181,6 +186,7 @@ object Context {
         if (reset) {
             Tray.retext()
             retextSettingsDialog()
+            retextRemapDialog()
         }
     }
 
@@ -863,6 +869,15 @@ object Context {
     private def retextSettingsDialog(): Unit =
         Option(settingsDialog).foreach(_.retextLater())
 
+    // The remap settings dialog: as the settings dialog, made when it is opened first, then kept
+    @volatile private var remapDialog: RemapDialog = null
+
+    private def refreshRemapDialog(): Unit =
+        Option(remapDialog).foreach(_.refreshLater())
+
+    private def retextRemapDialog(): Unit =
+        Option(remapDialog).foreach(_.retextLater())
+
     // On the hook thread, from the Swing thread (waits for it). Not for reading or writing a file:
     // the hook thread would wait for it (e.g. a slow network drive), and Windows removes the hooks
     // that do not return in time. The settings dialog reads and writes the properties files on the
@@ -1078,14 +1093,21 @@ object Context {
     // start a second instance as administrator, which would wait for the lock and then fail)
     private var restarting = false
 
-    // From the settings dialog (owner): W10Wheel started as administrator (with the dialog opened
-    // again), then this one exits as by Exit (the hooks removed, the properties stored, the lock
-    // released: the new one waits for it). UAC is waited for on another thread: the dialog is not
-    // frozen meanwhile.
-    private def restartAsAdmin(owner: java.awt.Window): Unit = {
+    // The dialogs that show the restart (grayed while restarting)
+    private def refreshRestart(): Unit = {
+        refreshSettingsLater()
+        refreshRemapDialog()
+    }
+
+    // From the settings dialog or the remap settings dialog (owner; openArg: the dialog to open
+    // again, Admin.OPEN_SETTINGS_ARG or OPEN_REMAP_ARG): W10Wheel started as administrator (with the
+    // dialog opened again), then this one exits as by Exit (the hooks removed, the properties
+    // stored, the lock released: the new one waits for it). UAC is waited for on another thread: the
+    // dialog is not frozen meanwhile.
+    private def restartAsAdmin(owner: java.awt.Window, openArg: String): Unit = {
         if (!restarting) {
             restarting = true
-            refreshSettingsLater()
+            refreshRestart()
             // Stored first: the new instance may read them before this one stores them again at its
             // exit. If some could not be (e.g. a read-only file), the new one would load the file
             // without them: asked as when switching.
@@ -1098,20 +1120,20 @@ object Context {
 
             if (!go) {
                 restarting = false
-                refreshSettingsLater()
+                refreshRestart()
             }
             else {
                 val name = selectedProperties
                 val t = new Thread(() => {
-                    val res = Admin.startAsAdmin(name, openSettings = true)
+                    val res = Admin.startAsAdmin(name, Some(openArg))
                     javax.swing.SwingUtilities.invokeLater(() => res match {
                         case Admin.AdminStart.Started => exitAction()
                         case Admin.AdminStart.Canceled =>
                             restarting = false
-                            refreshSettingsLater()
+                            refreshRestart()
                         case Admin.AdminStart.Failed(e) =>
                             restarting = false
-                            refreshSettingsLater()
+                            refreshRestart()
                             Dialog.showError(owner, convLang("Restart as administrator"), e)
                     })
                 }, "W10Wheel restart as administrator")
@@ -1259,8 +1281,8 @@ object Context {
         // launcher (e.g. sbt run): grayed.
         if (!Admin.isAdmin) {
             general.addNote("W10Wheel is not running as administrator", NoteKind.Warning)
-            general.addButton("Restart as administrator", () => restartAsAdmin(owner), shield = true,
-                              enabled = Some(() => !restarting && Admin.canRestart),
+            general.addButton("Restart as administrator", () => restartAsAdmin(owner, Admin.OPEN_SETTINGS_ARG),
+                              shield = true, enabled = Some(() => !restarting && Admin.canRestart),
                               tip = Some("Windows asks for permission (User Account Control)"))
         }
         addBool(general, "Ask to restart as administrator at startup", DataID.adminCheck,
@@ -1306,6 +1328,8 @@ object Context {
         // Neither trigger: nothing starts scroll mode
         trigger.addStatus(() =>
             if (isNoneTrigger && !isKeyboardTrigger()) Some((NoteKind.Warning, convLang("Scrolling is disabled")))
+            // The mouse trigger takes a button mapped to Left or Right: remapping is paused
+            else if (Host.isAdmin()) Remap.getPausedMessage.map(msg => (NoteKind.Warning, convLang(msg)))
             else None)
 
         val scroll = dialog.addPage("Scroll")
@@ -1452,14 +1476,39 @@ object Context {
         programs.flatMap(_._2).distinct
     }
 
+    // The message boxes shown without an owner are modal to a dialog while it is shown: the one
+    // focused, else the settings dialog, else the remap settings dialog
+    private def setDialogOwner(): Unit =
+        Dialog.setDefaultOwner(() => {
+            val shown = Seq(Option(settingsDialog).map(_.frame), Option(remapDialog).map(_.frame))
+                .flatten.filter(_.isVisible)
+            shown.find(_.isFocused).orElse(shown.headOption)
+        })
+
     // From the tray menu, on the Swing thread
     def showSettingsDialog(): Unit = {
         if (settingsDialog == null) {
             settingsDialog = createSettingsDialog()
-            // The message boxes are modal to it while it is shown
-            Dialog.setDefaultOwner(() => Option(settingsDialog).filter(_.isVisible).map(_.frame))
+            setDialogOwner()
         }
         settingsDialog.show()
+    }
+
+    // From the tray menu (and after a restart from it), on the Swing thread. Applied: the trigger's
+    // status in the settings dialog (paused or not) is shown again.
+    def showRemapDialog(): Unit =
+        getRemapDialog.show()
+
+    private def getRemapDialog: RemapDialog = {
+        if (remapDialog == null) {
+            remapDialog = new RemapDialog(convLang, msg => Locale.convRemapTarget(getUILanguage, msg),
+                                          () => Host.isAdmin(),
+                                          owner => restartAsAdmin(owner, Admin.OPEN_REMAP_ARG),
+                                          () => !restarting && Admin.canRestart,
+                                          () => refreshSettingsLater())
+            setDialogOwner()
+        }
+        remapDialog
     }
 
     // At exit, on the Swing thread: a number being typed, or waiting to be stored, is set (stored at
@@ -1511,10 +1560,14 @@ object Context {
         logger.debug("setTrigger: " + res.name);
         val changed = res != firstTrigger
         firstTrigger = res
+        // A trigger that takes a button mapped to Left or Right pauses remapping
+        Remap.setScrollTrigger(res)
         if (!res.isNone) lastMouseTrigger = res
 
         // With whether the trigger has changed (not on every properties load)
         EventHandler.changeTrigger(changed)
+        // Its paused status
+        if (changed) refreshRemapDialog()
     }
 
     private def setStringOfProperty(name: String, setFunc: String => Unit): Unit = {
@@ -2200,6 +2253,10 @@ object Context {
         def keyboardHookInstalled(): Unit = KEventHandler.hookInstalled()
         // The handlers' state reset as Pass Mode is turned on, without the hooks and the tray
         def passModeOn(): Unit = onPassModeOn()
+        // Pass Mode switched without the tray and the hooks
+        def setPassMode(b: Boolean): Unit = Pass.setModeCore(b)
+        // The remap settings dialog of the menu, not shown (on the Swing thread)
+        def remapDialog: RemapDialog = getRemapDialog
         // The properties files (in Properties.USER_DIR)
         def reloadProperties(): Boolean = tryReloadProperties()
         // As before the first load (at startup): the properties not loaded

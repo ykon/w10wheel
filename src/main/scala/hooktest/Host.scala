@@ -79,6 +79,11 @@ object Host {
         pid.getValue
     }
 
+    // Whether W10Wheel runs as administrator (Admin.isAdmin, read once): remapping works only then
+    // (Remap.isActive). The tests replace it.
+    @volatile var isAdmin: () => Boolean =
+        () => Admin.isAdmin
+
     // PROCESS_QUERY_LIMITED_INFORMATION is enough for QueryFullProcessImageName (also a process
     // running as administrator, or of another user, when W10Wheel is not)
     @volatile var fullPathOfProcess: Int => Option[String] = processId => {

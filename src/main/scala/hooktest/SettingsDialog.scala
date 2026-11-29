@@ -86,6 +86,15 @@ private object SettingsUI {
         (label, Binding(show, show))
     }
 
+    // The shield of UAC at size (in the units of the UI) for each scale of the displays: the one of
+    // the display is drawn (not a smaller one scaled up)
+    def shieldIcon(size: Int): Option[Icon] = {
+        val scales = Seq(1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
+        val images = scales.flatMap(s => Admin.shieldImage(math.round(size * s).toInt))
+        if (images.isEmpty) None
+        else Some(new ImageIcon(new java.awt.image.BaseMultiResolutionImage(images*)))
+    }
+
     // A tooltip in HTML: the lines of the text, and the key on a line of its own
     def tipText(text: String, key: Option[String]): String = {
         def esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -227,15 +236,6 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             }))
         tipOn(Seq(b), tip, None)
         addRow(Seq((b, 3)))
-    }
-
-    // The shield at size (in the units of the UI) for each scale of the displays: the one of the
-    // display is drawn (not a smaller one scaled up)
-    private def shieldIcon(size: Int): Option[Icon] = {
-        val scales = Seq(1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
-        val images = scales.flatMap(s => Admin.shieldImage(math.round(size * s).toInt))
-        if (images.isEmpty) None
-        else Some(new ImageIcon(new java.awt.image.BaseMultiResolutionImage(images*)))
     }
 
     // A short note (e.g. what a setting of the page depends on)

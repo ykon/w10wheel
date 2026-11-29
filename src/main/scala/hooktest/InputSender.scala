@@ -25,10 +25,12 @@ object InputSender {
     // BATCH_INPUT_INTERVAL_MS. Sent even if Pass Mode has been turned on since it was queued: it
     // cannot leave the button pressed, and the user clicked before.
     case object Click extends Kind
-    // A down resent alone (its up comes later), for a press of the left (0) or right (1) button.
-    // Sent even if Pass Mode has been turned on (or the state initialized) since it was queued:
-    // the hook drops it if its physical up has passed, and lets it pass if its up has been resent
-    // (Windows.dropResent), so that a press whose up is queued already is not lost
+    // A down resent alone (its up comes later) for a press of the left (0) or right (1) button, or
+    // the down sent for a remapped button (0..4, Remap): button is the physical button of the press
+    // (the button sent may be another one). Sent even if Pass Mode has been turned on (or the state
+    // initialized) since it was queued: the hook drops it if its physical up has passed, and lets
+    // it pass if its up has been queued (Windows.dropResent), so that a press whose up is queued
+    // already is not lost
     case class Down(button: Int, press: Int) extends Kind
     // The up for that down: sent only if that down was sent, or it would be an up without a down
     // (e.g. a right up opens a context menu)
@@ -64,11 +66,12 @@ object InputSender {
     // left pressed. Written under sendLock.
     @volatile private var unsent: Vector[INPUT] = Vector.empty
 
-    // The physical presses of the left and right buttons (the IDs given by the hook, see
-    // Windows.pressIdOf): a down resent alone and its up are matched by them. Under sendLock:
-    private val sentPress = Array(0, 0)      // the down resent alone that was sent and not released (0: none)
-    private val handledPress = Array(0, 0)   // the last down resent alone that was sent or dropped
-    private val earlyRelease: Array[Option[Batch]] = Array(None, None) // an up queued before its down was handled
+    // The physical presses of the buttons (the IDs given by the hook, see Windows.pressIdOf), by
+    // physical button (0..4): a down resent alone or remapped and its up are matched by them. Under
+    // sendLock:
+    private val sentPress = Array.fill(Remap.BUTTON_COUNT)(0)      // the down sent alone and not released (0: none)
+    private val handledPress = Array.fill(Remap.BUTTON_COUNT)(0)   // the last down sent alone or dropped
+    private val earlyRelease: Array[Option[Batch]] = Array.fill(Remap.BUTTON_COUNT)(None) // an up queued before its down was handled
 
     def enqueue(kind: Kind, inputs: Array[INPUT]): Unit =
         enqueue(Context.getPassModeGeneration, kind, inputs)

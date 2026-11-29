@@ -20,6 +20,14 @@ object Locale {
             }
         }
     }
+
+    // For the remap targets (Remap.targetLabel): see LocaleData.get_remap_target_ja
+    def convRemapTarget(lang: String, msg: String): String = {
+        lang match {
+            case DataID.Japanese => LocaleData.get_remap_target_ja(msg)
+            case _ => convLang(lang, msg)
+        }
+    }
 }
 
 // The texts in Japanese (as in W10Wheel.NET): the English texts of the UI are the keys
@@ -62,6 +70,42 @@ private object LocaleData {
 
         "Settings..." -> "設定...",
         "Settings" -> "設定",
+        "Remap Settings..." -> "リマップ設定...",
+        "Remap Settings" -> "リマップ設定",
+        "Available only as administrator" -> "管理者として実行時のみ有効です",
+        "Enable button remapping" -> "リマップを有効にする",
+        "Left Button" -> "左ボタン",
+        "Right Button" -> "右ボタン",
+        "Middle Button" -> "中ボタン",
+        "X1 Button" -> "X1 ボタン",
+        "X2 Button" -> "X2 ボタン",
+        // Left, Right and Middle (the remap targets) are in RemapTargetJapanese: here they would
+        // also translate the Middle trigger, whose name stays English
+        "X1 (Back)" -> "X1 (戻る)",
+        "X2 (Forward)" -> "X2 (進む)",
+        "Disable" -> "無効",
+        "Clear" -> "クリア",
+        "Apply" -> "適用",
+        "Apply and Close" -> "適用して閉じる",
+        "Discard and Close" -> "破棄して閉じる",
+        "No Left or Right button" -> "左/右ボタンが存在しません",
+        "No Left button" -> "左ボタンが存在しません",
+        "No Right button" -> "右ボタンが存在しません",
+        // Remap.conflictMessage and Remap.pausedMessage: the buttons are named as the rows of the
+        // dialog
+        "Middle Button conflicts with the trigger" -> "中ボタンはトリガーと競合しています",
+        "X1 Button conflicts with the trigger" -> "X1 ボタンはトリガーと競合しています",
+        "X2 Button conflicts with the trigger" -> "X2 ボタンはトリガーと競合しています",
+        "Remapping is paused: Middle Button conflicts with the trigger" -> "リマップ停止中: 中ボタンはトリガーと競合しています",
+        "Remapping is paused: X1 Button conflicts with the trigger" -> "リマップ停止中: X1 ボタンはトリガーと競合しています",
+        "Remapping is paused: X2 Button conflicts with the trigger" -> "リマップ停止中: X2 ボタンはトリガーと競合しています",
+        "Click Apply to save and activate changes" -> "「適用」を押すと設定を保存して反映します",
+        "The changes could not be saved to the remap file" -> "リマップ設定ファイルに保存できませんでした",
+        "The remap file could not be read: remapping is disabled" -> "リマップ設定ファイルを読み込めませんでした (リマップは無効です)",
+        "The remap file contains invalid settings: remapping is disabled" -> "リマップ設定ファイルに不正な値があります (リマップは無効です)",
+        "Do you want to save your changes?" -> "設定した内容を保存しますか？",
+        "Discard changes and close?" -> "変更を破棄して閉じますか？",
+        "This configuration cannot be saved. Your changes will be lost." -> "この設定は保存できないため、変更内容は失われます。",
         "General" -> "全般",
         "Scroll" -> "スクロール",
         "Mouse" -> "マウス",
@@ -220,4 +264,16 @@ private object LocaleData {
 
     def get_ja(msg: String): String =
         JapaneseMessage.getOrElse(msg, msg)
+
+    // The remap targets that are also names of the triggers (Middle), kept apart from
+    // JapaneseMessage: the triggers' names stay English (see "Trigger" above)
+    private val RemapTargetJapanese = Map(
+        "Left" -> "左",
+        "Right" -> "右",
+        "Middle" -> "中",
+    )
+
+    // A remap target (Remap.targetLabel): its own word first, else as get_ja
+    def get_remap_target_ja(msg: String): String =
+        RemapTargetJapanese.getOrElse(msg, get_ja(msg))
 }

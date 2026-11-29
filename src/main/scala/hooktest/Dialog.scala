@@ -95,6 +95,22 @@ object Dialog {
         pane.getValue == actionText
     }
 
+    // A choice of actions, modal to owner (e.g. the remap settings dialog closed with changes): the
+    // buttons say what they do (actionTexts, converted); default: the button of Enter. The index of
+    // the button clicked, None if closed (Esc). text: under the heading, None for none. On the Swing
+    // thread.
+    def choose(owner: Window, heading: String, text: Option[String], actionTexts: Seq[String],
+               default: Int): Option[Int] = {
+        val options = actionTexts.toArray[AnyRef]
+        val msg = text.map(t => s"$heading\n\n$t").getOrElse(heading)
+        val pane = new JOptionPane(msg, JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
+                                   options, options(default))
+        show(Some(owner), pane, Context.PROGRAM_NAME)
+        val v = pane.getValue
+        val i = options.indexWhere(_ eq v)
+        if (i >= 0) Some(i) else None
+    }
+
     // A text asked in a small dialog modal to owner (e.g. the name of new properties). None if
     // canceled or empty. validate: why the text cannot be used (an English text), checked as it is
     // typed: shown under the box, and OK disabled (also while the box is empty). On the Swing thread.

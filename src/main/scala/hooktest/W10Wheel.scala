@@ -27,6 +27,10 @@ object W10Wheel {
     private def closeAll(): Unit = {
         logger.debug("procExit")
 
+        // The buttons sent for remapped buttons still held are released, before input sending stops
+        // and the hooks are removed
+        Windows.releaseRemappedDowns()
+
         // No more downs are resent: the hooks are removed next (see InputSender.beginClose)
         InputSender.beginClose()
         Hook.unhook
@@ -102,6 +106,8 @@ object W10Wheel {
     private var waitForLock = false
     // Restarted from the settings dialog (Admin.OPEN_SETTINGS_ARG): it is opened again once running
     private var openSettings = false
+    // Restarted from the remap settings dialog (Admin.OPEN_REMAP_ARG): it is opened again once running
+    private var openRemapSettings = false
 
     private def procArgs(args: Array[String]): Unit = {
         logger.debug("procArgs")
@@ -118,6 +124,9 @@ object W10Wheel {
                 val names = rest match {
                     case Admin.OPEN_SETTINGS_ARG :: r =>
                         openSettings = true
+                        r
+                    case Admin.OPEN_REMAP_ARG :: r =>
+                        openRemapSettings = true
                         r
                     case r => r
                 }
@@ -156,7 +165,7 @@ object W10Wheel {
             if (dontAsk)
                 ctx.storeNoAdminCheck()
             if (restart) {
-                Admin.startAsAdmin(ctx.getSelectedProperties, openSettings = false) match {
+                Admin.startAsAdmin(ctx.getSelectedProperties, None) match {
                     case Admin.AdminStart.Started =>
                         PreventMultiInstance.unlock
                         System.exit(0)
@@ -177,6 +186,9 @@ object W10Wheel {
         // If the file cannot be read (an error is shown), the default settings are used, and not
         // stored at exit (Context.storeProperties)
         ctx.loadProperties
+        // The mapping of the buttons (a file of its own, for all the properties): after the trigger
+        // (a conflict with it pauses remapping), before the mouse hook
+        Remap.load()
 
         Hook.setMouseHook match {
             case Some(err) =>
@@ -196,6 +208,7 @@ object W10Wheel {
             Tray.setup()
             // Restarted from the settings dialog: opened again
             if (openSettings) ctx.showSettingsDialog()
+            if (openRemapSettings) ctx.showRemapDialog()
         })
     }
 

@@ -89,6 +89,10 @@ object EventHandler {
             debug("pass resend event", me)
             callNextHook
         }
+        else if (Windows.isRemapEvent(me)) {
+            debug("pass remap event", me)
+            callNextHook
+        }
         else {
             logger.info(s"pass other software event: ${me.name}")
             callNextHook
@@ -419,7 +423,7 @@ object EventHandler {
         val w = Windows
         if (ctx.isSendMiddleClick && (w.getShiftState || w.getCtrlState || w.getAltState)) {
             logger.debug("send middle click")
-            w.resendClick(MiddleClick(me.info))
+            w.sendMiddleClick(me.info)
             ctx.LastFlags.setSuppressed(me)
             suppress
         }

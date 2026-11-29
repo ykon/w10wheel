@@ -13,8 +13,9 @@ import javax.swing._
 import javax.swing.event.{ PopupMenuEvent, PopupMenuListener }
 
 // The icon in the tray (AWT) and its menu (Swing, in the look and feel of the settings dialog):
-// Settings..., Pause (also switched by a double click on the icon, as in W10Wheel.NET), About and
-// Exit. On the Swing thread; update and retext can be called from any thread.
+// Settings..., Remap Settings..., Pause (also switched by a double click on the icon, as in
+// W10Wheel.NET), About and Exit. On the Swing thread; update and retext can be called from any
+// thread.
 object Tray {
     private val logger = Logger.getLogger()
     private lazy val convLang: String => String = Context.convLang
@@ -85,6 +86,7 @@ object Tray {
         val settings = menuItem("Settings...", () => Context.showSettingsDialog())
         settings.setFont(settings.getFont.deriveFont(Font.BOLD))
         m.add(settings)
+        m.add(menuItem("Remap Settings...", () => Context.showRemapDialog()))
 
         // Pass Mode: not stored (as in W10Wheel.NET, "Pause")
         pauseItem = new JCheckBoxMenuItem(convLang("Pause"))

@@ -86,12 +86,23 @@ object Hook {
         val buttonEvent = if (nCode < 0) None else buttonOf(wParam.intValue, info)
         var passed = false
 
-        // Passes the event on, unless it is an up without its down (Windows.dropLoneUp)
+        val passOn = () => {
+            passed = true
+            Host.callNextMouseHook(mouseHhk, nCode, wParam, info)
+        }
+
+        // Passes the event on, unless it is an up without its down (Windows.dropLoneUp), or
+        // remapped (Windows.applyDirectRemap). While no mapping is active, as before remapping
+        // existed: nothing is held as remapped then (the state is reset when the mapping is turned
+        // off, see Windows.resetRemapState).
         val callNextHook = () => buttonEvent match {
-            case Some((button, false)) if Windows.dropLoneUp(button, info) => new LRESULT(1)
-            case _ =>
-                passed = true
-                Host.callNextMouseHook(mouseHhk, nCode, wParam, info)
+            case Some((button, isDown)) if !Remap.isActive =>
+                if (!isDown && Windows.dropLoneUp(button, info)) new LRESULT(1)
+                else passOn()
+            case Some((button, isDown)) =>
+                Windows.applyDirectRemap(button, isDown, info, passOn)
+            case None =>
+                passOn()
         }
 
         if (nCode < 0)
