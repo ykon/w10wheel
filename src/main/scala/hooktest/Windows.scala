@@ -296,17 +296,16 @@ object Windows {
         // InputSender).
         // The resent ones (not remapped) are cleared if a later physical down passes directly to
         // the application, so a stale resent click cannot break a held press or fire out of order
-        // after it. Under pressLock.
+        // after it.
         val releasesQueued = scala.collection.mutable.LinkedHashMap.empty[Int, Boolean]
         // The downs resent or remapped as another button (press, the button sent) that have passed
-        // the hook, and whose up has not yet. Under pressLock.
+        // the hook, and whose up has not yet.
         val remappedDownsPassed = scala.collection.mutable.LinkedHashMap.empty[Int, Int]
 
-        def isReleaseQueued(id: Int): Boolean = pressLock.synchronized {
+        def isReleaseQueued(id: Int): Boolean =
             releasesQueued.contains(id)
-        }
 
-        def queueRelease(id: Int, isRemapped: Boolean): Unit = pressLock.synchronized {
+        def queueRelease(id: Int, isRemapped: Boolean): Unit = {
             releasesQueued -= id
             releasesQueued += (id -> isRemapped)
             while (releasesQueued.size > MAX_RELEASES_QUEUED)
@@ -317,12 +316,8 @@ object Windows {
     // More presses than a sender held back that long could have queued
     private val MAX_RELEASES_QUEUED = 16
 
-    // The lists of the presses (releasesQueued, remappedDownsPassed): changed on the hook thread, and
-    // at exit (releaseRemappedDowns) by the thread that exits
-    private val pressLock = new Object
-
-    // By button (0: left, 1: right, 2: middle, 3: X1, 4: X2). Used on the hook thread, the lists
-    // under pressLock.
+    // By button (0: left, 1: right, 2: middle, 3: X1, 4: X2). Used on the hook thread only, the exit
+    // included (W10Wheel.procExit: releaseRemappedDowns): no lock.
     private val presses = Array.fill(Remap.BUTTON_COUNT)(new Press)
     private var lastPressId = 0
 
@@ -371,10 +366,8 @@ object Windows {
                     false
             case Some((ResendKind.Release, srcButton, id)) if !isDown =>
                 val p = presses(srcButton)
-                val allow = pressLock.synchronized {
-                    p.releasesQueued -= id
-                    id == p.downPassedId || p.remappedDownsPassed.contains(id)
-                }
+                p.releasesQueued -= id
+                val allow = id == p.downPassedId || p.remappedDownsPassed.contains(id)
                 if (!allow) {
                     logger.debug("dropResent: an up for a down not passed")
                     true
@@ -420,7 +413,7 @@ object Windows {
                         val src = presses(srcButton)
                         src.downPassedId = id
                         src.downPassedButton = button
-                        if (button != srcButton) pressLock.synchronized {
+                        if (button != srcButton) {
                             src.remappedDownsPassed -= id
                             src.remappedDownsPassed += (id -> button)
                             while (src.remappedDownsPassed.size > MAX_RELEASES_QUEUED)
@@ -430,9 +423,7 @@ object Windows {
                         p.downPassedId = p.id
                         p.downPassedButton = button
                         // The remapped ones are kept: their up releases another button
-                        pressLock.synchronized {
-                            p.releasesQueued.filterInPlace((_, isRemapped) => isRemapped)
-                        }
+                        p.releasesQueued.filterInPlace((_, isRemapped) => isRemapped)
                     case _ => ()
                 }
             }
@@ -440,9 +431,7 @@ object Windows {
                 resendKind(info) match {
                     case Some((ResendKind.Release, srcButton, id)) =>
                         val src = presses(srcButton)
-                        pressLock.synchronized {
-                            src.remappedDownsPassed -= id
-                        }
+                        src.remappedDownsPassed -= id
                         if (src.downPassedId == id) {
                             src.downPassedId = NO_PRESS
                             src.downPassedButton = -1
@@ -593,28 +582,22 @@ object Windows {
             }
         }
 
-        pressLock.synchronized {
-            for (i <- 0 until Remap.BUTTON_COUNT) {
-                val p = presses(i)
-                for ((id, target) <- p.remappedDownsPassed.toList if !p.releasesQueued.contains(id)) {
-                    p.queueRelease(id, true)
-                    toRelease += ((i, id, target, false))
-                }
+        for (i <- 0 until Remap.BUTTON_COUNT) {
+            val p = presses(i)
+            for ((id, target) <- p.remappedDownsPassed.toList if !p.releasesQueued.contains(id)) {
+                p.queueRelease(id, true)
+                toRelease += ((i, id, target, false))
             }
         }
 
         for (i <- 0 until resentTargets.length) {
             resentTargets.getAndSet(i, NO_RESENT_TARGET) match {
                 case (id, Remap.Target.Button(dst)) if id != NO_PRESS && dst != i =>
-                    val added = pressLock.synchronized {
-                        val p = presses(i)
-                        if (p.releasesQueued.contains(id)) false
-                        else {
-                            p.queueRelease(id, true)
-                            true
-                        }
+                    val p = presses(i)
+                    if (!p.releasesQueued.contains(id)) {
+                        p.queueRelease(id, true)
+                        toRelease += ((i, id, dst, false))
                     }
-                    if (added) toRelease += ((i, id, dst, false))
                 case _ => ()
             }
         }
