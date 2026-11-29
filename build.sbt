@@ -2,6 +2,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 
 val stageJpackageInput = taskKey[File]("Stage application JAR and runtime dependencies for jpackage")
+val logOptions = settingKey[Seq[String]]("The w10wheel.* system properties given to sbt, as options of the forked run")
 
 lazy val root = (project in file("."))
   .settings(
@@ -15,8 +16,11 @@ lazy val root = (project in file("."))
     Compile / mainClass := Some("hooktest.W10Wheel"),
     run / fork := true,
     run / javaOptions += "--enable-native-access=ALL-UNNAMED",
-    // The log options given to sbt (e.g. sbt -Dw10wheel.log=debug run) are passed to the forked run
-    run / javaOptions ++= sys.props.toSeq.collect { case (k, v) if k.startsWith("w10wheel.") => s"-D$k=$v" },
+    // The log options given to sbt (e.g. sbt -Dw10wheel.log=debug run) are passed to the forked run.
+    // Read by a setting, not in the task: sbt caches the tasks, and a system property read in one is
+    // not an input of its cache (the options of an earlier run would be used).
+    logOptions := sys.props.toSeq.collect { case (k, v) if k.startsWith("w10wheel.") => s"-D$k=$v" }.sorted,
+    run / javaOptions ++= logOptions.value,
     libraryDependencies ++= Seq(
       "net.java.dev.jna" % "jna" % "5.19.1",
       "net.java.dev.jna" % "jna-platform" % "5.19.1",

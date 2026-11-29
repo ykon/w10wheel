@@ -63,8 +63,9 @@ pwsh dist/build-portable-zip.ps1
 ### Log
 The log is off by default. The system property `w10wheel.log` turns it on at a level (`debug`, `info` or `warn`), and `w10wheel.logFile` writes it to a file (appended) instead of stderr:
 ```
-sbt -Dw10wheel.log=debug run
+sbt '-Dw10wheel.log=debug' run
 ```
+(The quotes are for PowerShell, which would split the option at the dot. In cmd: `sbt -Dw10wheel.log=debug run`.)  
 For the distribution, add the options to `app\W10Wheel.cfg`, under `[JavaOptions]`:
 ```
 java-options=-Dw10wheel.log=debug
