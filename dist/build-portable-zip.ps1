@@ -112,9 +112,8 @@ $jpackageArgs = @(
     "--main-jar", $mainJar,
     "--main-class", "hooktest.W10Wheel",
     "--icon", (Join-Path $RepoRoot "icon\AppIcon.ico"),
-    "--add-modules", "java.base,java.desktop,java.logging,java.naming,jdk.unsupported",
+    "--add-modules", "java.base,java.desktop,java.logging,jdk.unsupported",
     "--java-options", '--enable-native-access=ALL-UNNAMED',
-    "--java-options", '-Dlogback.configurationFile=$ROOTDIR\logback.xml',
     "--dest", $outputDir
 )
 
@@ -137,7 +136,6 @@ Copy-Item -Path (Join-Path $RepoRoot "AccelTable.txt") -Destination (Join-Path $
 Copy-Item -Path (Join-Path $RepoRoot "Library.txt") -Destination (Join-Path $packageRoot "Library.txt")
 Copy-Item -Path (Join-Path $RepoRoot "License.txt") -Destination (Join-Path $packageRoot "License.txt")
 Copy-Item -Path (Join-Path $RepoRoot "dist\Readme.ja.txt") -Destination (Join-Path $packageRoot "Readme.ja.txt")
-Copy-Item -Path (Join-Path $RepoRoot "src\main\resources\logback.xml") -Destination (Join-Path $packageRoot "logback.xml")
 
 $zipName = "$packageName.zip"
 $zipPath = Join-Path $jpackageDir $zipName

@@ -6,12 +6,3 @@ https://github.com/java-native-access/jna
 
 FlatLaf
 https://www.formdev.com/flatlaf/
-
-Logback
-https://logback.qos.ch/
-
-SLF4J
-https://www.slf4j.org/
-
-scala-logging
-https://github.com/lightbend/scala-logging

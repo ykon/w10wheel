@@ -60,6 +60,16 @@ To build the distribution zip (`target/jpackage/W10Wheel-<version>-x64.zip` and 
 ```
 pwsh dist/build-portable-zip.ps1
 ```
+### Log
+The log is off by default. The system property `w10wheel.log` turns it on at a level (`debug`, `info` or `warn`), and `w10wheel.logFile` writes it to a file (appended) instead of stderr:
+```
+sbt -Dw10wheel.log=debug run
+```
+For the distribution, add the options to `app\W10Wheel.cfg`, under `[JavaOptions]`:
+```
+java-options=-Dw10wheel.log=debug
+java-options=-Dw10wheel.logFile=$ROOTDIR\W10Wheel.log
+```
 ## Release
 1. Update the version in `build.sbt` and `dist/Readme.ja.txt` (the version and the history line: the build checks that they match), and write the release notes in `dist/release-notes/v<version>.md`.
 2. Commit, then push a tag that matches the version: `git tag v2.10.3` and `git push origin v2.10.3`.

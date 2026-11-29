@@ -15,10 +15,9 @@ lazy val root = (project in file("."))
     Compile / mainClass := Some("hooktest.W10Wheel"),
     run / fork := true,
     run / javaOptions += "--enable-native-access=ALL-UNNAMED",
+    // The log options given to sbt (e.g. sbt -Dw10wheel.log=debug run) are passed to the forked run
+    run / javaOptions ++= sys.props.toSeq.collect { case (k, v) if k.startsWith("w10wheel.") => s"-D$k=$v" },
     libraryDependencies ++= Seq(
-      "com.typesafe.scala-logging" %% "scala-logging" % "3.9.6",
-      "org.slf4j" % "slf4j-api" % "2.0.20",
-      "ch.qos.logback" % "logback-classic" % "1.6.8",
       "net.java.dev.jna" % "jna" % "5.19.1",
       "net.java.dev.jna" % "jna-platform" % "5.19.1",
       // Swing look and feel (light and dark themes, Windows 11 style)
@@ -31,7 +30,6 @@ lazy val root = (project in file("."))
     Test / parallelExecution := false,
     // The lazy vals of Scala 3 call sun.misc.Unsafe: allowed, without the JDK 25 warning
     Test / javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"),
-    dependencyOverrides += "org.slf4j" % "slf4j-api" % "2.0.20",
     stageJpackageInput := Def.uncached {
       val conv = fileConverter.value
       val jpackageDir = baseDirectory.value / "target" / "jpackage"
