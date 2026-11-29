@@ -17,7 +17,7 @@ import java.time.format.DateTimeFormatter
 //   java-options=-Dw10wheel.logFile=$ROOTDIR\W10Wheel.log
 //
 // The methods are inline: off, a message is not even made (some are logged for each event of the
-// hooks). Only this object is loaded at startup: the writer is made at the first message.
+// hooks). Only the level is read at startup: the output is made at the first message (Output).
 final class Logger private (level: Int) {
     val isDebugEnabled: Boolean = level <= Logger.DEBUG
     val isInfoEnabled: Boolean = level <= Logger.INFO
@@ -58,29 +58,34 @@ object Logger {
     def getLogger(): Logger =
         logger
 
-    private val TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+    // Initialized at the first message only (by the JVM, once, for any thread): off, the formatter
+    // of java.time is not made at startup
+    private object Output {
+        val TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
 
-    // The file if it can be opened, or else stderr (the error is written there)
-    private lazy val out: PrintWriter = {
-        Option(System.getProperty("w10wheel.logFile")).filter(_.trim.nonEmpty) match {
-            case Some(path) =>
+        // The file if it can be opened (UTF-8), or else None: stderr, in the encoding of the console
+        // (System.err; the paths and the messages of Windows may be in Japanese)
+        val file: Option[PrintWriter] =
+            Option(System.getProperty("w10wheel.logFile")).map(_.trim).filter(_.nonEmpty).flatMap(path =>
                 try {
-                    new PrintWriter(new OutputStreamWriter(new FileOutputStream(path, true), StandardCharsets.UTF_8), true)
+                    Some(new PrintWriter(new OutputStreamWriter(new FileOutputStream(path, true), StandardCharsets.UTF_8), true))
                 }
                 catch {
                     case e: Exception =>
                         System.err.println(s"W10Wheel: cannot open the log file: $e")
-                        new PrintWriter(System.err, true)
+                        None
                 }
-            case None => new PrintWriter(System.err, true)
-        }
+            )
     }
 
     // From any thread (the hook thread, the Swing thread...): one line at a time
     private[hooktest] def write(level: String, msg: String): Unit = {
-        val line = s"${LocalTime.now.format(TIME)} [${Thread.currentThread.getName}] $level - $msg"
-        synchronized {
-            out.println(line)
+        val line = s"${LocalTime.now.format(Output.TIME)} [${Thread.currentThread.getName}] $level - $msg"
+        Output.synchronized {
+            Output.file match {
+                case Some(w) => w.println(line)
+                case None => System.err.println(line)
+            }
         }
     }
 }
