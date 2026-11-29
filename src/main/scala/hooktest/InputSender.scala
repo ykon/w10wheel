@@ -97,13 +97,10 @@ object InputSender {
     // - an up queued before its down was handled
     private val earlyRelease: Array[Option[Batch]] = Array.fill(Remap.BUTTON_COUNT)(None)
 
+    // With the Pass Mode generation now, to check a wheel event against when it is sent (the other
+    // kinds are not checked: see Click and Down). On the hook thread, where the generation changes.
     def enqueue(kind: Kind, inputs: Array[INPUT]): Unit =
-        enqueue(Context.getPassModeGeneration, kind, inputs)
-
-    // generation: the Pass Mode generation to check a wheel event against (the other kinds are not
-    // checked: see Click and Down)
-    def enqueue(generation: Int, kind: Kind, inputs: Array[INPUT]): Unit =
-        queue.add(Batch(generation, kind, inputs))
+        queue.add(Batch(Context.getPassModeGeneration, kind, inputs))
 
     private def sendOne(input: INPUT): Boolean =
         Host.sendInput(input)

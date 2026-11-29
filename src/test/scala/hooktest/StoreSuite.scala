@@ -162,4 +162,31 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(Context.ForTests.defaultSetting(DataID.targetVKCode), Some(DataID.VK_NONCONVERT))
         assertEquals(Context.ForTests.defaultSetting(DataID.pollTimeout), Some("200"))
     }
+
+    test("a Reload that excludes the program under a waiting LR trigger ends its wait") {
+        // The LR trigger waits over a program, then a Reload excludes it (e.g. --sendReloadProp
+        // with the trigger held): the wait ends as by a move, its down resent (the trigger pressed
+        // there passes), and the other button pressed there does not start scroll mode
+        import Harness.Button.{ Left, Right }
+        import Harness.Decision.{ Pass, Suppress }
+        loadEmpty()
+        Context.ForTests.setTrigger(DataID.LR)
+        Context.storeProperties
+        addExcludedPoint(100, 100)
+        assertEquals(down(Left, 100, 100, 1000), Suppress)
+        Properties.writeExclusions(exclusionsPath, Array(EXCLUDED_PROGRAM))
+        assert(Context.ForTests.reloadProperties())
+        val downs = takeSent(1, 1000)
+        assertEquals(downs.flatMap(buttonOfInput), List((Left, true)))
+        assertEquals(receive(downs.head), Pass)
+        assert(!waitTimesOut())
+        assertEquals(down(Right, 100, 100, 1050), Pass)
+        assert(!isScrolling)
+        // The up resent for the resent down, the other button's up passes
+        assertEquals(up(Left, 100, 100, 1100), Suppress)
+        val ups = takeSent(1, 1000)
+        assertEquals(ups.flatMap(buttonOfInput), List((Left, false)))
+        assertEquals(receive(ups.head), Pass)
+        assertEquals(up(Right, 100, 100, 1150), Pass)
+    }
 }

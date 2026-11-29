@@ -102,6 +102,10 @@ object Windows {
                             W10Wheel.procExit
                     }
                     return new LRESULT(0)
+                // The timer of the LR trigger's wait (Host.startWaitTimer)
+                case WM_TIMER =>
+                    Host.waitTimerTicked(wParam.longValue)
+                    return new LRESULT(0)
                 // The suspend and resume, the lock and unlock (see SessionEvents.procMessage)
                 case WM_POWERBROADCAST | WM_WTSSESSION_CHANGE =>
                     SessionEvents.procMessage(uMsg, wParam.intValue)
@@ -333,7 +337,7 @@ object Windows {
 
     // The press and the target of the down resent alone (resendDown), for the left and right buttons:
     // its up (resendUp, releaseRemappedDowns) releases the same button, even if the mapping changes
-    // while it is held. Written by EventWaiter's thread (resendDown), read by the hook thread.
+    // while it is held. On the hook thread (resendDown: the LR trigger's wait, EventWaiter).
     private val NO_RESENT_TARGET = (NO_PRESS, Remap.Target.NoChange)
     private val resentTargets =
         new java.util.concurrent.atomic.AtomicReferenceArray[(Int, Remap.Target)](Array.fill(2)(NO_RESENT_TARGET))
@@ -1016,9 +1020,8 @@ object Windows {
 
         // x and y are relative moves (they were compared with the start point, so e.g. a vertical
         // move was dropped when the scroll started at the left edge). WM_INPUT already queued is
-        // still handled after scroll mode has ended (RawInput unregistered), and it can come before
-        // scroll mode is set: RawInput is registered first (Context.Scroll.start, maybe on the
-        // EventWaiter thread). The start point is read after checking scroll mode (see above).
+        // still handled after scroll mode has ended (RawInput unregistered). The start point is read
+        // after checking scroll mode (see above).
         if (ctx.isScrollMode && (x != 0 || y != 0)) {
             val (sx, sy) = scrollStartPoint
             val (dx, dy) = swapIf(x, y)
@@ -1067,13 +1070,13 @@ object Windows {
         case _ => throw new IllegalArgumentException(s"Not a left/right event: ${me.name}")
     }
 
-    // The functions taking a generation and a press are for EventWaiter, which resends on its own
-    // thread some time after the physical down: it passes the Pass Mode generation and the press
-    // (pressIdOf) recorded when the physical down was received (EventWaiter.start)
+    // The resent downs and ups are checked by the hook (dropResent), the generation of Pass Mode is
+    // checked by the sender for the wheel events only (InputSender)
 
     // A down resent alone: its up is resent later by resendUp. As its target while a mapping is
-    // active (nothing if Disabled), kept for its up (resentTargets).
-    def resendDown(generation: Int, press: Int, me: MouseEvent): Unit = {
+    // active (nothing if Disabled), kept for its up (resentTargets). press: the press of the
+    // physical down (pressIdOf, recorded when the LR trigger's wait started: EventWaiter.start).
+    def resendDown(press: Int, me: MouseEvent): Unit = {
         val src = getButton(me)
         val target =
             if (ctx.isPassMode || !Remap.isActive) Remap.Target.NoChange
@@ -1085,7 +1088,7 @@ object Windows {
             case Remap.Target.Button(b) => Some(b)
         }
         dst.foreach(b =>
-            InputSender.enqueue(generation, InputSender.Down(src, press),
+            InputSender.enqueue(InputSender.Down(src, press),
                 Array(createButtonInput(me.info.pt, b, true, resendExtra(ResendKind.Down, src, press)))))
     }
 
@@ -1117,7 +1120,7 @@ object Windows {
     // Resends a down and an up (at different points), as their target while a mapping is active.
     // The same button's down and up are sent as one batch, like resendClick: 10 ms apart, the up
     // with retries.
-    def resendDownUp(generation: Int, down: MouseEvent, up: MouseEvent): Unit = {
+    def resendDownUp(down: MouseEvent, up: MouseEvent): Unit = {
         val src = (down, up) match {
             case (LeftDown(_), LeftUp(_)) => 0
             case (RightDown(_), RightUp(_)) => 1
@@ -1128,7 +1131,7 @@ object Windows {
         }
         resolveResendButton(src).foreach(dst => {
             val plain = resendExtra(ResendKind.Plain, src, NO_PRESS)
-            InputSender.enqueue(generation, InputSender.Click,
+            InputSender.enqueue(InputSender.Click,
                 Array(createButtonInput(down.info.pt, dst, true, plain),
                       createButtonInput(up.info.pt, dst, false, plain)))
         })
@@ -1241,10 +1244,9 @@ object Windows {
     def getLastErrorMessage: String =
         Kernel32Util.formatMessage(getLastErrorCode)
 
-    // Called by Context.Scroll under its lock, maybe on the EventWaiter thread (LR trigger): no
-    // dialog, it would block the lock that the hook waits for (no mouse input, the dialog could
-    // not be closed). Returns whether it succeeded: scroll
-    // mode does not start if it failed.
+    // Called by Context.Scroll in the hook: no dialog, the hook would wait for it (no mouse input,
+    // the dialog could not be closed). Returns whether it succeeded: scroll mode does not start if
+    // it failed.
     def registerRawInput: Boolean = {
         val res = registerMouseRawInputDevice(RIDEV_INPUTSINK, messageHwnd)
         if (!res)

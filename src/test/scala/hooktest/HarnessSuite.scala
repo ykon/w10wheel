@@ -13,14 +13,6 @@ import Harness.Button._
 import Harness.Decision._
 
 class HarnessSuite extends munit.FunSuite {
-    // Waits up to 1 s for cond (the LR trigger's scroll starts on the waiter thread)
-    private def waitUntil(cond: => Boolean): Boolean = {
-        val deadline = System.nanoTime + 1000000000L
-        while (!cond && System.nanoTime < deadline)
-            Thread.sleep(5)
-        cond
-    }
-
     private def sentButtons(count: Int): List[(Button, Boolean)] =
         takeSent(count, 1000).map(i => buttonOfInput(i).get)
 
@@ -54,6 +46,7 @@ class HarnessSuite extends munit.FunSuite {
     test("the LR trigger's wait resends its down at the timeout, its up at the physical up") {
         reset(DataID.LR, DataID.None)
         assertEquals(down(Left, 10, 10, 100), Suppress)
+        assert(waitTimesOut())
         val downs = takeSent(1, 1000)
         assertEquals(downs.map(i => buttonOfInput(i).get), List((Left, true)))
         assertEquals(receive(downs.head), Pass)
@@ -65,11 +58,11 @@ class HarnessSuite extends munit.FunSuite {
         assert(!isScrolling)
     }
 
-    test("the LR pair starts the scroll on the waiter thread") {
+    test("the LR pair starts the scroll in the hook") {
         reset(DataID.LR, DataID.None)
         assertEquals(down(Left, 0, 0, 100), Suppress)
         assertEquals(down(Right, 0, 0, 150), Suppress)
-        assert(waitUntil(isScrolling))
+        assert(isScrolling)
         assertEquals(up(Left, 0, 0, 200), Suppress)
         assertEquals(up(Right, 0, 0, 400), Suppress)
         assert(!isScrolling)

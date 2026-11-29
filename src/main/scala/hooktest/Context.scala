@@ -38,31 +38,22 @@ object Context {
     @volatile private var adminCheck = true // default
 
     // Incremented whenever Pass Mode is turned on and the state is initialized. A wheel event queued
-    // before is not sent (InputSender), and an LR trigger wait started before neither resends nor
-    // starts scroll mode (EventWaiter), even if Pass Mode has been turned off again by then: the
-    // physical up may have passed while Pass Mode was on. (The resent downs and ups are checked by
-    // the hook: Windows.dropResent.)
+    // before is not sent (InputSender), even if Pass Mode has been turned off again by then. (The
+    // resent downs and ups are checked by the hook: Windows.dropResent. The LR trigger's wait is
+    // canceled then: EventWaiter.) Changed on the hook thread, read by the sender too.
     private val passModeGeneration = new AtomicInteger(0)
     def getPassModeGeneration: Int = passModeGeneration.get
 
-    // Pass Mode is switched under this lock, and the LR trigger checks Pass Mode and queues its
-    // resent down under it (see EventWaiter.fromTimeout). Held only briefly: SendInput must not
-    // be called under it (it waits for the low-level hooks, on the thread switching Pass Mode).
-    val passModeLock = new Object
-
-    private def newPassModeGeneration(): Unit = passModeLock.synchronized {
+    private def newPassModeGeneration(): Unit =
         passModeGeneration.incrementAndGet()
-    }
 
     private object Pass {
         @volatile private var __mode = false
         def mode = __mode
         // Without the tray and the hooks (also for the tests)
         def setModeCore(b: Boolean): Unit = {
-            passModeLock.synchronized {
-                if (b) passModeGeneration.incrementAndGet()
-                __mode = b
-            }
+            if (b) newPassModeGeneration()
+            __mode = b
 
             // Pass Mode bypasses the event handlers, so nothing they wait for completes while it
             // is on (e.g. the LR trigger wait would resend a down after its up has passed), and
@@ -275,8 +266,9 @@ object Context {
     def getVerticalThreshold = Threshold.vertical
     def getHorizontalThreshold = Threshold.horizontal
 
+    // Changed on the hook thread only (the hooks, RawInput, the exit): no lock. Read by the Swing
+    // thread too (volatile).
     private object Scroll {
-        @volatile private var starting = false
         @volatile private var mode = false
         @volatile private var stime = 0
         @volatile private var sx = 0
@@ -299,10 +291,6 @@ object Context {
         // the drag trigger is a drag then, even if the cursor would not have moved
         @volatile var scrolled = false
 
-        // The LR trigger start was canceled before start ran on the EventWaiter thread: exit was
-        // called while starting (e.g. both buttons released), so start must not start afterwards
-        @volatile private var startCanceled = false
-
         private def setStartPoint(x: Int, y: Int): Unit = {
             sx = x;
             sy = y;
@@ -320,21 +308,14 @@ object Context {
             Windows.restoreCursor
         }
 
-        // generation: for the LR trigger, started on the EventWaiter thread some time after the
-        // physical downs: also refused if Pass Mode has been turned on (or the state initialized)
-        // since then, even if it has been turned off again
-        private def canStart(generation: Option[Int]): Boolean =
-            !closed && !passMode && generation.forall(_ == passModeGeneration.get)
+        private def canStart: Boolean =
+            !closed && !passMode
 
-        def start(info: HookInfo, generation: Option[Int]) = synchronized {
-            // generation is given for the LR trigger only
-            val canceled = generation.isDefined && startCanceled
-            if (generation.isDefined) startCanceled = false
-
+        def start(info: HookInfo) = {
             // Not while in scroll mode: the handlers end it before, another trigger's included (for
-            // the LR trigger, EventWaiter.waiterThread). Without RawInput, the moves would be
+            // the LR trigger, EventWaiter.fromDown). Without RawInput, the moves would be
             // suppressed with no scroll: refused.
-            if (canStart(generation) && !canceled && !mode && Windows.registerRawInput) {
+            if (canStart && !mode && Windows.registerRawInput) {
                 stime = info.time
                 setStartPoint(info.pt.x, info.pt.y)
                 Windows.initScroll
@@ -346,17 +327,10 @@ object Context {
                 scrolled = false
                 mode = true
             }
-            // Also when refused (exiting, Pass Mode or canceled): do not leave the LR trigger
-            // starting
-            starting = false
         }
 
-        def start(kinfo: KHookInfo) = synchronized {
-            // A pending LR trigger start is superseded: cancel it, or it would start scroll mode
-            // again after this one has ended
-            if (starting) startCanceled = true
-
-            if (canStart(None) && !mode && Windows.registerRawInput) {
+        def start(kinfo: KHookInfo) = {
+            if (canStart && !mode && Windows.registerRawInput) {
                 stime = kinfo.time
                 val pt = Windows.getCursorPos
                 setStartPoint(pt.x, pt.y)
@@ -369,39 +343,23 @@ object Context {
                 scrolled = false
                 mode = true
             }
-            starting = false
         }
 
-        def exit = synchronized {
-            // Exiting while the LR trigger start is pending (e.g. both buttons released before
-            // start ran): cancel it, or scroll mode would start afterwards with no button pressed
-            if (starting) {
-                startCanceled = true
-                starting = false
-            }
-
+        def exit =
             exitMode()
-        }
 
-        // At exit: waits for a start in progress (on the EventWaiter thread for the LR trigger),
-        // leaves scroll mode and refuses later starts, so that the cursor is restored and RawInput
-        // is not registered again afterwards
-        def close = synchronized {
+        // At exit: leaves scroll mode and refuses later starts, so that the cursor is restored and
+        // RawInput is not registered again afterwards
+        def close = {
             closed = true
             exitMode()
         }
 
         // Pass Mode bypasses the event handlers, so scroll mode could not be left while it is on.
-        // Turning it on leaves scroll mode and refuses starts until it is turned off. Under the
-        // lock, so that a start in progress on the EventWaiter thread is not missed.
-        def setPassMode(b: Boolean) = synchronized {
+        // Turning it on leaves scroll mode and refuses starts until it is turned off.
+        def setPassMode(b: Boolean) = {
             passMode = b
-            // A pending LR trigger start is refused (Pass Mode generation): do not leave it
-            // starting, the ups after Pass Mode is turned off would be taken for it
-            if (b) {
-                starting = false
-                exitMode()
-            }
+            if (b) exitMode()
         }
 
         def checkExit(time: Int) = {
@@ -414,21 +372,9 @@ object Context {
         def isByKeyboard = byKeyboard
         def getStartTime = stime
         def getStartPoint = (sx, sy)
-
-        // For the LR trigger, on the EventWaiter thread before the offer of the second down returns
-        // (so before the hook handles the ups) and before start, which resets it: set after start,
-        // it would remain. start refuses while closed, in Pass Mode or in another generation (see
-        // start), so do not wait for it then.
-        def setStarting(generation: Int) = synchronized {
-            starting = !mode && !closed && !passMode && generation == passModeGeneration.get
-            if (starting) startCanceled = false
-        }
-
-        def isStarting = starting
     }
 
-    def startScrollMode(info: HookInfo) = Scroll.start(info, None)
-    def startScrollModeFor(generation: Int, info: HookInfo) = Scroll.start(info, Some(generation))
+    def startScrollMode(info: HookInfo) = Scroll.start(info)
     def startScrollMode(kinfo: KHookInfo) = Scroll.start(kinfo)
 
     def exitScrollMode = Scroll.exit
@@ -445,16 +391,13 @@ object Context {
     def isPressedScrollMode = Scroll.isMode && !Scroll.releasedMode
 
     // Pressed scroll mode started by a mouse trigger: the ups of mouse triggers end only this one.
-    // The keyboard trigger can start scroll mode while their downs are handled (e.g. while the LR
-    // trigger start is pending); their ups are then suppressed like their downs.
+    // The keyboard trigger can start scroll mode while their downs are handled (e.g. during the LR
+    // trigger's wait); their ups are then suppressed like their downs.
     def isPressedMouseScrollMode = isPressedScrollMode && !Scroll.isByKeyboard
     def isKeyboardScrollMode = Scroll.isMode && Scroll.isByKeyboard
     def isPressedKeyboardScrollMode = isPressedScrollMode && Scroll.isByKeyboard
 
     def setReleasedScrollMode = Scroll.releasedMode = true
-
-    def setStartingScrollModeFor(generation: Int) = Scroll.setStarting(generation)
-    def isStartingScrollMode = Scroll.isStarting
 
     def isScrolled = Scroll.scrolled
     def setScrolled(): Unit = Scroll.scrolled = true
@@ -506,8 +449,8 @@ object Context {
     }
 
     object LastFlags {
-        // What became of each button's down (ButtonState): left, right, middle, X1, X2. Also set on
-        // the EventWaiter thread (the LR trigger's wait).
+        // What became of each button's down (ButtonState): left, right, middle, X1, X2. On the hook
+        // thread, the LR trigger's wait included (EventWaiter).
         private val buttons = new AtomicReferenceArray[ButtonState](Array.fill(5)(ButtonState.Idle))
 
         private def buttonIndex(me: MouseEvent): Int = me match {
@@ -1973,6 +1916,10 @@ object Context {
         }
         storedSettings = currentSettings
         applyExclusions(name, exclusions)
+        // An LR trigger wait in progress for a down over a program excluded now ends (its down
+        // resent), as scroll mode has ended (applyProperties): the other button pressed there would
+        // start scroll mode over it
+        EventWaiter.endIfExcluded()
 
         refreshSettingsDialog()
         // The tip of the tray icon has the name of the properties
@@ -2200,16 +2147,12 @@ object Context {
 
     private def resetState(r: Reset): Unit = {
         if (r.buttons != ButtonsReset.Keep) {
-            // The physical ups now pass W10Wheel: the LR trigger neither resends nor starts for a
-            // down received before, and the wheel events queued are not sent. A down resent before
-            // and sent after its physical up is dropped by the hook (Windows.dropResent). First, as
-            // Pass Mode does (again for it: as it is): a wait timing out while it is canceled below
-            // sees the new generation and does not resend its down (its state would be reset below,
-            // and its up not resent).
+            // The physical ups now pass W10Wheel: the wheel events queued are not sent, and a down
+            // resent before and sent after its physical up is dropped by the hook (Windows.
+            // dropResent). As Pass Mode does (again for it: as it is).
             newPassModeGeneration()
-            // Cancel the LR trigger wait before the buttons are reset: its timeout could set their
-            // state again after it
-            EventWaiter.offer(Cancel(null))
+            // The LR trigger's wait canceled (its down not resent) before the buttons are reset
+            EventWaiter.cancel()
             EventHandler.initState
         }
 
@@ -2231,7 +2174,7 @@ object Context {
         r.scroll match {
             case ScrollReset.Any => exitScrollMode
             case ScrollReset.Mouse =>
-                if ((Scroll.isMode && !Scroll.isByKeyboard) || Scroll.isStarting) exitScrollMode
+                if (Scroll.isMode && !Scroll.isByKeyboard) exitScrollMode
             case ScrollReset.Keyboard =>
                 if (Scroll.isMode && Scroll.isByKeyboard) exitScrollMode
             case ScrollReset.Keep => ()

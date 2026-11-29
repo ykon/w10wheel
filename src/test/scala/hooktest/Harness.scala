@@ -61,7 +61,17 @@ object Harness {
     private val EXCLUDED_WINDOW = 2
     private val OTHER_WINDOW = 1
 
+    // The timer of the LR trigger's wait running (what its tick calls): ticked by waitTimesOut
+    @volatile private var waitTimer: Option[() => Unit] = None
+    // The timer cannot be started (setWaitTimerFails): as without the message window
+    @volatile private var waitTimerFails = false
+
     private def installHost(): Unit = {
+        Host.startWaitTimer = (_, tick) => {
+            if (!waitTimerFails) waitTimer = Some(tick)
+            !waitTimerFails
+        }
+        Host.stopWaitTimer = () => waitTimer = None
         Host.sendInput = input => {
             senderGate.await()
             if (failSendInput(input))
@@ -157,6 +167,18 @@ object Harness {
     // None sent within timeoutMs
     def noneSent(timeoutMs: Int): Boolean = takeSent(Int.MaxValue, timeoutMs).isEmpty
 
+    // The timer of the LR trigger's wait ticks, as WM_TIMER does on the hook thread (between the
+    // hook's calls): whether one was running
+    def waitTimesOut(): Boolean = waitTimer match {
+        case Some(tick) =>
+            waitTimer = None
+            tick()
+            true
+        case None => false
+    }
+
+    def setWaitTimerFails(b: Boolean): Unit = waitTimerFails = b
+
     def isScrolling: Boolean = Context.isScrollMode
 
     def setAdmin(b: Boolean): Unit = Host.isAdmin = () => b
@@ -170,6 +192,7 @@ object Harness {
         initialized
         releaseSender()
         failSendInput = _ => false
+        waitTimerFails = false
         setPassMode(false)
         Host.isAdmin = () => true
         // No mapping, as at a start (inputLost then releases what an earlier test held)

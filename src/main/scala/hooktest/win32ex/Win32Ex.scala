@@ -3,7 +3,7 @@ package hooktest.win32ex
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.ByReference
-import com.sun.jna.platform.win32.User32
+import com.sun.jna.platform.win32.{ BaseTSD, User32 }
 import com.sun.jna.platform.win32.WinDef._
 
 object User32Ex {
@@ -91,6 +91,8 @@ object User32Ex {
     // https://learn.microsoft.com/windows/win32/termserv/wm-wtssession-change (WTS_SESSION_LOCK,
     // WTS_SESSION_UNLOCK: Wtsapi32)
     val WM_WTSSESSION_CHANGE = 0x02B1
+    // https://learn.microsoft.com/windows/win32/winmsg/wm-timer (wParam: the ID of the timer)
+    val WM_TIMER = 0x0113
     val WM_INPUT = 0x00ff
     val RIM_INPUT = 0
     val RIM_INPUTSINK = 1
@@ -139,4 +141,10 @@ trait User32ExTrait extends User32
     // (HPOWERNOTIFY: null if it failed). Not in User32 of jna-platform.
     def RegisterSuspendResumeNotification(hRecipient: HWND, flags: Int): Pointer
     def UnregisterSuspendResumeNotification(handle: Pointer): Boolean
+
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-settimer (nIDEvent and the
+    // result: UINT_PTR, 0 if it failed; no TimerProc: WM_TIMER is sent to the window). Not in User32
+    // of jna-platform.
+    def SetTimer(hWnd: HWND, nIDEvent: BaseTSD.ULONG_PTR, uElapse: Int, lpTimerFunc: Pointer): BaseTSD.ULONG_PTR
+    def KillTimer(hWnd: HWND, uIDEvent: BaseTSD.ULONG_PTR): Boolean
 }

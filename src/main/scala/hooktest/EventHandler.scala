@@ -139,7 +139,7 @@ object EventHandler {
 
     // The earlier press of the button of a down held scroll mode, and its up was missed: the press
     // of the single or drag trigger (triggerStarted), or one of the pair of the LR, left and right
-    // triggers (both downs suppressed, see EventWaiter.setFlagsOffer; earlierDownSuppressed). Not
+    // triggers (both downs suppressed, see EventWaiter.fromDown; earlierDownSuppressed). Not
     // e.g. the middle trigger's for an X1 down, nor a down passed in the LR trigger's scroll mode
     // after the first up (the other button still holds it). By button, whatever the other buttons
     // have done since (lastEvent).
@@ -205,7 +205,7 @@ object EventHandler {
     // While the keyboard trigger's scroll mode is held, the buttons of the LR, left and right
     // triggers wait as when not scrolling: if the trigger is pressed (the second down, offered to
     // the wait before, whichever button it is), it ends that scroll mode instead of starting one
-    // (EventWaiter.waiterThread), as another trigger does; otherwise the down is resent (or the
+    // (EventWaiter.fromDown), as another trigger does; otherwise the down is resent (or the
     // click) as usual
     private def passPressedScrollMode(down: MouseEvent): Option[LRESULT] = {
         val isTriggerButton = ctx.isLRTrigger || ctx.isTriggerEvent(down)
@@ -287,7 +287,7 @@ object EventHandler {
                 ctx.setReleasedScrollMode
             }
 
-            // Its down was suppressed (setFlagsOffer): handled
+            // Its down was suppressed (EventWaiter.fromDown): handled
             ctx.LastFlags.getAndReset_SuppressedDown(up)
             secondTriggerUp = !secondTriggerUp
             suppress
@@ -295,36 +295,6 @@ object EventHandler {
         else
             None
     }
-
-    private def checkStartingScroll(up: MouseEvent): Option[LRESULT] = {
-        if (ctx.isStartingScrollMode) {
-            logger.debug("check starting scroll")
-            Thread.sleep(1)
-
-            if (!secondTriggerUp) {
-                debug("ignore first up (starting)", up)
-            }
-            else {
-                debug("exit scroll mode (starting)", up)
-                ctx.exitScrollMode
-            }
-
-            ctx.LastFlags.getAndReset_SuppressedDown(up)
-            secondTriggerUp = !secondTriggerUp
-            suppress
-        }
-        else
-            None
-    }
-
-    // The wait of the earlier press of the button of a down may have timed out after procDown reset
-    // the flags of this down: its resent flag (EventWaiter.fromTimeout) is not of this press, whose
-    // up would be resent for a down the hook drops (its press is not the current one), with the
-    // wait of this press not offered that up (its down resent later, left pressed). Reset it when
-    // no wait is in progress any more: a timeout is handled before the wait ends (EventWaiter.poll).
-    // No flag of this press has been set yet (lrDown).
-    private def resetRacedResentDown(down: MouseEvent): Unit =
-        ctx.LastFlags.resetFor(down)
 
     private def offerEventWaiter(me: MouseEvent): Option[LRESULT] = {
         // The up of the other button than the waiting down, whose own down did not reach the
@@ -354,7 +324,6 @@ object EventHandler {
         else if (me.isDown && EventWaiter.isWaitingFor(me)) {
             debug("cancel the wait (down of the waiting button)", me)
             EventWaiter.cancel()
-            resetRacedResentDown(me)
             None
         }
         else if (EventWaiter.offer(me)) {
@@ -364,10 +333,8 @@ object EventHandler {
             if (me.isDown) secondTriggerUp = false
             suppress
         }
-        else {
-            if (me.isDown) resetRacedResentDown(me)
+        else
             None
-        }
     }
 
     private def checkSuppressedDown(up: MouseEvent): Option[LRESULT] = {
@@ -599,7 +566,7 @@ object EventHandler {
             checkSameLastEvent,
             // (the flags of the earlier press are reset by procDown)
             // A wait in progress gets the down first, whatever the scroll mode: started during the
-            // keyboard trigger's scroll mode, the second down ends it (see EventWaiter.waiterThread),
+            // keyboard trigger's scroll mode, the second down ends it (see EventWaiter.fromDown),
             // also if it is locked now (the keyboard trigger released quickly in between); it would
             // not be offered after checkExitScrollDown, and the wait would resend its down
             offerEventWaiter,
@@ -629,10 +596,7 @@ object EventHandler {
             //checkSingleSuppressed,
             checkPassedDown,
             checkExitScrollUpLR,
-            checkStartingScroll,
             offerEventWaiter,
-            // The wait timed out during the checks above: its down has been resent
-            checkResentDown,
             checkSuppressedDown,
             endNotTrigger
         )
@@ -959,7 +923,7 @@ object EventHandler {
                 case _ => ()
             }
 
-            if ((ctx.isScrollMode || ctx.isStartingScrollMode) && !ctx.isKeyboardScrollMode) {
+            if (ctx.isScrollMode && !ctx.isKeyboardScrollMode) {
                 logger.debug("changeTrigger: exit scroll mode")
                 ctx.exitScrollMode
             }

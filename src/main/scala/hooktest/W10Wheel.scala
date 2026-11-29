@@ -36,17 +36,12 @@ object W10Wheel {
         Hook.unhook
 
         // Cancel an LR trigger wait: after its timeout it would resend a down whose up does not
-        // come any more (the hook is removed). Must not stop the rest (storing the properties).
-        try {
-            EventWaiter.offer(Cancel(null))
-        }
-        catch {
-            case e: Exception => logger.warn(s"procExit: $e")
-        }
+        // come any more (the hook is removed)
+        EventWaiter.cancel()
 
         // Exiting while scrolling (e.g. --sendExit): restore the cursor and unregister RawInput.
-        // This also waits for a scroll start in progress and refuses later ones. Maybe at the end
-        // of the session (WM_ENDSESSION): no dialog.
+        // This also refuses later scroll starts. Maybe at the end of the session (WM_ENDSESSION):
+        // no dialog.
         try {
             ctx.closeScrollMode
         }

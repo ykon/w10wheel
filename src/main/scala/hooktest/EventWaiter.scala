@@ -5,145 +5,46 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+// The wait of the LR trigger (and of the Left and Right triggers) for the second button: started by
+// the mouse hook at the trigger's down (suppressed), ended by the event that decides it (the other
+// button's down starts scroll mode, the same button's up resends a click, a move or another button
+// resends the down) or by the timeout (the down resent). All on the hook thread (HookThread): an
+// event is decided while the hook handles it, the timeout by a timer (Host.startWaitTimer, WM_TIMER)
+// or by the time of a later event (expireIfDue), whichever comes first. Nothing else changes the
+// state between the hook's calls, so it needs no lock. As W10Wheel.NET's EventWaiter.
+import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 
 object EventWaiter {
-    // http://hsmemo.github.io/articles/no3059sSJ.html
-    private val THREAD_PRIORITY = 7 // THREAD_PRIORITY_ABOVE_NORMAL
-
     private val ctx = Context
     private val logger = Logger.getLogger()
 
-    // The event offered to the wait (one at most)
-    private val sync = new ArrayBlockingQueue[MouseEvent](1)
+    // down: the physical down waited for, with its press (Windows.pressIdOf, for the hook: Windows.
+    // dropResent), whether the keyboard trigger's scroll mode was on then (see fromDown), and the
+    // timeout
+    private case class Wait(id: Int, down: MouseEvent, press: Int, keyboardScroll: Boolean, timeout: Int)
 
-    // A wait is in progress: set by start (before the wait is queued), reset when the wait has
-    // been handled (see poll)
-    private val waiting = new AtomicBoolean(false)
-    private var waitingEvent: MouseEvent = NonEvent(null)
+    private var waiting: Option[Wait] = None
+    // The ID of the last wait: a tick of the timer of an earlier one does nothing
+    private var lastId = 0
 
-    private def setFlagsOffer(me: MouseEvent): Unit = {
-        //logger.debug("setFlagsOffer")
-        me match {
-            case Move(_) => {
-                logger.debug(s"setFlagsOffer - setResent (Move): ${waitingEvent.name}")
-                ctx.LastFlags.setResent(waitingEvent)
-                //Thread.sleep(1)
-            }
-            case LeftUp(_) | RightUp(_) =>
-                // The up of the same button (the other's ends the wait as a move: EventHandler.
-                // offerEventWaiter): resent with the down, the click is done
-                logger.debug(s"setFlagsOffer - click (Up): ${waitingEvent.name}")
-            case LeftDown(_) | RightDown(_) => {
-                logger.debug(s"setFlagsOffer - setSuppressed: ${waitingEvent.name}")
-                ctx.LastFlags.setSuppressed(waitingEvent)
-                ctx.LastFlags.setSuppressed(me)
-                // The scroll is starting already (waiterThread)
-            }
-            case Cancel(_) => logger.debug("setFlagsOffer: cancel")
-            case _ => throw new IllegalStateException(me.name)
-        }
-    }
-
-    // Returns when the wait has handled the event (true) or has ended without it (false): what
-    // the wait queues (resends) comes before what the hook queues for the events after (e.g. the
-    // resent up for the physical up of a resent down)
-    def offer(me: MouseEvent): Boolean = {
-        if (waiting.get) {
-            if (!sync.offer(me))
-                throw new IllegalStateException(s"EventWaiter.offer: ${me.name}")
-
-            while (waiting.get)
-                Thread.`yield`()
-
-            // Still there: the wait ended (timeout) before taking it
-            if (sync.poll() == null) {
-                setFlagsOffer(me)
-                true
-            }
-            else
-                false
-        }
-        else
-            false
-    }
-
-    // Ends the wait in progress as a move does (on the hook thread): its down is resent now, its up
-    // at its physical up (EventHandler.checkResentDown). For an event that passes as it is (me, at
-    // whose point): another button's down or up, or the up of the other button of the pair whose
-    // down passed (EventHandler.endWaitByOtherButton, checkPassedDown, offerEventWaiter). False if
-    // no wait got it (none, or it has timed out meanwhile: its down resent).
-    def endByResend(me: MouseEvent): Boolean =
-        offer(Move(me.info))
-
-    // Cancels the wait (on the hook thread, e.g. when the trigger changes): the down that was
-    // waiting, if the wait was canceled (the down is not resent)
-    def cancel(): Option[MouseEvent] = {
-        val down = waitingEvent
-        if (offer(Cancel(null))) Some(down) else None
-    }
-
-    // Whether a wait is in progress for a down of another button than me's, a down or an up (on the
-    // hook thread)
-    def isWaitingOtherThan(me: MouseEvent): Boolean =
-        waiting.get && !waitingEvent.ofSameButton(me)
-
-    // Whether a wait is in progress for a down of the same button as down's (on the hook thread)
-    def isWaitingFor(down: MouseEvent): Boolean =
-        waiting.get && waitingEvent.sameEvent(down)
-
-    // Whether a wait is in progress for a down at the point of me (on the hook thread): a move
-    // there has not moved the cursor
-    def isWaitingAt(me: MouseEvent): Boolean =
-        waiting.get && Mouse.samePoint(waitingEvent, me)
-
-    // handle is called with the result (None: timeout) before waiting is reset, so before an
-    // offer made meanwhile returns
-    private def poll(timeout: Long)(handle: Option[MouseEvent] => Unit): Unit = {
-        try {
-            handle(Option(sync.poll(timeout, TimeUnit.MILLISECONDS)))
-        }
-        finally {
-            waiting.set(false)
-        }
-    }
-
-    // w: the physical down waited for, with the Pass Mode generation and the press (see
-    // Windows.pressIdOf) recorded when it was received (see start), and whether the keyboard
-    // trigger's scroll mode was on then
-    private case class Wait(down: MouseEvent, generation: Int, press: Int, keyboardScroll: Boolean)
-
-    private def fromTimeout(w: Wait): Unit = {
-        val down = w.down
-
-        // The resent flag is also seen by the up of a later press: if Pass Mode has been turned on
-        // (or the state initialized) since the physical down, neither set it nor resend. Checked
-        // under passModeLock, under which Pass Mode is switched.
-        ctx.passModeLock.synchronized {
-            if (ctx.isPassMode || ctx.getPassModeGeneration != w.generation) {
-                logger.debug(s"wait Trigger (${down.name} -->> Timeout): dropped (Pass Mode)")
-            }
-            else {
-                logger.debug(s"wait Trigger (${down.name} -->> Timeout): resend ${down.name}")
-                // Queue the down first: the up of a hook seeing the flag is queued after it
-                Windows.resendDown(w.generation, w.press, down)
-                ctx.LastFlags.setResent(down)
-            }
-        }
+    private def endWait(): Unit = {
+        waiting = None
+        Host.stopWaitTimer()
     }
 
     private def fromMove(w: Wait): Unit = {
         val down = w.down
-        //ctx.LastFlags.setResent(down)
         logger.debug(s"wait Trigger (${down.name} -->> Move): resend ${down.name}")
-        Windows.resendDown(w.generation, w.press, down)
+        // The down first, then its flag: the up of the press resends its up after it (EventHandler.
+        // checkResentDown)
+        Windows.resendDown(w.press, down)
+        ctx.LastFlags.setResent(down)
     }
 
+    // The same button's up (the other's is not offered: EventHandler.offerEventWaiter): resent with
+    // the down, the click is done
     private def fromUp(w: Wait, up: MouseEvent): Unit = {
         val down = w.down
-        //ctx.LastFlags.setResent(down)
 
         def resendC(mc: MouseClick) = {
             logger.debug(s"wait Trigger (${down.name} -->> ${up.name}): resend ${mc.name}")
@@ -152,11 +53,10 @@ object EventWaiter {
 
         def resendUD = {
             logger.debug(s"wait Trigger (${down.name} -->> ${up.name}): resend ${down.name}, ${up.name}")
-            Windows.resendDownUp(w.generation, down, up)
+            Windows.resendDownUp(down, up)
         }
 
         (down, up) match {
-            // The same button's up (the other's is not offered: EventHandler.offerEventWaiter)
             case (LeftDown(_), LeftUp(_)) => {
                 if (Mouse.samePoint(down, up))
                     resendC(LeftClick(down.info))
@@ -175,80 +75,145 @@ object EventWaiter {
         }
     }
 
+    // The other button's down: both downs are suppressed (their ups too, EventHandler.
+    // checkExitScrollUpLR, checkSuppressedDown), and scroll mode starts. Started in the hook, as the
+    // other triggers start it.
     private def fromDown(w: Wait, d2: MouseEvent): Unit = {
-        //ctx.LastFlags.setSuppressed(d1)
-        //ctx.LastFlags.setSuppressed(d2)
+        ctx.LastFlags.setSuppressed(w.down)
+        ctx.LastFlags.setSuppressed(d2)
 
-        logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): start scroll mode")
-        // Refused if Pass Mode has been turned on (or the state initialized) since the physical down
-        Context.startScrollModeFor(w.generation, d2.info)
+        // The keyboard trigger's scroll mode is on (see EventHandler.passPressedScrollMode): the LR
+        // trigger ends it instead of starting one, as another trigger does. Neither started if it
+        // was on when the wait started and has ended since (the keyboard trigger released in
+        // between): the trigger was pressed to end it.
+        if (w.keyboardScroll || ctx.isKeyboardScrollMode) {
+            logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): exit scroll mode (keyboard)")
+            if (ctx.isKeyboardScrollMode)
+                ctx.exitScrollMode
+        }
+        else {
+            logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): start scroll mode")
+            ctx.startScrollMode(d2.info)
+        }
     }
 
-    private def dispatchEvent(w: Wait, res: MouseEvent) = res match {
+    private def dispatchEvent(w: Wait, me: MouseEvent): Unit = me match {
         case Move(_) => fromMove(w)
-        case LeftUp(_) | RightUp(_) => fromUp(w, res)
-        case LeftDown(_) | RightDown(_) => fromDown(w, res)
+        case LeftUp(_) | RightUp(_) => fromUp(w, me)
+        case LeftDown(_) | RightDown(_) => fromDown(w, me)
         case Cancel(_) => logger.debug("dispatchEvent: cancel")
-        case _ => throw new IllegalStateException()
+        case _ => throw new IllegalStateException(me.name)
     }
 
-    private val waiterQueue = new ArrayBlockingQueue[Wait](1)
+    // The wait ended by me, the event the hook is handling (Cancel: nothing resent): false if no wait
+    // is in progress
+    def offer(me: MouseEvent): Boolean = waiting match {
+        case None => false
+        case Some(w) =>
+            endWait()
+            dispatchEvent(w, me)
+            true
+    }
 
-    private val waiterThread = new Thread(() =>
-        while (true) {
-            try {
-                val w = waiterQueue.take
+    private def fromTimeout(w: Wait): Unit = {
+        val down = w.down
+        // Pass Mode cancels the wait when it is turned on (Context.onPassModeOn): not resent in it
+        // anyway
+        if (ctx.isPassMode)
+            logger.debug(s"wait Trigger (${down.name} -->> Timeout): dropped (Pass Mode)")
+        else {
+            logger.debug(s"wait Trigger (${down.name} -->> Timeout): resend ${down.name}")
+            Windows.resendDown(w.press, down)
+            ctx.LastFlags.setResent(down)
+        }
+    }
 
-                // The scroll start (second down) takes longer: it is done after the offer returns,
-                // the hook handles the ups meanwhile as starting (set before the offer returns)
-                var second: MouseEvent = NonEvent(null)
-                poll(Context.getPollTimeout)(res => res match {
-                    case Some(d2 @ (LeftDown(_) | RightDown(_))) =>
-                        // The keyboard trigger's scroll mode is on (see EventHandler.
-                        // passPressedScrollMode): the LR trigger ends it instead of starting one, as
-                        // another trigger does. Decided here, before the offer returns: the hook
-                        // waits for it, so the keyboard trigger cannot end the scroll mode meanwhile
-                        // (its up), which would let the LR trigger start one after (not as starting
-                        // either). Neither started if it was on when the wait started and has ended
-                        // since (the keyboard trigger released in between): the trigger was pressed
-                        // to end it.
-                        if (w.keyboardScroll || ctx.isKeyboardScrollMode) {
-                            logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): exit scroll mode (keyboard)")
-                            if (ctx.isKeyboardScrollMode)
-                                ctx.exitScrollMode
-                        }
-                        else {
-                            ctx.setStartingScrollModeFor(w.generation)
-                            second = d2
-                        }
-                    case Some(res) => dispatchEvent(w, res)
-                    case None => fromTimeout(w)
-                })
-
-                if (second.isDown)
-                    dispatchEvent(w, second)
-            }
-            catch {
-                case e: Exception => logger.warn(s"EventWaiter: $e")
+    // The timer of the wait id has ticked (on the hook thread)
+    private def onTimer(id: Int): Unit = {
+        try {
+            waiting match {
+                case Some(w) if w.id == id =>
+                    endWait()
+                    fromTimeout(w)
+                case _ => ()
             }
         }
-    )
+        catch {
+            case e: Exception => logger.warn(s"EventWaiter.onTimer: $e")
+        }
+    }
 
-    waiterThread.setDaemon(true)
-    waiterThread.setPriority(THREAD_PRIORITY)
-    waiterThread.start
+    // Called by the mouse hook for each button event before it is handled (not for the moves, see
+    // Hook.procMouse): a physical event later than the timeout after the waiting down is not its
+    // pair, whether the timer has ticked yet or not (the timer can be late: WM_TIMER comes only when
+    // no other message is waiting, and not while the thread is busy). The timeout is handled first,
+    // as if the timer had ticked before the event. Not for the injected events, whose time is not of
+    // the physical input.
+    def expireIfDue(info: HookInfo): Unit = waiting match {
+        case Some(w) if !Windows.isInjectedEvent(Move(info)) && info.time - w.down.info.time > w.timeout =>
+            endWait()
+            fromTimeout(w)
+        case _ => ()
+    }
 
-    // RightDown or LeftDown
+    // Ends the wait in progress as a move does: its down is resent now, its up at its physical up
+    // (EventHandler.checkResentDown). For an event that passes as it is (me, at whose point): another
+    // button's down or up, or the up of the other button of the pair whose down passed (EventHandler.
+    // endWaitByOtherButton, checkPassedDown, offerEventWaiter). False if no wait is in progress.
+    def endByResend(me: MouseEvent): Boolean =
+        offer(Move(me.info))
+
+    // Cancels the wait (e.g. when the trigger changes): the down that was waiting, if a wait was
+    // canceled (the down is not resent)
+    def cancel(): Option[MouseEvent] = waiting match {
+        case Some(w) =>
+            endWait()
+            Some(w.down)
+        case None => None
+    }
+
+    // Whether a wait is in progress for a down of another button than me's, a down or an up
+    def isWaitingOtherThan(me: MouseEvent): Boolean =
+        waiting.exists(w => !w.down.ofSameButton(me))
+
+    // Whether a wait is in progress for a down of the same button as down's
+    def isWaitingFor(down: MouseEvent): Boolean =
+        waiting.exists(_.down.sameEvent(down))
+
+    // Whether a wait is in progress for a down at the point of me: a move there has not moved the
+    // cursor
+    def isWaitingAt(me: MouseEvent): Boolean =
+        waiting.exists(w => Mouse.samePoint(w.down, me))
+
+    // The excluded programs changed (a load: Context.selectProperties): a wait for a down at a point
+    // excluded now ends as a move ends it (its down resent, its up at its physical up), as the
+    // trigger pressed there would have passed (EventHandler.passExcludedWindowLR). Else the other
+    // button pressed there would start scroll mode over the program excluded.
+    def endIfExcluded(): Unit = waiting match {
+        case Some(w) if Windows.isExcludedWindowAt(w.down.info.pt) =>
+            logger.debug(s"wait Trigger (${w.down.name}): excluded now, resend")
+            endByResend(w.down)
+        case _ => ()
+    }
+
+    // Called by the mouse hook when the physical down (RightDown or LeftDown) is received
+    // (suppressed). If the timer cannot be started (no message window, or SetTimer failed), the wait
+    // times out at once (its down resent): it would last until the next event, and a button held
+    // still would not reach the application (e.g. a long press). The pair cannot start scroll mode
+    // then, as RawInput without the message window could not either.
     def start(down: MouseEvent): Unit = {
         if (!down.isDown)
             throw new IllegalArgumentException
 
-        waitingEvent = down
-        // Before queuing the wait: set after it, the wait could already have timed out (and reset
-        // waiting), leaving waiting set without a wait, so that the next offer would never return
-        waiting.set(true)
-        // Called by the mouse hook when the physical down is received: record the Pass Mode
-        // generation and the press now, the resend happens later on the waiter thread
-        waiterQueue.put(Wait(down, ctx.getPassModeGeneration, Windows.pressIdOf(down), ctx.isKeyboardScrollMode))
+        lastId += 1
+        val id = lastId
+        val timeout = ctx.getPollTimeout
+        val w = Wait(id, down, Windows.pressIdOf(down), ctx.isKeyboardScrollMode, timeout)
+        waiting = Some(w)
+        if (!Host.startWaitTimer(timeout, () => onTimer(id))) {
+            logger.warn("EventWaiter: no timer, timed out at once")
+            endWait()
+            fromTimeout(w)
+        }
     }
 }

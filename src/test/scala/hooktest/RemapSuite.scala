@@ -26,19 +26,11 @@ class RemapSuite extends munit.FunSuite {
 
     private def notScrolling(): Unit = assert(!isScrolling, "not scrolling")
 
-    // Waits up to 1 s for cond
-    private def waitUntil(cond: => Boolean): Boolean = {
-        val deadline = System.nanoTime + 1000000000L
-        while (!cond && System.nanoTime < deadline)
-            Thread.sleep(5)
-        cond
-    }
+    // Scroll mode starts in the hook (the LR trigger's too): at once
+    private def scrolling(): Unit = assert(isScrolling, "scrolling")
 
-    // The LR trigger's scroll starts on the waiter thread
-    private def scrolling(): Unit = assert(waitUntil(isScrolling), "scrolling")
-
-    // The LR trigger's wait (pollTimeout: 200 ms) timed out on the waiter thread: its down resent
-    private def waitTimesOut(): Unit = Thread.sleep(500)
+    // The LR trigger's wait times out (its timer ticks): its down resent
+    private def waitTimesOut(): Unit = assert(Harness.waitTimesOut(), "a wait timed out")
 
     private def sentInputs(count: Int): List[INPUT] = takeSent(count, 1000)
 

@@ -7,8 +7,8 @@ package hooktest
 
 // The mouse triggers (EventHandler, EventWaiter, the checks of Windows), as W10Wheel.NET tests them
 // (W10Wheel.Tests, MouseTests.fs), ported from the Rust version (w10wheel.rs, trigger.rs). The
-// code as it is. The LR trigger's wait runs on its own thread (EventWaiter): its scroll starts, and
-// its timeout resends, some time after the hook returns.
+// code as it is. The LR trigger's wait is decided in the hook (EventWaiter): its scroll starts at
+// once, and its timeout resends when the tests tick its timer (waitTimesOut).
 
 import com.sun.jna.platform.win32.BaseTSD.ULONG_PTR
 import com.sun.jna.platform.win32.WinUser.INPUT
@@ -20,16 +20,11 @@ import Harness.Decision._
 class MouseSuite extends munit.FunSuite {
     private def notScrolling(): Unit = assert(!isScrolling, "not scrolling")
 
-    // Waits up to 1 s for cond
-    private def waitUntil(cond: => Boolean): Boolean = {
-        val deadline = System.nanoTime + 1000000000L
-        while (!cond && System.nanoTime < deadline)
-            Thread.sleep(5)
-        cond
-    }
+    // Scroll mode starts in the hook (the LR trigger's too): at once
+    private def scrolling(): Unit = assert(isScrolling, "scrolling")
 
-    // The LR trigger's scroll starts on the waiter thread
-    private def scrolling(): Unit = assert(waitUntil(isScrolling), "scrolling")
+    // The LR trigger's wait times out (its timer ticks): its down resent
+    private def timesOut(): Unit = assert(waitTimesOut(), "a wait timed out")
 
     // The sent inputs within 1 s, count of them
     private def sentInputs(count: Int): List[INPUT] = takeSent(count, 1000)
@@ -132,6 +127,7 @@ class MouseSuite extends munit.FunSuite {
     test("the LR wait timed out resends its down, and the up for it") {
         reset(DataID.LR, DataID.None)
         assertEquals(down(Left, 50, 60, 100), Suppress)
+        timesOut()
         val downs = sentInputs(1)
         assertEquals(buttonsOf(downs), List((Left, true)))
 
@@ -143,6 +139,77 @@ class MouseSuite extends munit.FunSuite {
         assertEquals(receive(downs.head), Pass)
         assertEquals(receive(ups.head), Pass)
         notScrolling()
+    }
+
+    test("a second down later than the timeout is not the pair, whether the timer has ticked or not") {
+        // The timer late (WM_TIMER waits for the other messages): Right's down 300 ms after Left's
+        // ends the wait as the timeout (Left's down resent first), and waits itself
+        reset(DataID.LR, DataID.None)
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        assertEquals(down(Right, 10, 10, 400), Suppress)
+        notScrolling()
+        val downs = sentInputs(1)
+        assertEquals(buttonsOf(downs), List((Left, true)))
+        assertEquals(receive(downs.head), Pass)
+        // Right's wait times out in its turn: its down resent, both ups resent for them
+        timesOut()
+        val rDown = sentInputs(1)
+        assertEquals(buttonsOf(rDown), List((Right, true)))
+        assertEquals(receive(rDown.head), Pass)
+        assertEquals(up(Left, 10, 10, 700), Suppress)
+        assertEquals(up(Right, 10, 10, 720), Suppress)
+        assertEquals(buttonsOf(sentInputs(2)), List((Left, false), (Right, false)))
+
+        // Exactly at the timeout: still the pair (as the Rust version, later than it is not)
+        reset(DataID.LR, DataID.None)
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        assertEquals(down(Right, 10, 10, 300), Suppress)
+        scrolling()
+        assert(noneSent(50))
+    }
+
+    test("the LR wait whose timer cannot be started times out at once") {
+        // No message window (or SetTimer failed): the down is resent at once, as at the timeout,
+        // so that a button held still reaches the application; its up is resent at its up
+        reset(DataID.LR, DataID.None)
+        setWaitTimerFails(true)
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        assert(!waitTimesOut())
+        val downs = sentInputs(1)
+        assertEquals(buttonsOf(downs), List((Left, true)))
+        assertEquals(receive(downs.head), Pass)
+        // No pair: the other button is not taken for it
+        assertEquals(down(Right, 10, 10, 150), Suppress)
+        notScrolling()
+        assertEquals(up(Left, 10, 10, 1000), Suppress)
+        assertEquals(buttonsOf(sentInputs(2)), List((Right, true), (Left, false)))
+    }
+
+    test("the LR pair stops the timer of the wait") {
+        // Scroll mode starts in the hook (no thread of its own): at once, and no timeout follows
+        reset(DataID.LR, DataID.None)
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        assertEquals(down(Right, 10, 10, 150), Suppress)
+        scrolling()
+        assert(!waitTimesOut())
+        assert(noneSent(50))
+    }
+
+    test("a move later than the timeout before the timer ticks ends the wait as a move does") {
+        // The timer late: the move would pass before the down resent for the timeout. It ends the
+        // wait as a move in it does: this first move is suppressed (the cursor not moved by it) and
+        // the down resent, with no timeout left for the timer. (Whether the moves after it come
+        // before the down depends on the sender, as for a move in the wait: not checked here.)
+        reset(DataID.LR, DataID.None)
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        assertEquals(move(12, 10, 400), Suppress)
+        assert(!waitTimesOut())
+        val downs = sentInputs(1)
+        assertEquals(buttonsOf(downs), List((Left, true)))
+        assertEquals(receive(downs.head), Pass)
+        assertEquals(move(14, 10, 410), Pass)
+        assertEquals(up(Left, 14, 10, 500), Suppress)
+        assertEquals(buttonsOf(sentInputs(1)), List((Left, false)))
     }
 
     test("a waiting down resent by a move passes, and the up for it") {
@@ -263,6 +330,7 @@ class MouseSuite extends munit.FunSuite {
         exclude()
         addExcludedPoint(100, 100)
         down(Left, 10, 10, 100)
+        timesOut()
         val downs = sentInputs(1)
         assertEquals(receive(downs.head), Pass)
         // Longer from now: only Left's up can end Right's wait
@@ -290,7 +358,6 @@ class MouseSuite extends munit.FunSuite {
         assertEquals(buttonsOf(downs), List((Left, true)))
         assertEquals(receive(downs.head), Pass)
         down(Right, 10, 10, 200)
-        Thread.sleep(50)
         notScrolling()
     }
 
@@ -378,6 +445,7 @@ class MouseSuite extends munit.FunSuite {
     test("the trigger changed after the LR wait resent its down: its up is resent") {
         reset(DataID.LR, DataID.None)
         down(Left, 10, 10, 100)
+        timesOut()
         val downs = sentInputs(1)
         assertEquals(receive(downs.head), Pass)
         Context.ForTests.setTrigger(DataID.Middle)
@@ -391,13 +459,15 @@ class MouseSuite extends munit.FunSuite {
         reset(DataID.LR, DataID.None)
         down(Left, 10, 10, 100)
         Context.ForTests.setTrigger(DataID.Middle)
-        assert(noneSent(400))
+        assert(!waitTimesOut())
+        assert(noneSent(50))
         assertEquals(up(Left, 10, 10, 500), Suppress)
     }
 
     test("a down resent for a press forgotten is dropped, one of an unknown kind passes") {
         reset(DataID.LR, DataID.None)
         down(Left, 10, 10, 100)
+        timesOut()
         val d = sentInputs(1).head
         // The press forgotten (e.g. the session locked) before the resent down reaches the hook:
         // the down would leave the button pressed
@@ -416,7 +486,8 @@ class MouseSuite extends munit.FunSuite {
         assertEquals(keyDown(VK_LMENU, 110), Suppress)
         Context.ForTests.passModeOn()
         // The wait's down is not resent
-        assert(noneSent(400))
+        assert(!waitTimesOut())
+        assert(noneSent(50))
         // The up of the key suppressed in its scroll is suppressed alone, as its down was
         assertEquals(keyUp(VK_LMENU, 600), Suppress)
         assertEquals(keyUp(VK_LMENU, 650), Pass)

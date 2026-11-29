@@ -6,7 +6,7 @@ package hooktest
  */
 
 import com.sun.jna.Pointer
-import com.sun.jna.platform.win32.{ Kernel32, User32, WinNT, WinUser }
+import com.sun.jna.platform.win32.{ BaseTSD, Kernel32, User32, WinNT, WinUser }
 import com.sun.jna.platform.win32.WinDef._
 import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
@@ -24,6 +24,7 @@ object Host {
     private val u32 = User32.INSTANCE
     private val u32ex = User32Ex.INSTANCE
     private val k32 = Kernel32.INSTANCE
+    private val logger = Logger.getLogger()
 
     // One input sent (SendInput): whether it was
     @volatile var sendInput: INPUT => Boolean =
@@ -77,6 +78,55 @@ object Host {
         val pid = new IntByReference
         u32.GetWindowThreadProcessId(hWnd, pid)
         pid.getValue
+    }
+
+    // The timer of the LR trigger's wait (EventWaiter): started for a time (ms) with what to call when
+    // it ticks (once), and stopped. A timer of the message window (SetTimer: WM_TIMER, see
+    // waitTimerTicked): it ticks on the hook thread, between the hook's calls, so the wait needs no
+    // thread of its own. Each start has a timer ID of its own: a tick of a timer stopped or started
+    // again is not raised. Whether it was started: not without the message window, nor if SetTimer
+    // fails (EventWaiter.start then times out at once). The tests tick it themselves.
+    private var waitTick: () => Unit = () => ()
+    private var waitTimerId = 0L
+
+    private def killWaitTimer(): Unit = {
+        if (waitTimerId != 0) {
+            u32ex.KillTimer(Windows.getMessageWindow, new BaseTSD.ULONG_PTR(waitTimerId))
+            waitTimerId = 0
+        }
+    }
+
+    // Timer IDs of the wait: any but 0, the message window has no other timer
+    private var lastWaitTimerId = 0L
+
+    @volatile var startWaitTimer: (Int, () => Unit) => Boolean = (ms, tick) => {
+        killWaitTimer()
+        val hwnd = Windows.getMessageWindow
+        if (hwnd == null)
+            false
+        else {
+            lastWaitTimerId = lastWaitTimerId % 0x7FFFFFFFL + 1
+            waitTick = tick
+            if (u32ex.SetTimer(hwnd, new BaseTSD.ULONG_PTR(lastWaitTimerId), math.max(ms, 10), null).longValue != 0) {
+                waitTimerId = lastWaitTimerId
+                true
+            }
+            else {
+                logger.warn(s"SetTimer: ${Windows.getLastErrorMessage}")
+                false
+            }
+        }
+    }
+
+    @volatile var stopWaitTimer: () => Unit = () => killWaitTimer()
+
+    // WM_TIMER of the message window (Windows), on the hook thread: the wait's tick, if it is the
+    // timer running
+    def waitTimerTicked(id: Long): Unit = {
+        if (id != 0 && id == waitTimerId) {
+            killWaitTimer()
+            waitTick()
+        }
     }
 
     // Whether W10Wheel runs as administrator (Admin.isAdmin, read once): remapping works only then

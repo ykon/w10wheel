@@ -164,10 +164,10 @@ object KEventHandler {
         case _ => throw new IllegalArgumentException()
     }
 
-    // The scroll mode of a mouse trigger is held (or its start pending): pressing the keyboard
-    // trigger ends it. Its down is suppressed, and so are its repeats and its up (keyUp).
+    // The scroll mode of a mouse trigger is held: pressing the keyboard trigger ends it. Its down is
+    // suppressed, and so are its repeats and its up (keyUp).
     private def checkExitOtherScroll(ke: KeyboardEvent): Option[LRESULT] = {
-        if (ctx.isPressedMouseScrollMode || ctx.isStartingScrollMode) {
+        if (ctx.isPressedMouseScrollMode) {
             debug("exit scroll mode (other trigger)", ke)
             ctx.exitScrollMode
             ctx.LastFlags.setSuppressed(ke)
