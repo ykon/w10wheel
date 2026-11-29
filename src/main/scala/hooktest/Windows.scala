@@ -86,10 +86,21 @@ object Windows {
                     procRawInput(lParam)
                 // Not at WM_QUERYENDSESSION (DefWindowProc allows the end): the shutdown or logoff
                 // can still be canceled there, and W10Wheel stayed in the tray without working.
-                // WM_ENDSESSION with wParam TRUE comes only when the session is actually ending.
+                // WM_ENDSESSION with wParam TRUE comes only when the session is actually ending, or
+                // when W10Wheel alone is asked to close, the session going on (ENDSESSION_CLOSEAPP,
+                // sent by the Restart Manager, e.g. for an update of files it uses): then it exits as
+                // by Exit (the message loop ends, and the exit is done after it, W10Wheel.main).
+                // Done here, the exit would leave the loop running, with the tray icon, no hooks and
+                // the lock of the instance released.
                 case WM_ENDSESSION =>
-                    if (wParam.intValue != 0)
-                        W10Wheel.procExit
+                    if (wParam.intValue != 0) {
+                        if ((lParam.longValue & ENDSESSION_CLOSEAPP) != 0) {
+                            logger.debug("WM_ENDSESSION: close app (Restart Manager)")
+                            ctx.exitAction()
+                        }
+                        else
+                            W10Wheel.procExit
+                    }
                     return new LRESULT(0)
                 // The suspend and resume, the lock and unlock (see SessionEvents.procMessage)
                 case WM_POWERBROADCAST | WM_WTSSESSION_CHANGE =>

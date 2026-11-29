@@ -1516,10 +1516,16 @@ object Context {
     def commitSettingsDialog(): Unit =
         Option(settingsDialog).foreach(_.commitAll())
 
-    // Exit (the tray menu, --sendExit): the message loop of the hook thread ends, then W10Wheel exits
-    // (W10Wheel.main). From any thread.
-    def exitAction(): Unit =
+    // Exit (the tray menu, --sendExit, the Restart Manager: Windows): the message loop of the hook
+    // thread ends, then W10Wheel exits (W10Wheel.main). From any thread, also before the loop (the
+    // Restart Manager's close handled while starting: the loop ends at once, see HookThread.run).
+    @volatile private var exitRequested = false
+    def isExitRequested: Boolean = exitRequested
+
+    def exitAction(): Unit = {
+        exitRequested = true
         HookThread.quit()
+    }
 
     private def isInvalidValue(e: Throwable) = e match {
         // NumberFormatException is an IllegalArgumentException (as toBoolean throws)

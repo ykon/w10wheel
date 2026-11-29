@@ -85,6 +85,9 @@ object User32Ex {
 
     val WM_QUERYENDSESSION = 0x0011
     val WM_ENDSESSION = 0x0016
+    // WM_ENDSESSION (lParam): the application alone is closed, the session going on (the Restart
+    // Manager)
+    val ENDSESSION_CLOSEAPP = 0x1L
     // https://learn.microsoft.com/windows/win32/termserv/wm-wtssession-change (WTS_SESSION_LOCK,
     // WTS_SESSION_UNLOCK: Wtsapi32)
     val WM_WTSSESSION_CHANGE = 0x02B1

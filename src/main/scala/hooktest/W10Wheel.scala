@@ -206,9 +206,12 @@ object W10Wheel {
         // The UI runs on the Swing thread from now on
         javax.swing.SwingUtilities.invokeLater(() => {
             Tray.setup()
-            // Restarted from the settings dialog: opened again
-            if (openSettings) ctx.showSettingsDialog()
-            if (openRemapSettings) ctx.showRemapDialog()
+            // Restarted from the settings dialog: opened again. Not if Exit was asked already (e.g.
+            // by the Restart Manager while starting): they would only be shown for the exit.
+            if (!ctx.isExitRequested) {
+                if (openSettings) ctx.showSettingsDialog()
+                if (openRemapSettings) ctx.showRemapDialog()
+            }
         })
     }
 
