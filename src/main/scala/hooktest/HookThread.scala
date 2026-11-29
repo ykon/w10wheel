@@ -5,7 +5,7 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import java.util.concurrent.{ CompletableFuture, ConcurrentLinkedQueue, ExecutionException }
+import java.util.concurrent.{ CompletableFuture, ConcurrentLinkedQueue, ExecutionException, TimeUnit, TimeoutException }
 
 import com.sun.jna.platform.win32.{ Kernel32, User32 }
 import com.sun.jna.platform.win32.WinDef.{ LPARAM, WPARAM }
@@ -46,17 +46,29 @@ object HookThread {
     def isCurrent: Boolean = Thread.currentThread eq thread
     def isLooping: Boolean = looping
 
+    // Tells the loop that tasks are queued. PostThreadMessage fails while the queue of the thread is
+    // full (e.g. it is busy and takes no message): the tasks then wait for the next wake (see call).
+    private def wake(): Unit = {
+        val id = threadId
+        if (id != 0 && u32.PostThreadMessage(id, WM_TASK, new WPARAM(0), new LPARAM(0)) == 0)
+            logger.debug(s"HookThread: wake not posted: ${Windows.getLastErrorMessage}")
+    }
+
     // Queued if this thread runs the tasks (false after the loop)
     private def enqueue(task: Runnable): Boolean = {
         val queued = lock.synchronized {
             if (running) tasks.add(task)
             running
         }
-        val id = threadId
-        if (queued && id != 0)
-            u32.PostThreadMessage(id, WM_TASK, new WPARAM(0), new LPARAM(0))
+        if (queued)
+            wake()
         queued
     }
+
+    // While call waits, the wake is posted again this often until the task has run: one lost (see
+    // wake) would leave it waiting until another task came. The wait is not canceled: a change half
+    // made would not be undone.
+    private val WAKE_AGAIN_MS = 100L
 
     // Runs task on this thread, after the hook procedure or the message being handled (in the order
     // posted). Dropped after the loop (W10Wheel is exiting).
@@ -85,8 +97,18 @@ object HookThread {
             if (!queued)
                 f
             else {
+                def await(): T =
+                    try {
+                        res.get(WAKE_AGAIN_MS, TimeUnit.MILLISECONDS)
+                    }
+                    catch {
+                        case _: TimeoutException =>
+                            wake()
+                            await()
+                    }
+
                 try {
-                    res.get()
+                    await()
                 }
                 catch {
                     case e: ExecutionException => throw e.getCause
