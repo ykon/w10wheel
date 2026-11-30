@@ -725,9 +725,10 @@ class RemapSuite extends munit.FunSuite {
         assert(noneSent(50))
     }
 
-    test("the LR trigger's down resent as another button is released on inputLost after a later resend failed") {
-        // Left sent as Middle: the first resent Middle down passed, the Left up missed; the next
-        // press's resent Middle down cannot be sent. inputLost still releases the first Middle.
+    test("the LR trigger's down resent as another button whose up was missed is released by the next down") {
+        // Left sent as Middle: the first resent Middle down passed, the Left up missed. The next
+        // Left down releases that Middle first (as for direct remapping), also if its own resent
+        // Middle down cannot be sent; nothing is left for inputLost to release.
         reset(DataID.LR, DataID.None)
         setRemap(true, 0 -> Target.Button(2), 2 -> Target.Button(0))
         assertEquals(down(Left, 10, 10, 100), Suppress)
@@ -738,14 +739,33 @@ class RemapSuite extends munit.FunSuite {
 
         setFailSendInput(input => buttonOfInput(input) == Some((Middle, true)))
         assertEquals(down(Left, 10, 10, 1000), Suppress)
+        val released = sentInputs(1)
+        assertEquals(buttonsOf(released), List((Middle, false)))
+        receiveAll(released)
         waitTimesOut()
         assert(noneSent(50))
         setFailSendInput(_ => false)
 
         Context.inputLost()
-        val released = sentInputs(1)
-        assertEquals(buttonsOf(released), List((Middle, false)))
-        receiveAll(released)
+        assert(noneSent(50))
+    }
+
+    test("a resent down dropped by the hook is not released at exit") {
+        // Left sent as Right at the timeout, the Left up handled in Pass Mode (dropped as an up
+        // whose down did not reach the application) before the Right down came back: the hook
+        // drops that down. Nothing of it is released afterwards (at exit
+        // the hooks are removed first, the up would reach the application alone: a context menu).
+        reset(DataID.LR, DataID.None)
+        setRemap(true, 0 -> Target.Button(1), 1 -> Target.Button(0))
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        waitTimesOut()
+        val downs = sentInputs(1)
+        assertEquals(buttonsOf(downs), List((Right, true)))
+        setPassMode(true)
+        up(Left, 10, 10, 200)
+        setPassMode(false)
+        assertEquals(receive(downs.head), Suppress)
+        Windows.releaseRemappedDowns()
         assert(noneSent(50))
     }
 

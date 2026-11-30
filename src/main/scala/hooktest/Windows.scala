@@ -337,6 +337,17 @@ object Windows {
     private val resentTargets =
         new java.util.concurrent.atomic.AtomicReferenceArray[(Int, Remap.Target)](Array.fill(2)(NO_RESENT_TARGET))
 
+    // A down resent as another button released before its up (releaseRemappedDowns, handlingButton):
+    // its up, when it comes, sends nothing (resendUp), as for Disabled: the button it was sent as has
+    // been released already
+    private def markResentReleased(srcButton: Int, id: Int): Unit = {
+        if (srcButton >= 0 && srcButton < resentTargets.length) {
+            val cur = resentTargets.get(srcButton)
+            if (cur._1 == id)
+                resentTargets.compareAndSet(srcButton, cur, (id, Remap.Target.Disabled))
+        }
+    }
+
     private def clearResentTargetIf(srcButton: Int, expectedId: Int): Unit = {
         if (srcButton >= 0 && srcButton < resentTargets.length) {
             val cur = resentTargets.get(srcButton)
@@ -359,6 +370,10 @@ object Windows {
                 val p = presses(srcButton)
                 if ((id != p.id || p.upPassed) && !p.isReleaseQueued(id)) {
                     logger.debug("dropResent: a down after its physical up")
+                    // Its target forgotten: it did not reach the application, nothing is released
+                    // for it (releaseRemappedDowns, e.g. at exit with the hooks removed: the up
+                    // would pass alone)
+                    clearResentTargetIf(srcButton, id)
                     true
                 }
                 else
@@ -383,15 +398,23 @@ object Windows {
     // A button still held by direct remapping has had its up missed (e.g. Windows skipped the hook):
     // the button sent for it is released now, before the triggers, which may take this down
     // (applyDirectRemap would not see it, e.g. the scroll trigger pressed out of an excluded
-    // program).
+    // program). So is a down resent as another button that has passed the hook (the LR trigger's,
+    // remappedDownsPassed) with no up queued for it: its up was missed too, the other button would
+    // stay pressed. One not passed yet is dropped when it comes (dropResent: not of this press).
     def handlingButton(button: Int, isDown: Boolean, info: HookInfo): Unit = {
         if (isDown && !isInjected(info)) {
+            val p = presses(button)
             unpackDirect(remappedDirect.getAndSet(button, -1)).foreach { case (oldId, oldTarget) =>
                 logger.debug("handlingButton: a remapped down whose up was missed")
-                presses(button).queueRelease(oldId, true)
+                p.queueRelease(oldId, true)
                 sendRemapUp(button, oldId, oldTarget, info.pt)
             }
-            val p = presses(button)
+            for ((oldId, target) <- p.remappedDownsPassed.toList if !p.releasesQueued.contains(oldId)) {
+                logger.debug("handlingButton: a down resent as another button whose up was missed")
+                p.queueRelease(oldId, true)
+                markResentReleased(button, oldId)
+                sendResentUp(button, oldId, target, info.pt)
+            }
             lastPressId = lastPressId % (PRESS_ID_MASK - 1) + 1
             p.id = lastPressId
             p.upPassed = false
@@ -589,9 +612,12 @@ object Windows {
             }
         }
 
+        // Only those resent as another button: the others keep their target for their up (resendUp:
+        // e.g. Disabled sends nothing), which would be taken for the button itself without it
         for (i <- 0 until resentTargets.length) {
-            resentTargets.getAndSet(i, NO_RESENT_TARGET) match {
+            resentTargets.get(i) match {
                 case (id, Remap.Target.Button(dst)) if id != NO_PRESS && dst != i =>
+                    markResentReleased(i, id)
                     val p = presses(i)
                     if (!p.releasesQueued.contains(id)) {
                         p.queueRelease(id, true)
@@ -632,8 +658,8 @@ object Windows {
     // The mapping applied, or turned on or off by a trigger change (Remap.resetHeld): the presses
     // held as remapped are not continued. Their targets are released now, and the physical up of
     // their button, which comes later, is dropped as an up whose down did not reach the application
-    // (dropLoneUp; the LR trigger's up resent for it is dropped by the sender, its down's release
-    // sent first). Nothing is held as remapped after it, so an inactive mapping passes the buttons as
+    // (dropLoneUp; the LR trigger's up resent for it sends nothing, its down's release sent first:
+    // markResentReleased). Nothing is held as remapped after it, so an inactive mapping passes the buttons as
     // before remapping existed (Hook.procMouse). On the hook thread.
     def resetRemapState(): Unit = {
         val held = Array.tabulate(Remap.BUTTON_COUNT)(i => {
