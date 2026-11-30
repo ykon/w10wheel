@@ -1011,7 +1011,7 @@ object Context {
 
     // Do not ask again (at startup, before the load): adminCheck false written in the file of the
     // selected properties at once, its other lines kept. A new file has all the settings, as at a
-    // first exit (their default values). Not if it cannot be written: asked again at the next
+    // first store (their default values). Not if it cannot be written: asked again at the next
     // startup.
     def storeNoAdminCheck(): Unit = storeLock.synchronized {
         try {
@@ -1454,8 +1454,8 @@ object Context {
         remapDialog
     }
 
-    // At exit, on the Swing thread: a number being typed, or waiting to be stored, is set (stored at
-    // exit with the other settings)
+    // At exit, on the Swing thread: a number being typed, or a change waiting to be stored, is set and
+    // stored (the dialog stores its changes itself: W10Wheel.procExit does not store)
     def commitSettingsDialog(): Unit =
         Option(settingsDialog).foreach(_.commitAll())
 
@@ -1665,7 +1665,8 @@ object Context {
 
     // The properties files are written (storeProperties, storeNoAdminCheck), and read and selected
     // by the hook thread (loadPropertiesOf, selectProperties), under it: written on the Swing thread
-    // (the settings dialog) or the main thread (at exit). The hook thread waits for a write only if
+    // (the settings dialog, also at exit: commitSettingsDialog) or the main thread (at startup:
+    // storeNoAdminCheck). The hook thread waits for a write only if
     // a load comes during it (e.g. --sendReloadProp while a setting is stored). The settings dialog
     // reads on the Swing thread, which is the one writing: nothing is written between its read and
     // the selection.
@@ -1831,7 +1832,7 @@ object Context {
 
     // Reads the file of the properties name: why if it cannot be read (e.g. locked by another
     // process, malformed, or deleted outside W10Wheel). Default may have no file yet (it is written
-    // at the first exit): its settings are the default values then.
+    // at the first store): its settings are the default values then.
     private def readProperties(name: String): Either[Throwable, Properties.SProperties] = {
         val p = new Properties.SProperties
         val path = Properties.getPath(name)
@@ -1860,7 +1861,7 @@ object Context {
     // (the settings, the properties selected, and whether they can be stored, see storeProperties)
     // and an error is shown: false. Otherwise a failed Reload would keep the settings but stop
     // storing them, and switching to properties deleted since would apply the default values and
-    // write the file again at exit.
+    // write the file again at the next store.
     //
     // On the hook thread (at startup, --sendReloadProp): the file is read and applied under the lock
     // of the stores (see storeLock). Read before, it could be read before a store in progress on the

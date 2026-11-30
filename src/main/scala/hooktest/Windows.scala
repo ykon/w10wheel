@@ -72,8 +72,9 @@ object Windows {
         false
     }
 
-    // The window that receives RawInput (WM_INPUT while scrolling), the end of the session, and the
-    // suspend and resume, the lock and unlock (SessionEvents). On
+    // The window that receives RawInput (WM_INPUT while scrolling), the timer of the LR trigger's
+    // wait (WM_TIMER), the close by the Restart Manager, and the suspend and resume, the lock and
+    // unlock (SessionEvents). On
     // the hook thread (as in the SWT version and W10Wheel.NET): WM_INPUT is handled between the hook
     // procedures, never while one changes the state of scroll mode (e.g. the scroll ended: no wheel
     // sent nor cursor changed after it). (The mode of the apps is watched in the registry: Theme.)
@@ -84,22 +85,16 @@ object Windows {
                 // system needs it to clean up (see WM_INPUT)
                 case WM_INPUT =>
                     procRawInput(lParam)
-                // Not at WM_QUERYENDSESSION (DefWindowProc allows the end): the shutdown or logoff
-                // can still be canceled there, and W10Wheel stayed in the tray without working.
-                // WM_ENDSESSION with wParam TRUE comes only when the session is actually ending, or
-                // when W10Wheel alone is asked to close, the session going on (ENDSESSION_CLOSEAPP,
-                // sent by the Restart Manager, e.g. for an update of files it uses): then it exits as
-                // by Exit (the message loop ends, and the exit is done after it, W10Wheel.main).
-                // Done here, the exit would leave the loop running, with the tray icon, no hooks and
-                // the lock of the instance released.
+                // W10Wheel alone asked to close, the session going on (WM_ENDSESSION with wParam TRUE
+                // and ENDSESSION_CLOSEAPP, sent by the Restart Manager, e.g. for an update of files
+                // it uses): it exits as by Exit (the message loop ends, and the exit is done after
+                // it, W10Wheel.main). Mostly the JVM has been ended by then: AWT ends it at the
+                // query (see W10Wheel.procExit). wParam FALSE: canceled after the query. The end of
+                // the session is not handled: the process is ended with it.
                 case WM_ENDSESSION =>
-                    if (wParam.intValue != 0) {
-                        if ((lParam.longValue & ENDSESSION_CLOSEAPP) != 0) {
-                            logger.debug("WM_ENDSESSION: close app (Restart Manager)")
-                            ctx.exitAction()
-                        }
-                        else
-                            W10Wheel.procExit
+                    if (wParam.intValue != 0 && (lParam.longValue & ENDSESSION_CLOSEAPP) != 0) {
+                        logger.debug("WM_ENDSESSION: close app (Restart Manager)")
+                        ctx.exitAction()
                     }
                     return new LRESULT(0)
                 // The timer of the LR trigger's wait (Host.startWaitTimer)
@@ -1151,12 +1146,22 @@ object Windows {
     // drag trigger), and whatever the setting is now (it may have been changed while scrolling)
     @volatile private var cursorChanged = false
 
-    def changeCursor(hCur: Pointer) = {
-        cursorChanged = true
-        val icon = new HICON(hCur)
-        Host.setSystemCursor(icon, OCR_NORMAL)
-        Host.setSystemCursor(icon, OCR_IBEAM)
-        Host.setSystemCursor(icon, OCR_HAND)
+    // The cursors are changed and restored under it: the hook thread changes them, the shutdown hook
+    // restores them at the end of the JVM (closeCursor), maybe at the same time. Held for the calls
+    // that set the cursors only (no message is waited for).
+    private val cursorLock = new Object
+    // Set at the end of the JVM (closeCursor): the cursors are not changed any more, they would stay
+    // changed after it
+    private var cursorClosed = false
+
+    def changeCursor(hCur: Pointer) = cursorLock.synchronized {
+        if (!cursorClosed) {
+            cursorChanged = true
+            val icon = new HICON(hCur)
+            Host.setSystemCursor(icon, OCR_NORMAL)
+            Host.setSystemCursor(icon, OCR_IBEAM)
+            Host.setSystemCursor(icon, OCR_HAND)
+        }
     }
 
     def changeCursorV: Unit =
@@ -1169,7 +1174,7 @@ object Windows {
     //val SPIF_SENDCHANGE = 0x02;
     //val SPIF_SENDWININICHANGE = 0x02;
 
-    def restoreCursor: Boolean = {
+    def restoreCursor: Boolean = cursorLock.synchronized {
         //val fWinIni = if (!sendChange) 0 else (SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE)
         if (cursorChanged) {
             val res = Host.restoreSystemCursors()
@@ -1178,6 +1183,18 @@ object Windows {
         }
         else
             true
+    }
+
+    // At the end of the JVM (the shutdown hook, W10Wheel.init): the cursors restored if changed, and
+    // not changed any more (e.g. by a scroll starting on the hook thread meanwhile)
+    def closeCursor(): Unit = cursorLock.synchronized {
+        cursorClosed = true
+        restoreCursor
+    }
+
+    // For the tests: the cursors changed again after closeCursor (the JVM goes on)
+    private[hooktest] def reopenCursorForTests(): Unit = cursorLock.synchronized {
+        cursorClosed = false
     }
 
     private def getAsyncKeyState(vKey: Int) =

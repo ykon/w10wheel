@@ -215,9 +215,9 @@ object Hook {
     private def getHookError(hhk: HHOOK): Option[String] =
         if (hhk == null) Some(Windows.getLastErrorMessage) else None
 
-    // The hooks have been removed for the exit (unhook): not installed again after it (e.g. after a
-    // resume, by SessionEvents, or at the end of a pause, if the session ended meanwhile: the loop
-    // goes on after WM_ENDSESSION). The hooks are installed and removed on the hook thread only.
+    // The hooks have been removed for the exit (unhook): not installed again after it (e.g. by a
+    // reinstall asked meanwhile, Context.reinstallHooks). The hooks are installed and removed on the
+    // hook thread only.
     @volatile private var closed = false
     def isClosed: Boolean = closed
 

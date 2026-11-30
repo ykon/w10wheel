@@ -69,6 +69,34 @@ class HarnessSuite extends munit.FunSuite {
         assert(noneSent(50))
     }
 
+    test("the cursor is restored at the end of the JVM, and not changed after it") {
+        reset(DataID.Middle, DataID.None)
+        cursorSets.set(0)
+        cursorRestores.set(0)
+        // Scroll mode changes the three system cursors
+        assertEquals(down(Middle, 10, 10, 100), Suppress)
+        assert(isScrolling)
+        assertEquals(cursorSets.get, 3)
+        try {
+            // The shutdown hook (closeCursor): restored once, then no change by a scroll after it
+            Windows.closeCursor()
+            assertEquals(cursorRestores.get, 1)
+            // Held longer than the locktime: its up ends the scroll, the next press starts another
+            assertEquals(up(Middle, 10, 10, 400), Suppress)
+            assert(!isScrolling)
+            assertEquals(down(Middle, 10, 10, 1000), Suppress)
+            assert(isScrolling)
+            assertEquals(cursorSets.get, 3)
+            // Nothing changed: nothing restored again
+            Windows.closeCursor()
+            assertEquals(cursorRestores.get, 1)
+        }
+        finally {
+            Windows.reopenCursorForTests()
+            Context.exitScrollMode
+        }
+    }
+
     test("a trigger over the window of an excluded program passes") {
         reset(DataID.Middle, DataID.VK_LMENU)
         exclude()

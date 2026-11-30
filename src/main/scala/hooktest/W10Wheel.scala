@@ -13,18 +13,13 @@ object W10Wheel {
 
     private lazy val convLang: String => String = ctx.convLang
 
-    private var exited = false
-
-    // Called when the message loop ends and when the session ends (WM_ENDSESSION, in the loop): both
-    // on the hook thread, done once.
-    def procExit: Unit = synchronized {
-        if (!exited) {
-            exited = true
-            closeAll()
-        }
-    }
-
-    private def closeAll(): Unit = {
+    // Called when the message loop ends (Exit, --sendExit, a restart as administrator, W10Wheel
+    // closed by the Restart Manager: Windows), on the hook thread (the main thread). Done once: the
+    // loop ends once. Not when the session ends: AWT ends the JVM at WM_QUERYENDSESSION already
+    // (SIGTERM, awt_Toolkit.cpp), and nothing of the exit matters then (the buttons, the cursor and
+    // the lock end with the session, and the settings are stored as they change). The query of the
+    // Restart Manager ends the JVM so too: only the cursor is restored then (see init).
+    private def procExit(): Unit = {
         logger.debug("procExit")
 
         // The buttons sent for remapped buttons still held are released, before input sending stops
@@ -40,8 +35,7 @@ object W10Wheel {
         EventWaiter.cancel()
 
         // Exiting while scrolling (e.g. --sendExit): restore the cursor and unregister RawInput.
-        // This also refuses later scroll starts. Maybe at the end of the session (WM_ENDSESSION):
-        // no dialog.
+        // This also refuses later scroll starts.
         try {
             ctx.closeScrollMode
         }
@@ -53,7 +47,9 @@ object W10Wheel {
         // and stop sending
         InputSender.close()
 
-        ctx.storeProperties
+        // The settings are not stored: the settings dialog stores each change at once (a number
+        // 300 ms after its last change, or at exit: commitSettingsDialog), and one that could not
+        // be stored then would mostly fail again
         PreventMultiInstance.unlock
     }
 
@@ -80,8 +76,8 @@ object W10Wheel {
     // The errors of the arguments are shown in the language of the properties (Default: no other
     // is selected then)
     private def setSelectedProperties(name: String): Unit = {
-        // Default is always valid (its file is not written until a setting is changed or W10Wheel
-        // exits). Other properties are selected by the name of their file (the case may differ).
+        // Default is always valid (its file is not written until a setting is changed). Other
+        // properties are selected by the name of their file (the case may differ).
         val found = if (name == Properties.DEFAULT_DEF) Some(name) else Properties.findName(name)
         found match {
             case Some(n) => Context.setSelectedProperties(n)
@@ -178,8 +174,14 @@ object W10Wheel {
         // First: RawInput is sent to it once scrolling (it would fail without it)
         Windows.createMessageWindow()
 
+        // The JVM ended without the exit (procExit), e.g. by AWT at WM_QUERYENDSESSION (SIGTERM) for
+        // the end of the session or the close by the Restart Manager: the cursor of scroll mode
+        // would stay changed. Restored then, and not changed after it (after the exit it has been
+        // restored already: nothing done).
+        Runtime.getRuntime.addShutdownHook(new Thread(() => Windows.closeCursor(), "W10Wheel cursor"))
+
         // If the file cannot be read (an error is shown), the default settings are used, and not
-        // stored at exit (Context.storeProperties)
+        // stored (Context.storeProperties)
         ctx.loadProperties
         // The mapping of the buttons (a file of its own, for all the properties): after the trigger
         // (a conflict with it pauses remapping), before the mouse hook
@@ -227,15 +229,16 @@ object W10Wheel {
         logger.debug("Exit message loop")
         SessionEvents.stop()
 
-        // A number being typed in the settings dialog is set, and the icon removed from the tray
-        // (it would remain after the exit). The model is changed on this thread from now on
+        // A number being typed in the settings dialog, or a change waiting to be stored, is set and
+        // stored as the dialog stores it, and the icon removed from the tray (it would remain after
+        // the exit). The model is changed on this thread from now on
         // (HookThread.call runs at once after the loop).
         Dialog.runOnUIAndWait(3000)(() => {
             ctx.commitSettingsDialog()
             Tray.remove()
         })
 
-        procExit
+        procExit()
         // The Swing thread is not a daemon
         System.exit(0)
     }

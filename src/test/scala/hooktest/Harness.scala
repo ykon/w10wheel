@@ -61,6 +61,10 @@ object Harness {
     private val EXCLUDED_WINDOW = 2
     private val OTHER_WINDOW = 1
 
+    // The system cursors set (SetSystemCursor) and restored (SPI_SETCURSORS)
+    val cursorSets = new java.util.concurrent.atomic.AtomicInteger
+    val cursorRestores = new java.util.concurrent.atomic.AtomicInteger
+
     // The timer of the LR trigger's wait running (what its tick calls): ticked by waitTimesOut
     @volatile private var waitTimer: Option[() => Unit] = None
     // The timer cannot be started (setWaitTimerFails): as without the message window
@@ -83,8 +87,11 @@ object Harness {
             }
         }
         Host.getAsyncKeyState = vk => if (keysDown.contains(vk)) 0x8000.toShort else 0.toShort
-        Host.setSystemCursor = (_, _) => ()
-        Host.restoreSystemCursors = () => true
+        Host.setSystemCursor = (_, _) => cursorSets.incrementAndGet()
+        Host.restoreSystemCursors = () => {
+            cursorRestores.incrementAndGet()
+            true
+        }
         // RIDEV_REMOVE (unregister) always succeeds
         Host.registerRawInputDevices = rid => !rawInputFails || rid(0).dwFlags == RIDEV_REMOVE
         Host.callNextMouseHook = (_, _, wParam, info) => {
