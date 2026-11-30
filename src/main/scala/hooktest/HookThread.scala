@@ -97,15 +97,19 @@ object HookThread {
             if (!queued)
                 f
             else {
-                def await(): T =
-                    try {
-                        res.get(WAKE_AGAIN_MS, TimeUnit.MILLISECONDS)
+                // A loop, not a recursion in the catch (not a tail call: a frame each time)
+                def await(): T = {
+                    var result: Option[T] = None
+                    while (result.isEmpty) {
+                        try {
+                            result = Some(res.get(WAKE_AGAIN_MS, TimeUnit.MILLISECONDS))
+                        }
+                        catch {
+                            case _: TimeoutException => wake()
+                        }
                     }
-                    catch {
-                        case _: TimeoutException =>
-                            wake()
-                            await()
-                    }
+                    result.get
+                }
 
                 try {
                     await()
