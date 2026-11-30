@@ -2187,8 +2187,14 @@ object Context {
         }
     }
 
-    def initState: Unit =
+    // Also the buttons held as remapped are released, as Apply releases them (Windows.
+    // resetRemapState): the up of the button pressed may have been missed (e.g. released over a
+    // window of a higher integrity level), and the button sent for it would stay pressed. Still
+    // held, its physical up is dropped (an up whose down did not reach the application).
+    def initState: Unit = {
         resetState(RESET_INIT_STATE)
+        Windows.resetRemapState()
+    }
 
     // For the tests (src/test): the settings set and the events of the hooks called as the program
     // does, without the dialogs and the files of a load

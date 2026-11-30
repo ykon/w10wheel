@@ -70,6 +70,34 @@ class MouseSuite extends munit.FunSuite {
         }
     }
 
+    test("the LR pair whose scroll cannot start resends both downs, and their ups") {
+        // RawInput refused: both clicks reach the application in their order, as the other
+        // triggers pass theirs
+        reset(DataID.LR, DataID.None)
+        rawInputFails = true
+        try {
+            assertEquals(down(Left, 10, 10, 100), Suppress)
+            assertEquals(down(Right, 10, 10, 120), Suppress)
+            notScrolling()
+            val downs = sentInputs(2)
+            assertEquals(buttonsOf(downs), List((Left, true), (Right, true)))
+            assertEquals(downs.map(receive), List(Pass, Pass))
+            assertEquals(up(Right, 10, 10, 200), Suppress)
+            assertEquals(up(Left, 10, 10, 220), Suppress)
+            val ups = sentInputs(2)
+            assertEquals(buttonsOf(ups), List((Right, false), (Left, false)))
+            assertEquals(ups.map(receive), List(Pass, Pass))
+            notScrolling()
+        }
+        finally {
+            rawInputFails = false
+        }
+        // RawInput registered again: the pair starts the scroll
+        assertEquals(down(Left, 10, 10, 300), Suppress)
+        assertEquals(down(Right, 10, 10, 320), Suppress)
+        scrolling()
+    }
+
     test("a button of the LR pair pressed again with its up missed ends the scroll") {
         reset(DataID.LR, DataID.None)
         assertEquals(down(Left, 0, 0, 100), Suppress)

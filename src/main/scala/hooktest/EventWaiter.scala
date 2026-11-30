@@ -94,7 +94,22 @@ object EventWaiter {
         else {
             logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): start scroll mode")
             ctx.startScrollMode(d2.info)
+            if (!ctx.isScrollMode)
+                resendNotStarted(w, d2)
         }
+    }
+
+    // Scroll mode could not start (RawInput could not be registered, see Context.Scroll.start, or
+    // W10Wheel is exiting): both downs are resent in their order, as a timeout resends the first
+    // (fromTimeout), and their ups at their physical ups (EventHandler.checkResentDown), as the
+    // other triggers pass their down and up then (EventHandler.passNotStartedScroll). Suppressed,
+    // both clicks would be lost.
+    private def resendNotStarted(w: Wait, d2: MouseEvent): Unit = {
+        logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): scroll mode not started, resend both")
+        Windows.resendDown(w.press, w.down)
+        ctx.LastFlags.setResent(w.down)
+        Windows.resendDown(Windows.pressIdOf(d2), d2)
+        ctx.LastFlags.setResent(d2)
     }
 
     private def dispatchEvent(w: Wait, me: MouseEvent): Unit = me match {

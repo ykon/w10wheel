@@ -540,6 +540,44 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(up(Right, 10, 10, 130), Pass)
     }
 
+    test("Esc and a click release a remapped button, its up missed or still to come") {
+        def escClick(t: Int): Unit = {
+            setKeyDown(VK_ESCAPE, true)
+            assertEquals(down(Left, 10, 10, t), Pass)
+            assertEquals(up(Left, 10, 10, t + 50), Pass)
+            setKeyDown(VK_ESCAPE, false)
+        }
+
+        // 1. X1 -> Right, the X1 up missed: Right is released; the next X1 press is remapped as
+        //    usual, nothing more released for the old one
+        reset(DataID.Middle, DataID.None)
+        setRemap(true, 3 -> Target.Button(1))
+        assertEquals(down(X1, 10, 10, 100), Suppress)
+        receiveAll(sentInputs(1))
+        escClick(500)
+        val released = sentInputs(1)
+        assertEquals(buttonsOf(released), List((Right, false)))
+        receiveAll(released)
+        assertEquals(down(X1, 10, 10, 700), Suppress)
+        val again = sentInputs(1)
+        assertEquals(buttonsOf(again), List((Right, true)))
+        receiveAll(again)
+        assertEquals(up(X1, 10, 10, 750), Suppress)
+        assertEquals(sentButtons(1), List((Right, false)))
+
+        // 2. X1 still held: Right is released, and the X1 up, when it comes, is dropped
+        reset(DataID.Middle, DataID.None)
+        setRemap(true, 3 -> Target.Button(1))
+        assertEquals(down(X1, 10, 10, 100), Suppress)
+        receiveAll(sentInputs(1))
+        escClick(500)
+        val released2 = sentInputs(1)
+        assertEquals(buttonsOf(released2), List((Right, false)))
+        receiveAll(released2)
+        assertEquals(up(X1, 10, 10, 700), Suppress)
+        assert(noneSent(100))
+    }
+
     test("a single scroll trigger that conflicts blocks Apply, pauses remapping, and resumes it") {
         reset(DataID.Middle, DataID.None)
         cleanRemapFile()
