@@ -1223,6 +1223,11 @@ object Windows {
         cursorClosed = false
     }
 
+    // For the tests: the presses of a button whose up has been queued and not come back to the hook
+    // yet (releasesQueued). An up the sender drops (its down not sent) stays there.
+    private[hooktest] def releasesQueuedForTests(button: Int): List[Int] =
+        presses(button).releasesQueued.keys.toList
+
     private def getAsyncKeyState(vKey: Int) =
         (Host.getAsyncKeyState(vKey) & 0x8000) != 0  // most significant bit: the key is down
 

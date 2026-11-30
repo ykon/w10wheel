@@ -750,6 +750,41 @@ class RemapSuite extends munit.FunSuite {
         assert(noneSent(50))
     }
 
+    test("the up of an LR down resent as Disabled or released by a mapping change queues nothing") {
+        // Left Disabled: its timeout sends nothing; the mapping turned off while it is held keeps
+        // its target, so that its up queues nothing (not a Left up for a down never sent: the
+        // sender would drop it, and it would stay queued, releasesQueued)
+        reset(DataID.LR, DataID.None)
+        setRemap(true, 0 -> Target.Disabled, 3 -> Target.Button(0))
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        waitTimesOut()
+        assert(noneSent(50))
+        setRemap(false)
+        // (Those left by earlier tests are kept: compared before and after)
+        val before = Windows.releasesQueuedForTests(0)
+        assertEquals(up(Left, 10, 10, 400), Suppress)
+        assert(noneSent(50))
+        assertEquals(Windows.releasesQueuedForTests(0), before)
+
+        // Left sent as Middle, the mapping turned off while it is held: Middle released then; the
+        // Left up after it queues nothing either (released already, markResentReleased)
+        reset(DataID.LR, DataID.None)
+        setRemap(true, 0 -> Target.Button(2), 2 -> Target.Button(0))
+        assertEquals(down(Left, 10, 10, 100), Suppress)
+        waitTimesOut()
+        val downs = sentInputs(1)
+        assertEquals(buttonsOf(downs), List((Middle, true)))
+        receiveAll(downs)
+        setRemap(false)
+        val released = sentInputs(1)
+        assertEquals(buttonsOf(released), List((Middle, false)))
+        receiveAll(released)
+        val before2 = Windows.releasesQueuedForTests(0)
+        assertEquals(up(Left, 10, 10, 400), Suppress)
+        assert(noneSent(50))
+        assertEquals(Windows.releasesQueuedForTests(0), before2)
+    }
+
     test("a resent down dropped by the hook is not released at exit") {
         // Left sent as Right at the timeout, the Left up handled in Pass Mode (dropped as an up
         // whose down did not reach the application) before the Right down came back: the hook
