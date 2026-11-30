@@ -78,8 +78,8 @@ object HookThread {
     }
 
     // Runs f on this thread and returns its result (its exception thrown again). At once on this
-    // thread, and after the loop (e.g. at exit, while the main thread waits for the Swing thread to
-    // store a number being typed).
+    // thread, and after the loop and atEnd (on the calling thread: e.g. at exit, the Swing thread
+    // storing a number being typed, while the main thread waits for it).
     def call[T](f: => T): T = {
         if (isCurrent)
             f
@@ -130,8 +130,11 @@ object HookThread {
         }
     }
 
-    // Runs init (e.g. installs the hooks), then the message loop until quit. On the main thread.
-    def run(init: () => Unit): Unit = {
+    // Runs init (e.g. installs the hooks), then the message loop until quit, then atEnd (e.g. removes
+    // the hooks), on this thread while the tasks are still queued for it: a task queued meanwhile
+    // (e.g. a change of the settings dialog, see call) waits, and runs after atEnd, not beside it. On
+    // the main thread.
+    def run(init: () => Unit, atEnd: () => Unit): Unit = {
         thread = Thread.currentThread
         val msg = new MSG
         // The message queue of the thread is made before its ID is published: PostThreadMessage fails
@@ -153,6 +156,12 @@ object HookThread {
             }
         }
         finally {
+            try {
+                atEnd()
+            }
+            catch {
+                case e: Exception => logger.warn(s"HookThread atEnd: $e")
+            }
             lock.synchronized {
                 running = false
             }

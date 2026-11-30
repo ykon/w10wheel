@@ -13,14 +13,20 @@ object W10Wheel {
 
     private lazy val convLang: String => String = ctx.convLang
 
-    // Called when the message loop ends (Exit, --sendExit, a restart as administrator, W10Wheel
-    // closed by the Restart Manager: Windows), on the hook thread (the main thread). Done once: the
+    // The exit is done when the message loop ends (Exit, --sendExit, a restart as administrator,
+    // W10Wheel closed by the Restart Manager: Windows), on the hook thread (the main thread): the
+    // input closed (closeInput), then the Swing thread's part (main), then procExit. Done once: the
     // loop ends once. Not when the session ends: AWT ends the JVM at WM_QUERYENDSESSION already
     // (SIGTERM, awt_Toolkit.cpp), and nothing of the exit matters then (the buttons, the cursor and
     // the lock end with the session, and the settings are stored as they change). The query of the
     // Restart Manager ends the JVM so too: only the cursor is restored then (see init).
-    private def procExit(): Unit = {
-        logger.debug("procExit")
+
+    // The input closed, at the end of the message loop on the hook thread (HookThread.run: atEnd),
+    // before the main thread waits for the Swing thread (procExit): the hooks are not left installed
+    // with no message handled, and a change asked by the Swing thread meanwhile (HookThread.call)
+    // runs after it, on the hook thread, not beside it.
+    private def closeInput(): Unit = {
+        logger.debug("closeInput")
 
         // The buttons sent for remapped buttons still held are released, before input sending stops
         // and the hooks are removed
@@ -40,8 +46,12 @@ object W10Wheel {
             ctx.closeScrollMode
         }
         catch {
-            case e: Exception => logger.warn(s"procExit: $e")
+            case e: Exception => logger.warn(s"closeInput: $e")
         }
+    }
+
+    private def procExit(): Unit = {
+        logger.debug("procExit")
 
         // Wait for a resent click being sent (so that its up is sent), send the ups still queued
         // and stop sending
@@ -139,7 +149,8 @@ object W10Wheel {
     }
 
     // The lock of the old instance is waited for after a restart (30 s at most): it is released when
-    // the old one has exited (after storing the properties, which this one then loads)
+    // the old one has exited (it stored the properties before starting this one, which then loads
+    // them: Context.restartAsAdmin)
     private def lockInstance(): Unit = {
         if (!PreventMultiInstance.tryLock(if (waitForLock) 30000 else 0)) {
             messageDoubleLaunch
@@ -225,14 +236,14 @@ object W10Wheel {
         lockInstance()
         checkAdmin()
 
-        HookThread.run(() => init())
+        HookThread.run(() => init(), () => closeInput())
         logger.debug("Exit message loop")
         SessionEvents.stop()
 
         // A number being typed in the settings dialog, or a change waiting to be stored, is set and
         // stored as the dialog stores it, and the icon removed from the tray (it would remain after
-        // the exit). The model is changed on this thread from now on
-        // (HookThread.call runs at once after the loop).
+        // the exit). The input has been closed (closeInput): the model is changed on the Swing
+        // thread from now on (HookThread.call runs at once after the loop), the hooks removed.
         Dialog.runOnUIAndWait(3000)(() => {
             ctx.commitSettingsDialog()
             Tray.remove()
