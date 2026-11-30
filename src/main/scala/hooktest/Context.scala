@@ -1044,16 +1044,20 @@ object Context {
 
     // From the settings dialog or the remap settings dialog (owner; openArg: the dialog to open
     // again, Admin.OPEN_SETTINGS_ARG or OPEN_REMAP_ARG): W10Wheel started as administrator (with the
-    // dialog opened again), then this one exits as by Exit (the hooks removed, the properties
-    // stored, the lock released: the new one waits for it). UAC is waited for on another thread: the
+    // dialog opened again), then this one exits as by Exit (the hooks removed, the lock released: the
+    // new one waits for it). The properties are stored before it starts. UAC is waited for on another thread: the
     // dialog is not frozen meanwhile.
     private def restartAsAdmin(owner: java.awt.Window, openArg: String): Unit = {
         if (!restarting) {
             restarting = true
             refreshRestart()
-            // Stored first: the new instance may read them before this one stores them again at its
-            // exit. If some could not be (e.g. a read-only file), the new one would load the file
-            // without them: asked as when switching.
+            // A number being typed in the settings dialog, or a change waiting to be stored, is set
+            // first (also from the remap settings dialog: the settings dialog's buttons set it
+            // before they act)
+            commitSettingsDialog()
+            // Stored before the new instance starts: it loads them once this one has exited (no
+            // store at exit). If some could not be (e.g. a read-only file), the new one would load
+            // the file without them: asked as when switching.
             val unstored = storeAndCheckUnstored()
             val go = !unstored || {
                 Dialog.confirm(owner, convLang("The changes could not be saved"),
@@ -1454,8 +1458,9 @@ object Context {
         remapDialog
     }
 
-    // At exit, on the Swing thread: a number being typed, or a change waiting to be stored, is set and
-    // stored (the dialog stores its changes itself: W10Wheel.procExit does not store)
+    // On the Swing thread, at exit and before a restart as administrator: a number being typed, or a
+    // change waiting to be stored, is set and stored (the dialog stores its changes itself: the exit
+    // does not store)
     def commitSettingsDialog(): Unit =
         Option(settingsDialog).foreach(_.commitAll())
 

@@ -45,7 +45,7 @@ object PreventMultiInstance {
     }
 
     // waitMs: how long to wait for the lock of another instance (after a restart as administrator:
-    // the old instance is exiting, it releases its lock after storing the properties)
+    // the old instance is exiting, it releases its lock at the end of its exit)
     def tryLock(waitMs: Long = 0): Boolean = {
         logger.debug("tryLock")
         
