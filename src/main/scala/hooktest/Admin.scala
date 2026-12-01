@@ -135,8 +135,8 @@ object Admin {
         }
     }
 
-    // The pixels of the color bitmap of the icon (32 bits with alpha)
-    private def iconToImage(hIcon: HICON, size: Int): Option[BufferedImage] = {
+    // The pixels of the color bitmap of the icon (32 bits with alpha), of size (also Apps.entryIcon)
+    private[hooktest] def iconToImage(hIcon: HICON, size: Int): Option[BufferedImage] = {
         val ii = new WinGDI.ICONINFO()
         if (!User32.INSTANCE.GetIconInfo(hIcon, ii))
             None

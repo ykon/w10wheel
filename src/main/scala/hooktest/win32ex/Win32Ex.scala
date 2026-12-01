@@ -1,6 +1,6 @@
 package hooktest.win32ex
 
-import com.sun.jna.{ Native, Pointer, Structure, WString }
+import com.sun.jna.{ Native, Pointer, WString }
 import com.sun.jna.ptr.{ ByReference, IntByReference, PointerByReference }
 import com.sun.jna.platform.win32.{ BaseTSD, Guid, User32 }
 import com.sun.jna.platform.win32.WinDef._
@@ -182,16 +182,6 @@ object Shell32Ex {
     val SHGFI_PIDL = 0x8
 
     val INSTANCE = Native.load("shell32", classOf[Shell32ExTrait])
-}
-
-// The information of a file or of a shell item (SHGetFileInfoW)
-@Structure.FieldOrder(Array("hIcon", "iIcon", "dwAttributes", "szDisplayName", "szTypeName"))
-class SHFILEINFO extends Structure {
-    var hIcon: Pointer = null
-    var iIcon: Int = 0
-    var dwAttributes: Int = 0
-    var szDisplayName: Array[Char] = new Array[Char](260)
-    var szTypeName: Array[Char] = new Array[Char](80)
 }
 
 trait Shell32ExTrait extends com.sun.jna.win32.StdCallLibrary {
