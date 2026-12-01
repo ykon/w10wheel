@@ -5,13 +5,13 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import com.sun.jna.Pointer
-import com.sun.jna.platform.win32.{ BaseTSD, Kernel32, User32, WinNT, WinUser }
+import com.sun.jna.{ Native, Pointer }
+import com.sun.jna.platform.win32.{ BaseTSD, Guid, Kernel32, User32, WinNT, WinUser }
 import com.sun.jna.platform.win32.WinDef._
 import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
-import com.sun.jna.ptr.IntByReference
+import com.sun.jna.ptr.{ IntByReference, PointerByReference }
 
 import win32ex._
 
@@ -153,5 +153,97 @@ object Host {
                 k32.CloseHandle(hProcess)
             }
         }
+    }
+
+    // The AUMID of a process (GetApplicationUserModelId): None if it is not of a packaged app (UWP,
+    // or a packaged program such as the Notepad of Windows 11) or cannot be read
+    @volatile var appIdOfProcess: Int => Option[String] = processId => {
+        val hProcess = k32.OpenProcess(WinNT.PROCESS_QUERY_LIMITED_INFORMATION, false, processId)
+        if (hProcess == null)
+            None
+        else {
+            try {
+                val buffer = new Array[Char](Kernel32Ex.AUMID_MAX_LENGTH + 1)
+                val length = new IntByReference(buffer.length)
+                if (Kernel32Ex.INSTANCE.GetApplicationUserModelId(hProcess, length, buffer) == 0) {
+                    val id = Native.toString(buffer)
+                    if (id.isEmpty) None else Some(id)
+                }
+                else
+                    None
+            }
+            finally {
+                k32.CloseHandle(hProcess)
+            }
+        }
+    }
+
+    // The frame of a UWP app: a top-level window of ApplicationFrameHost.exe, whose process is the
+    // same for all the UWP apps (e.g. Calculator, Settings), the app in a child window (CoreWindow)
+    // of its own
+    def isAppFrame(hWnd: HWND): Boolean = {
+        val name = new Array[Char](64)
+        u32.GetClassName(hWnd, name, name.length) > 0 && Native.toString(name) == "ApplicationFrameWindow"
+    }
+
+    // IID_IPropertyStore, and PKEY_AppUserModel_ID: {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5
+    private val IID_IPropertyStore = new Guid.GUID("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")
+    private val PKEY_BYTES = {
+        val g = new Guid.GUID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
+        g.write()
+        g.getPointer.getByteArray(0, 16)
+    }
+
+    // The AUMID set on a window (PKEY_AppUserModel_ID of SHGetPropertyStoreForWindow):
+    // ApplicationFrameHost sets the one of its app on a frame. IPropertyStore called through its
+    // table (GetValue: the 6th, after the 3 of IUnknown and GetCount, GetAt; Release: the 3rd).
+    private def appIdOfWindowProperty(hWnd: HWND): Option[String] = {
+        val ref = new PointerByReference
+        if (Shell32Ex.INSTANCE.SHGetPropertyStoreForWindow(hWnd, IID_IPropertyStore, ref) != 0 || ref.getValue == null)
+            None
+        else {
+            val store = ref.getValue
+            val table = store.getPointer(0)
+            def method(i: Int) = com.sun.jna.Function.getFunction(table.getPointer(i.toLong * Native.POINTER_SIZE),
+                                                                   com.sun.jna.Function.ALT_CONVENTION)
+            // The PROPERTYKEY (20 bytes) at 0, the PROPVARIANT (16 or 24 bytes) at 32: zeroed
+            // (VT_EMPTY, cleared also if GetValue fails)
+            val buffer = new com.sun.jna.Memory(64)
+            buffer.clear()
+            try {
+                buffer.write(0, PKEY_BYTES, 0, 16)
+                buffer.setInt(16, 5)
+                val result = method(5).invokeInt(Array[AnyRef](store, buffer, buffer.share(32)))
+                // VT_LPWSTR (31): a string after the type and 3 reserved words (8 bytes)
+                if (result == 0 && buffer.getShort(32) == 31) {
+                    val p = buffer.getPointer(40)
+                    val s = if (p == null) "" else p.getWideString(0)
+                    if (s.isEmpty) None else Some(s)
+                }
+                else
+                    None
+            }
+            finally {
+                Ole32Ex.INSTANCE.PropVariantClear(buffer.share(32))
+                method(2).invokeInt(Array[AnyRef](store))
+            }
+        }
+    }
+
+    // The AUMID of the app in a frame (isAppFrame): set on the frame, else of the process of its
+    // CoreWindow. None if it is not a frame, or the app is not found.
+    @volatile var appIdOfFrame: HWND => Option[String] = hWnd => {
+        if (!isAppFrame(hWnd))
+            None
+        else
+            appIdOfWindowProperty(hWnd).orElse {
+                val core = u32.FindWindowEx(hWnd, null, "Windows.UI.Core.CoreWindow", null)
+                if (core == null)
+                    None
+                else {
+                    val processId = processIdOfWindow(core)
+                    if (processId == 0) None else appIdOfProcess(processId)
+                }
+            }
     }
 }

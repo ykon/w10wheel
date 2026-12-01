@@ -84,13 +84,15 @@ object Context {
     def setPassMode(b: Boolean) = Pass.mode = b
 
     // The programs in whose windows the triggers do nothing (in a file of their own, see
-    // applyExclusions): the full paths of their .exe in the order they were added (as the settings
-    // dialog shows them), and the same paths looked up without case (as the file system compares
-    // them). Both replaced as a whole, never changed: the hooks read the lookup as it is when they
-    // read it.
+    // applyExclusions): their entries (Apps: the full paths of their .exe, and the apps by their
+    // AUMID) in the order they were added (as the settings dialog shows them), and the paths and
+    // the AUMIDs looked up without case (as the file system and Windows compare them). All replaced
+    // as a whole, never changed: the hooks read the lookup as it is when they read it.
     private object Exclusion {
+        final case class Lookup(paths: Set[String], apps: Set[String])
+
         @volatile private var __programs = Vector.empty[String]
-        @volatile private var __lookup = Set.empty[String]
+        @volatile private var __lookup = Lookup(Set.empty, Set.empty)
 
         def programs = __programs
         def lookup = __lookup
@@ -122,39 +124,55 @@ object Context {
         // A full path is written as Windows gives the path of a process (e.g. "/" as "\", ".."):
         // a relative one (e.g. written in the file by hand) is kept as it is, it would be taken from
         // the current folder. The quotes around a path are dropped (e.g. pasted from Copy as path
-        // of Explorer): no path can have one. The empty ones and those already in are dropped.
-        private def normalize(path: String): String = {
-            val p = path.strip.dropWhile(_ == '"').reverse.dropWhile(_ == '"').reverse.strip
-            try {
-                val fp = java.nio.file.Paths.get(p)
-                if (fp.isAbsolute) fp.normalize.toString else p
-            }
-            catch {
-                case _: java.nio.file.InvalidPathException => p
+        // of Explorer): no path can have one. An app's entry is kept as Apps writes it. The empty
+        // ones and those already in are dropped.
+        private def normalize(entry: String): String = {
+            val p = entry.strip.dropWhile(_ == '"').reverse.dropWhile(_ == '"').reverse.strip
+            Apps.normalizeAppEntry(p).getOrElse {
+                try {
+                    val fp = java.nio.file.Paths.get(p)
+                    if (fp.isAbsolute) fp.normalize.toString else p
+                }
+                catch {
+                    case _: java.nio.file.InvalidPathException => p
+                }
             }
         }
 
-        def setPrograms(paths: Seq[String]): Unit = {
+        def setPrograms(entries: Seq[String]): Unit = {
             val keys = scala.collection.mutable.LinkedHashMap.empty[String, String]
-            paths.map(normalize).filter(_.nonEmpty).foreach(p => keys.getOrElseUpdate(keyOf(p), p))
-            __programs = keys.values.toVector
-            __lookup = keys.keySet.toSet
+            entries.map(normalize).filter(_.nonEmpty).foreach(e => keys.getOrElseUpdate(keyOf(e), e))
+            val programs = keys.values.toVector
+            __programs = programs
+            __lookup = Lookup(programs.filter(Apps.appIdOfEntry(_).isEmpty).map(keyOf).toSet,
+                              programs.flatMap(Apps.appIdOfEntry).map(keyOf).toSet)
         }
     }
 
     def getExcludedPrograms: Vector[String] = Exclusion.programs
 
-    private def setExcludedPrograms(paths: Seq[String]): Unit = {
-        logger.debug(s"setExcludedPrograms: $paths")
-        Exclusion.setPrograms(paths)
+    private def setExcludedPrograms(entries: Seq[String]): Unit = {
+        logger.debug(s"setExcludedPrograms: $entries")
+        Exclusion.setPrograms(entries)
     }
 
     // No program excluded (the default): nothing is looked up, the triggers work as before
-    def hasExcludedPrograms: Boolean = Exclusion.lookup.nonEmpty
+    def hasExcludedPrograms: Boolean = {
+        val l = Exclusion.lookup
+        l.paths.nonEmpty || l.apps.nonEmpty
+    }
 
-    def isExcludedProgram(path: String): Boolean = Exclusion.lookup.contains(Exclusion.keyOf(path))
+    // No path excluded (only apps): the paths of the windows are not looked up
+    def hasExcludedPaths: Boolean = Exclusion.lookup.paths.nonEmpty
 
-    // Two paths of the same program, as the list compares them (the settings dialog)
+    def isExcludedProgram(path: String): Boolean = Exclusion.lookup.paths.contains(Exclusion.keyOf(path))
+
+    // No app excluded: the AUMIDs of the windows are not looked up (only the paths)
+    def hasExcludedApps: Boolean = Exclusion.lookup.apps.nonEmpty
+
+    def isExcludedApp(appId: String): Boolean = Exclusion.lookup.apps.contains(Exclusion.keyOf(appId))
+
+    // Two entries of the same program, as the list compares them (the settings dialog)
     private def isSameProgram(a: String, b: String): Boolean = Exclusion.keyOf(a) == Exclusion.keyOf(b)
 
     def setSelectedProperties(name: String) =
@@ -2204,7 +2222,7 @@ object Context {
         def setNumber(name: String, n: Int): Unit = setNumberOfName(name, n)
         def setSendMiddleClick(b: Boolean): Unit = sendMiddleClick = b
         def setDraggedLock(b: Boolean): Unit = Scroll.draggedLock = b
-        def setExcludedPrograms(paths: Seq[String]): Unit = Context.setExcludedPrograms(paths)
+        def setExcludedPrograms(entries: Seq[String]): Unit = Context.setExcludedPrograms(entries)
         // The mouse hook replaced after Windows removed the old one (reinstallHooks)
         def mouseHookLost(): Unit = Context.mouseHookLost()
         // The keyboard hook removed (setKeyboardHookOf), replaced after Windows removed the old

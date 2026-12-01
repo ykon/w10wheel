@@ -61,6 +61,25 @@ object Harness {
     private val EXCLUDED_WINDOW = 2
     private val OTHER_WINDOW = 1
 
+    // The apps (Apps): a UWP app, its frame (of ApplicationFrameHost.exe, the top-level window)
+    // with its CoreWindow in it (of the app's process), and a packaged program (its path in
+    // WindowsApps, changed at its updates). A window's process is its handle.
+    val UWP_APP = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+    val PACKAGED_APP = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"
+    private val FRAME_HOST = """C:\Windows\System32\ApplicationFrameHost.exe"""
+    private val APP_FRAME = 3
+    private val PACKAGED_WINDOW = 4
+    private val APP_CORE = 5
+    private val pointWindows = new ConcurrentHashMap[(Int, Int), Integer]()
+
+    // The AUMIDs looked up (of a process or a frame), and the paths of the processes, since the
+    // last reset
+    val appIdLookups = new java.util.concurrent.atomic.AtomicInteger
+    val pathLookups = new java.util.concurrent.atomic.AtomicInteger
+
+    private def handleOf(hWnd: HWND): Int = Pointer.nativeValue(hWnd.getPointer).toInt
+    private def windowOf(handle: Int): HWND = new HWND(new Pointer(handle))
+
     // The system cursors set (SetSystemCursor) and restored (SPI_SETCURSORS)
     val cursorSets = new java.util.concurrent.atomic.AtomicInteger
     val cursorRestores = new java.util.concurrent.atomic.AtomicInteger
@@ -104,11 +123,34 @@ object Harness {
             pt.y = cursor._2
             true
         }
-        Host.windowFromPoint = pt =>
-            new HWND(new Pointer(if (excludedPoints.contains((pt.x, pt.y))) EXCLUDED_WINDOW else OTHER_WINDOW))
-        Host.rootWindow = hWnd => hWnd
-        Host.processIdOfWindow = hWnd => Pointer.nativeValue(hWnd.getPointer).toInt
-        Host.fullPathOfProcess = pid => Some(if (pid == EXCLUDED_WINDOW) EXCLUDED_PROGRAM else OTHER_PROGRAM)
+        Host.windowFromPoint = pt => windowOf(Option(pointWindows.get((pt.x, pt.y))).map(_.intValue).getOrElse(
+            if (excludedPoints.contains((pt.x, pt.y))) EXCLUDED_WINDOW else OTHER_WINDOW))
+        Host.rootWindow = hWnd => if (handleOf(hWnd) == APP_CORE) windowOf(APP_FRAME) else hWnd
+        Host.processIdOfWindow = hWnd => handleOf(hWnd)
+        Host.fullPathOfProcess = pid => {
+            pathLookups.incrementAndGet()
+            Some(pid match {
+                case EXCLUDED_WINDOW => EXCLUDED_PROGRAM
+                case APP_FRAME => FRAME_HOST
+                case PACKAGED_WINDOW =>
+                    """C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.2609.11.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe"""
+                case APP_CORE =>
+                    """C:\Program Files\WindowsApps\Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe\CalculatorApp.exe"""
+                case _ => OTHER_PROGRAM
+            })
+        }
+        Host.appIdOfProcess = pid => {
+            appIdLookups.incrementAndGet()
+            pid match {
+                case APP_CORE => Some(UWP_APP)
+                case PACKAGED_WINDOW => Some(PACKAGED_APP)
+                case _ => None
+            }
+        }
+        Host.appIdOfFrame = hWnd => {
+            appIdLookups.incrementAndGet()
+            if (handleOf(hWnd) == APP_FRAME) Some(UWP_APP) else None
+        }
         // As administrator: remapping works (setAdmin)
         Host.isAdmin = () => true
         // No box waiting for a click (e.g. a load of a file a test locks): the message is logged
@@ -151,6 +193,12 @@ object Harness {
     // A point in the window of an excluded program (EXCLUDED_PROGRAM, excluded by exclude)
     def addExcludedPoint(x: Int, y: Int): Unit = excludedPoints.add((x, y))
     def exclude(): Unit = Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
+
+    // A point on the frame of the UWP app (e.g. its title bar), in its CoreWindow, and in the
+    // window of the packaged program
+    def addAppFramePoint(x: Int, y: Int): Unit = pointWindows.put((x, y), APP_FRAME)
+    def addAppCorePoint(x: Int, y: Int): Unit = pointWindows.put((x, y), APP_CORE)
+    def addPackagedPoint(x: Int, y: Int): Unit = pointWindows.put((x, y), PACKAGED_WINDOW)
 
     // The inputs sent since the last call, waiting up to timeoutMs for count of them (the sender
     // thread sends them)
@@ -209,6 +257,9 @@ object Harness {
         appLog.clear()
         keysDown.clear()
         excludedPoints.clear()
+        pointWindows.clear()
+        appIdLookups.set(0)
+        pathLookups.set(0)
         cursor = (500, 400)
         rawInputFails = false
         Context.ForTests.setExcludedPrograms(Nil)

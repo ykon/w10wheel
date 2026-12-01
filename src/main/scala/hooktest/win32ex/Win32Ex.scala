@@ -1,9 +1,8 @@
 package hooktest.win32ex
 
-import com.sun.jna.Native
-import com.sun.jna.Pointer
-import com.sun.jna.ptr.ByReference
-import com.sun.jna.platform.win32.{ BaseTSD, User32 }
+import com.sun.jna.{ Native, Pointer, Structure, WString }
+import com.sun.jna.ptr.{ ByReference, IntByReference, PointerByReference }
+import com.sun.jna.platform.win32.{ BaseTSD, Guid, User32 }
 import com.sun.jna.platform.win32.WinDef._
 
 object User32Ex {
@@ -147,4 +146,83 @@ trait User32ExTrait extends User32
     // of jna-platform.
     def SetTimer(hWnd: HWND, nIDEvent: BaseTSD.ULONG_PTR, uElapse: Int, lpTimerFunc: Pointer): BaseTSD.ULONG_PTR
     def KillTimer(hWnd: HWND, uIDEvent: BaseTSD.ULONG_PTR): Boolean
+
+    // The desktop window of the shell (Program Manager). Not in User32 of jna-platform.
+    def GetShellWindow(): HWND
+}
+// The apps (UWP and the packaged programs) known by their AUMID (Application User Model ID):
+// Host.appIdOfProcess, Host.appIdOfFrame, Apps. Not in jna-platform.
+object Kernel32Ex {
+    // APPLICATION_USER_MODEL_ID_MAX_LENGTH (with the null at the end)
+    val AUMID_MAX_LENGTH = 130
+    val ERROR_INSUFFICIENT_BUFFER = 122
+
+    val INSTANCE = Native.load("kernel32", classOf[Kernel32ExTrait])
+}
+
+trait Kernel32ExTrait extends com.sun.jna.win32.StdCallLibrary {
+    // ERROR_SUCCESS (0), or e.g. APPMODEL_ERROR_NO_APPLICATION (15703: not a packaged process). The
+    // length counts the null at the end. PROCESS_QUERY_LIMITED_INFORMATION is enough.
+    def GetApplicationUserModelId(hProcess: com.sun.jna.platform.win32.WinNT.HANDLE, length: IntByReference,
+                                  buffer: Array[Char]): Int
+
+    // The packages of a family: with no buffers, ERROR_INSUFFICIENT_BUFFER with their count and the
+    // length of the buffer of their full names (in chars). The names point into the buffer.
+    def GetPackagesByPackageFamily(family: WString, count: IntByReference, names: Pointer,
+                                   bufferLength: IntByReference, buffer: Pointer): Int
+
+    // The folder of a package (its length in chars, with the null)
+    def GetPackagePathByFullName(fullName: WString, length: IntByReference, path: Array[Char]): Int
+}
+
+object Shell32Ex {
+    val SHGFI_ICON = 0x100
+    val SHGFI_DISPLAYNAME = 0x200
+    val SHGFI_SMALLICON = 0x1
+    val SHGFI_PIDL = 0x8
+
+    val INSTANCE = Native.load("shell32", classOf[Shell32ExTrait])
+}
+
+// The information of a file or of a shell item (SHGetFileInfoW)
+@Structure.FieldOrder(Array("hIcon", "iIcon", "dwAttributes", "szDisplayName", "szTypeName"))
+class SHFILEINFO extends Structure {
+    var hIcon: Pointer = null
+    var iIcon: Int = 0
+    var dwAttributes: Int = 0
+    var szDisplayName: Array[Char] = new Array[Char](260)
+    var szTypeName: Array[Char] = new Array[Char](80)
+}
+
+trait Shell32ExTrait extends com.sun.jna.win32.StdCallLibrary {
+    // An IPropertyStore of a window (its pointer, released by Release, the 3rd of its table)
+    def SHGetPropertyStoreForWindow(hwnd: HWND, riid: Guid.GUID, ppv: PointerByReference): Int
+
+    // The item of a parsing name (e.g. shell:AppsFolder\<AUMID>): a PIDL freed by CoTaskMemFree
+    def SHParseDisplayName(name: WString, pbc: Pointer, ppidl: PointerByReference, sfgaoIn: Int, psfgaoOut: Pointer): Int
+
+    // Of a PIDL (SHGFI_PIDL) or a path: null (0) if it fails. An icon got (SHGFI_ICON) is destroyed
+    // by DestroyIcon.
+    def SHGetFileInfoW(pidl: Pointer, attributes: Int, info: SHFILEINFO, size: Int, flags: Int): Pointer
+    def SHGetFileInfoW(path: WString, attributes: Int, info: SHFILEINFO, size: Int, flags: Int): Pointer
+}
+
+object Ole32Ex {
+    val INSTANCE = Native.load("ole32", classOf[Ole32ExTrait])
+}
+
+trait Ole32ExTrait extends com.sun.jna.win32.StdCallLibrary {
+    def PropVariantClear(pvar: Pointer): Int
+}
+
+object DwmapiEx {
+    // DWMWA_CLOAKED: not 0 if the window is cloaked (e.g. a suspended UWP app, or on another
+    // virtual desktop)
+    val DWMWA_CLOAKED = 14
+
+    val INSTANCE = Native.load("dwmapi", classOf[DwmapiExTrait])
+}
+
+trait DwmapiExTrait extends com.sun.jna.win32.StdCallLibrary {
+    def DwmGetWindowAttribute(hwnd: HWND, attribute: Int, value: IntByReference, size: Int): Int
 }

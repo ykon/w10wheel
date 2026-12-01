@@ -1309,17 +1309,25 @@ object Windows {
         res
     }
 
+    // The program of a process excluded: by its path, or by its app (a packaged program, or the
+    // CoreWindow of a UWP app), each looked up only if one of its kind is excluded
     private def isExcludedProcess(processId: Int): Boolean =
-        Host.fullPathOfProcess(processId).exists(ctx.isExcludedProgram)
+        (ctx.hasExcludedPaths && Host.fullPathOfProcess(processId).exists(ctx.isExcludedProgram)) ||
+        (ctx.hasExcludedApps && Host.appIdOfProcess(processId).exists(ctx.isExcludedApp))
+
+    // A frame of a UWP app (of ApplicationFrameHost.exe) whose app is excluded
+    private def isExcludedFrame(hWnd: HWND): Boolean =
+        ctx.hasExcludedApps && Host.appIdOfFrame(hWnd).exists(ctx.isExcludedApp)
 
     // Whether the window at pt (of the hook: physical coordinates, as WindowFromPoint takes them,
-    // the JVM being per-monitor DPI aware) is of an excluded program (Context.isExcludedProgram),
-    // the one the input goes to. The program of its top-level window too, if it is another: a child
-    // window can be of another process, e.g. the content of WebView2 (msedgewebview2.exe) in the
-    // window of an app. Not the UWP (Store) apps: the window found is often of
-    // ApplicationFrameHost.exe, not of the app (said as not supported; their .exe cannot be kept
-    // either: its path changes at each update). It runs in the hook, at a down of a trigger only:
-    // with no program excluded (the default), nothing is looked up.
+    // the JVM being per-monitor DPI aware) is of an excluded program (Context.isExcludedProgram, or
+    // Context.isExcludedApp), the one the input goes to. The program of its top-level window too,
+    // if it is another: a child window can be of another process, e.g. the content of WebView2
+    // (msedgewebview2.exe) in the window of an app. A UWP app: the window found is often of
+    // ApplicationFrameHost.exe (its frame, the top-level window), not of the app: the app of the
+    // frame (Host.appIdOfFrame) is looked up then. It runs in the hook, at a down of a trigger
+    // only: with no program excluded (the default), nothing is looked up; with no app excluded,
+    // only the paths.
     def isExcludedWindowAt(pt: POINT): Boolean = {
         if (!ctx.hasExcludedPrograms)
             false
@@ -1332,9 +1340,10 @@ object Windows {
                 if (pid != 0 && isExcludedProcess(pid))
                     true
                 else {
-                    val root = Host.rootWindow(hWnd)
-                    val rootPid = if (root == null || root == hWnd) pid else Host.processIdOfWindow(root)
-                    rootPid != pid && rootPid != 0 && isExcludedProcess(rootPid)
+                    val found = Host.rootWindow(hWnd)
+                    val root = if (found == null) hWnd else found
+                    val rootPid = if (root == hWnd) pid else Host.processIdOfWindow(root)
+                    (rootPid != pid && rootPid != 0 && isExcludedProcess(rootPid)) || isExcludedFrame(root)
                 }
             }
         }
