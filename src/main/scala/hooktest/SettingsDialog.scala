@@ -141,9 +141,15 @@ private final class SearchedList(model: DefaultListModel[ListRow]) extends JList
         override def focusLost(e: java.awt.event.FocusEvent): Unit = endSearch()
     })
 
-    // The keys typed are searched here, not by the search of the list's UI (they do not reach it)
+    private def isSearching(when: Long): Boolean = typed.nonEmpty && when - typedAt <= 1000
+
+    // The keys typed are searched here, not by the search of the list's UI (they do not reach it).
+    // Space pressed in a search is a key of the search, not the selection of the caret's item (the
+    // caret may be on an item not selected, after a key that found none).
     override def processKeyEvent(e: KeyEvent): Unit = {
-        if (e.getID == KeyEvent.KEY_TYPED && search(e))
+        val spaceInSearch = e.getID == KeyEvent.KEY_PRESSED && e.getKeyCode == KeyEvent.VK_SPACE &&
+                            e.getModifiersEx == 0 && isSearching(e.getWhen)
+        if (spaceInSearch || (e.getID == KeyEvent.KEY_TYPED && search(e)))
             e.consume()
         else
             super.processKeyEvent(e)
@@ -156,7 +162,7 @@ private final class SearchedList(model: DefaultListModel[ListRow]) extends JList
             false
         else {
             val now = e.getWhen
-            val searching = typed.nonEmpty && now - typedAt <= 1000
+            val searching = isSearching(now)
             if (c == ' ' && !searching)
                 // Consumed: the list's own search would search a space
                 true
@@ -452,7 +458,10 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 }
                 setIcon(if (!someNotFound) null else if (found) blank else warning)
                 setIconTextGap(UIScale.scale(4))
-                if (!found && !isSelected) setForeground(Theme.color("Label.disabledForeground", Color.GRAY))
+                // Gray also when selected while the list has not the focus (on the light selection
+                // color, as W10Wheel.NET keeps it), not on the strong one of the focus
+                if (!found && (!isSelected || !l.hasFocus))
+                    setForeground(Theme.color("Label.disabledForeground", Color.GRAY))
                 this
             }
         })

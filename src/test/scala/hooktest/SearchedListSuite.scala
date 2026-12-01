@@ -88,4 +88,18 @@ class SearchedListSuite extends munit.FunSuite {
         typeKey(list, ' ', 3200)
         assertEquals(list.getSelectedIndex, 2)
     }
+
+    test("Space pressed in a search is consumed, not the selection of the caret's item") {
+        val list = listOf("Calculator", "Notepad")
+        def pressSpace(when: Long): Unit =
+            list.processKeyEvent(new KeyEvent(list, KeyEvent.KEY_PRESSED, when, 0, KeyEvent.VK_SPACE, ' '))
+        typeKey(list, 'N', 1000)
+        // The caret on an item not selected (as after a key that found none)
+        list.getSelectionModel.asInstanceOf[javax.swing.DefaultListSelectionModel].moveLeadSelectionIndex(0)
+        pressSpace(1100)
+        assertEquals(list.getSelectedIndices.toSeq, Seq(1))
+        // Out of a search: the list adds the caret's item
+        pressSpace(3000)
+        assertEquals(list.getSelectedIndices.toSeq, Seq(0, 1))
+    }
 }
