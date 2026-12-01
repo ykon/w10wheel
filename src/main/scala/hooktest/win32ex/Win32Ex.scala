@@ -2,7 +2,7 @@ package hooktest.win32ex
 
 import com.sun.jna.{ Native, Pointer, WString }
 import com.sun.jna.ptr.{ ByReference, IntByReference, PointerByReference }
-import com.sun.jna.platform.win32.{ BaseTSD, Guid, User32 }
+import com.sun.jna.platform.win32.{ BaseTSD, User32 }
 import com.sun.jna.platform.win32.WinDef._
 
 object User32Ex {
@@ -186,7 +186,8 @@ object Shell32Ex {
 
 trait Shell32ExTrait extends com.sun.jna.win32.StdCallLibrary {
     // An IPropertyStore of a window (its pointer, released by Release, the 3rd of its table)
-    def SHGetPropertyStoreForWindow(hwnd: HWND, riid: Guid.GUID, ppv: PointerByReference): Int
+    // riid: the 16 bytes of the IID
+    def SHGetPropertyStoreForWindow(hwnd: HWND, riid: Pointer, ppv: PointerByReference): Int
 
     // The item of a parsing name (e.g. shell:AppsFolder\<AUMID>): a PIDL freed by CoTaskMemFree
     def SHParseDisplayName(name: WString, pbc: Pointer, ppidl: PointerByReference, sfgaoIn: Int, psfgaoOut: Pointer): Int
