@@ -306,8 +306,8 @@ object EventHandler {
             suppress
         }
         // The up of the other button than the waiting down, whose down passed with no record of it
-        // (the other button of the Left or Right trigger, not the trigger's; or pressed in Pass
-        // Mode): the wait ends, the waiting down resent at once, and the up passes as it is (as
+        // (the other button of the Left or Right trigger, not the trigger's; or pressed while
+        // paused): the wait ends, the waiting down resent at once, and the up passes as it is (as
         // checkPassedDown, endNotTrigger). Not resent after that down: pressed again at once
         // (passed, not the trigger's), the button would have its down before that up (down, down,
         // up).

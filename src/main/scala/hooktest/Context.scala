@@ -1245,8 +1245,8 @@ object Context {
     private def numberText(d: Double): String =
         java.math.BigDecimal.valueOf(d).stripTrailingZeros.toPlainString
 
-    // The settings dialog (as in W10Wheel.NET). A change is applied and stored at once. Not for Pass
-    // Mode (Pause, in the tray menu): it is not stored.
+    // The settings dialog (as in W10Wheel.NET). A change is applied and stored at once. Not for Pause
+    // (in the tray menu): it is not stored.
     private def createSettingsDialog(): SettingsDialog = {
         val dialog = new SettingsDialog(convLang)
         val owner = dialog.frame
