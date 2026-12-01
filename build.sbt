@@ -7,7 +7,7 @@ val logOptions = settingKey[Seq[String]]("The w10wheel.* system properties given
 lazy val root = (project in file("."))
   .settings(
     name := "W10Wheel",
-    version := "2.11.1",
+    version := "2.12.0",
     scalaVersion := "3.9.0",
     Compile / compileOrder := CompileOrder.JavaThenScala,
     scalacOptions ++= Seq("-java-output-version", "25", "-deprecation", "-feature", "-unchecked"),
