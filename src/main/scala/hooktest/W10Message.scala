@@ -6,7 +6,9 @@ package hooktest
  */
 
 import com.sun.jna.Pointer
-import com.sun.jna.platform.win32.{ BaseTSD, User32 }
+import com.sun.jna.ptr.IntByReference
+import com.sun.jna.platform.win32.{ BaseTSD, Kernel32, User32, WinBase }
+import com.sun.jna.platform.win32.WinNT.HANDLE
 import com.sun.jna.platform.win32.WinDef.{ HWND, LPARAM, LRESULT, WPARAM }
 import com.sun.jna.platform.win32.WinUser.{ WNDCLASSEX, WindowProc }
 
@@ -44,6 +46,10 @@ import win32ex.User32Ex
 //   returns 1 if it has taken the command, else 0. It does not run it while answering: it runs it
 //   later on its own thread, the commands in the order they are received. The sender exits with 0
 //   if a window has taken it, else 1 (also if none is running: nothing is shown).
+// - EXIT: the sender waits for the processes that have taken it to end (5000 ms at most each,
+//   opened with SYNCHRONIZE before it is sent), so that W10Wheel can be started again right after
+//   (its lock released). 1000 ms if one could not be opened. The exit code stays 0 (taken) if one
+//   has not ended in time: it may still hold its lock then.
 // - The receiver allows the message from the processes of a lower integrity
 //   (ChangeWindowMessageFilterEx, MSGFLT_ALLOW): a command started as a user reaches W10Wheel
 //   running as administrator (UIPI would drop it).
@@ -51,6 +57,7 @@ object W10Message {
     private val logger = Logger.getLogger()
     private val u32 = User32.INSTANCE
     private val u32ex = User32Ex.INSTANCE
+    private val k32 = Kernel32.INSTANCE
 
     private val W10_MESSAGE_BASE = 264816059 & 0x0FFFFFFF
     val W10_MESSAGE_EXIT = W10_MESSAGE_BASE + 1
@@ -66,6 +73,9 @@ object W10Message {
     private val SMTO_ABORTIFHUNG = 0x0002
     private val SMTO_ERRORONEXIT = 0x0020
     private val SEND_TIMEOUT_MS = 5000
+    private val SYNCHRONIZE = 0x00100000
+    private val EXIT_WAIT_MS = 5000
+    private val EXIT_WAIT_UNOPENED_MS = 1000L
 
     // The number of the message (RegisterWindowMessage), registered once: 0 if it could not be. Its
     // error read at once, with it (the last error of a later call would be another's).
@@ -107,23 +117,44 @@ object W10Message {
         ok && res == 1
     }
 
-    // To each W10Wheel running (see the protocol above): true if one has taken it
-    private def sendMessage(msg: Int): Boolean = {
+    // The process of a window, to wait for it (EXIT): None if it could not be opened
+    private def openProcessOf(hwnd: HWND): Option[HANDLE] = {
+        val pid = new IntByReference()
+        if (u32.GetWindowThreadProcessId(hwnd, pid) == 0)
+            None
+        else
+            Option(k32.OpenProcess(SYNCHRONIZE, false, pid.getValue))
+    }
+
+    // To each W10Wheel running (see the protocol above): true if one has taken it. waitExit (EXIT):
+    // then waits for the processes that have taken it to end.
+    private def sendMessage(msg: Int, waitExit: Boolean): Boolean = {
         val id = messageId
         if (id == 0) {
             logger.warn(registered._2)
             false
         }
         else {
-            // Sent to each, also after one has taken it
-            val results = findWindows().map(sendTo(_, id, msg))
-            results.contains(true)
+            // Whether it has taken it, and its process (opened before: not another one given its
+            // ID after it has ended). Sent to each, also after one has taken it.
+            val results = findWindows().map(hwnd => {
+                val proc = if (waitExit) openProcessOf(hwnd) else None
+                (sendTo(hwnd, id, msg), proc)
+            })
+            for ((taken, proc) <- results; h <- proc) {
+                if (taken && k32.WaitForSingleObject(h, EXIT_WAIT_MS) != WinBase.WAIT_OBJECT_0)
+                    logger.warn("W10Message: not ended in time")
+                k32.CloseHandle(h)
+            }
+            if (waitExit && results.exists { case (taken, proc) => taken && proc.isEmpty })
+                Thread.sleep(EXIT_WAIT_UNOPENED_MS)
+            results.exists(_._1)
         }
     }
 
     def sendExit(): Boolean = {
         logger.debug("send W10_MESSAGE_EXIT")
-        sendMessage(W10_MESSAGE_EXIT)
+        sendMessage(W10_MESSAGE_EXIT, true)
     }
 
     private def recvExit(): Unit = {
@@ -134,7 +165,7 @@ object W10Message {
     def sendPause(b: Boolean): Boolean = {
         logger.debug("send W10_MESSAGE_PAUSE")
         val msg = setBoolBit(W10_MESSAGE_PAUSE, b)
-        sendMessage(msg)
+        sendMessage(msg, false)
     }
 
     private def recvPause(b: Boolean): Unit = {
@@ -144,7 +175,7 @@ object W10Message {
 
     def sendReloadProp: Boolean = {
         logger.debug("send W10_MESSAGE_RELOAD_PROP")
-        sendMessage(W10_MESSAGE_RELOAD_PROP)
+        sendMessage(W10_MESSAGE_RELOAD_PROP, false)
     }
 
     private def recvReloadProp: Unit = {
@@ -154,7 +185,7 @@ object W10Message {
 
     def sendInitState: Boolean = {
         logger.debug("send W10_MESSAGE_INIT_STATE")
-        sendMessage(W10_MESSAGE_INIT_STATE)
+        sendMessage(W10_MESSAGE_INIT_STATE, false)
     }
 
     private def recvInitState: Unit = {
