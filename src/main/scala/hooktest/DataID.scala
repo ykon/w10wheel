@@ -27,7 +27,7 @@ object DataID {
     val keyboardHook = "keyboardHook"
     val vhAdjusterMode = "vhAdjusterMode"
     val firstPreferVertical = "firstPreferVertical"
-    val passMode = "passMode"
+    val pause = "pause"
     val adminCheck = "adminCheck"
     
     // String

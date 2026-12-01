@@ -22,7 +22,7 @@ object EventHandler {
     // The down of the single or drag trigger that started scroll mode (and was suppressed). Reset
     // by its up, or by the next down of its button (the up was missed, see checkSameLastEvent). An
     // up of another button (e.g. the trigger was changed by Reload while pressed), or without it,
-    // has its down passed W10Wheel (e.g. pressed in Pass Mode), so the up passes.
+    // has its down passed W10Wheel (e.g. pressed while paused), so the up passes.
     private var triggerStarted: MouseEvent = NonEvent(null)
 
     // The earlier down of the button of the down handled was suppressed, and no up of the button
@@ -298,7 +298,7 @@ object EventHandler {
 
     private def offerEventWaiter(me: MouseEvent): Option[LRESULT] = {
         // The up of the other button than the waiting down, whose own down did not reach the
-        // application (e.g. suppressed by a wait canceled when Pass Mode was turned on): an up
+        // application (e.g. suppressed by a wait canceled when Pause was turned on): an up
         // without a down, dropped (Windows.dropLoneUpOf, as the hook would drop it passed).
         // Suppressed here, before the next case, which would end the wait: the wait goes on.
         if (me.isUp && EventWaiter.isWaitingOtherThan(me) && Windows.dropLoneUpOf(me)) {

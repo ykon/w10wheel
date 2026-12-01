@@ -17,22 +17,22 @@ class CommandSuite extends munit.FunSuite {
 
     test("the values of the commands are those of the protocol") {
         assertEquals(W10Message.W10_MESSAGE_EXIT, 0x0FC8C5BC)
-        assertEquals(W10Message.W10_MESSAGE_PASSMODE, 0x0FC8C5BD)
+        assertEquals(W10Message.W10_MESSAGE_PAUSE, 0x0FC8C5BD)
         assertEquals(W10Message.W10_MESSAGE_RELOAD_PROP, 0x0FC8C5BE)
         assertEquals(W10Message.W10_MESSAGE_INIT_STATE, 0x0FC8C5BF)
     }
 
     test("each command is read from its value") {
         assertEquals(decode(0x0FC8C5BCL), Some(Command.Exit))
-        assertEquals(decode(0x0FC8C5BDL), Some(Command.PassMode(false)))
-        assertEquals(decode(0x1FC8C5BDL), Some(Command.PassMode(true)))
+        assertEquals(decode(0x0FC8C5BDL), Some(Command.Pause(false)))
+        assertEquals(decode(0x1FC8C5BDL), Some(Command.Pause(true)))
         assertEquals(decode(0x0FC8C5BEL), Some(Command.ReloadProp))
         assertEquals(decode(0x0FC8C5BFL), Some(Command.InitState))
     }
 
     test("Pause is on with any of the top 4 bits") {
         for (top <- Seq(0x2L, 0x4L, 0x8L, 0xFL))
-            assertEquals(decode((top << 28) | 0x0FC8C5BDL), Some(Command.PassMode(true)), s"top: $top")
+            assertEquals(decode((top << 28) | 0x0FC8C5BDL), Some(Command.Pause(true)), s"top: $top")
     }
 
     test("the other commands are refused with a top bit set") {

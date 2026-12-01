@@ -237,7 +237,7 @@ object Harness {
     def isScrolling: Boolean = Context.isScrollMode
 
     def setAdmin(b: Boolean): Unit = Host.isAdmin = () => b
-    def setPassMode(b: Boolean): Unit = Context.ForTests.setPassMode(b)
+    def setPaused(b: Boolean): Unit = Context.ForTests.setPaused(b)
     def setFailSendInput(f: INPUT => Boolean): Unit = failSendInput = f
 
     // The settings and the state as at a start (the given mouse trigger, keyboard trigger and
@@ -248,7 +248,7 @@ object Harness {
         releaseSender()
         failSendInput = _ => false
         waitTimerFails = false
-        setPassMode(false)
+        setPaused(false)
         Host.isAdmin = () => true
         // No mapping, as at a start (inputLost then releases what an earlier test held)
         Remap.ForTests.reset()

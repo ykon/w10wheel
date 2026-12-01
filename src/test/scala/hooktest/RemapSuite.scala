@@ -482,7 +482,7 @@ class RemapSuite extends munit.FunSuite {
         assert(noneSent(50))
     }
 
-    test("a held remapped button releases its target on a change, Pass Mode, inputLost or exit") {
+    test("a held remapped button releases its target on a change, Pause, inputLost or exit") {
         // 1. The mapping changed while X1 -> Right is held: released at the change
         reset(DataID.None, DataID.None)
         setRemap(true, 3 -> Target.Button(1))
@@ -492,16 +492,16 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(sentButtons(1), List((Right, false)))
         assertEquals(up(X1, 10, 10, 150), Suppress)
 
-        // 2. Pass Mode turned on while X1 -> Right is held: released at once (the mouse hook is
+        // 2. Pause turned on while X1 -> Right is held: released at once (the mouse hook is
         //    removed while paused, it does not see the X1 up)
         reset(DataID.None, DataID.None)
         setRemap(true, 3 -> Target.Button(1))
         assertEquals(down(X1, 10, 10, 100), Suppress)
         assertEquals(receive(sentInputs(1).head), Pass)
-        setPassMode(true)
+        setPaused(true)
         assertEquals(sentButtons(1), List((Right, false)))
 
-        // 3. Pass Mode turned on after the LR trigger's down resent as Middle (Left -> Middle)
+        // 3. Pause turned on after the LR trigger's down resent as Middle (Left -> Middle)
         //    passed: as 2
         reset(DataID.LR, DataID.None)
         setRemap(true, 0 -> Target.Button(2), 2 -> Target.Button(0))
@@ -510,7 +510,7 @@ class RemapSuite extends munit.FunSuite {
         val lDown = sentInputs(1)
         assertEquals(buttonsOf(lDown), List((Middle, true)))
         assertEquals(receive(lDown.head), Pass)
-        setPassMode(true)
+        setPaused(true)
         assertEquals(sentButtons(1), List((Middle, false)))
 
         // 4. At exit (releaseRemappedDowns), and when the input is lost
@@ -724,13 +724,13 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(buttonsOf(rUp), List((Right, false)))
         assertEquals(receive(rUp.head), Suppress)
 
-        // 3. A click made before Pass Mode is still sent whole after a click in Pass Mode
+        // 3. A click made before Pause is still sent whole after a click while paused
         reset(DataID.None, DataID.None)
         setRemap(true, 3 -> Target.Button(1))
         holdSender()
         assertEquals(down(X1, 10, 10, 100), Suppress)
         assertEquals(up(X1, 10, 10, 120), Suppress)
-        setPassMode(true)
+        setPaused(true)
         assertEquals(down(X1, 10, 10, 200), Pass)
         assertEquals(up(X1, 10, 10, 220), Pass)
         releaseSender()
@@ -862,8 +862,8 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(up(Right, 10, 10, 250), Pass)
     }
 
-    test("after Pass Mode, the LR trigger's button held as another button is released and its up passes") {
-        // Left sent as Middle (the wait ended by a move): Middle held. Pass Mode turned on releases
+    test("after Pause, the LR trigger's button held as another button is released and its up passes") {
+        // Left sent as Middle (the wait ended by a move): Middle held. Pause turned on releases
         // Middle at once (the mouse hook is removed while paused, as at the exit). Turned off with
         // Left still held, then Right pressed (its wait) and Left released: Left is not held as
         // Middle any more (forgotten), nothing more of it is sent
@@ -874,11 +874,11 @@ class RemapSuite extends munit.FunSuite {
         val held = sentInputs(1)
         assertEquals(buttonsOf(held), List((Middle, true)))
         receiveAll(held)
-        setPassMode(true)
+        setPaused(true)
         val released = sentInputs(1)
         assertEquals(buttonsOf(released), List((Middle, false)))
         // The Middle up is not passed back to the hook: removed while paused, it does not see it
-        setPassMode(false)
+        setPaused(false)
         Context.ForTests.setNumber(DataID.pollTimeout, 500)
         assertEquals(down(Right, 20, 10, 120), Suppress)
         up(Left, 20, 10, 130)

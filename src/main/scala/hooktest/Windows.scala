@@ -274,7 +274,7 @@ object Windows {
         // The ID of the last physical down (see handlingButton); the waits and resends for it carry
         // it (pressIdOf)
         var id = NO_PRESS
-        // The physical up of that press has passed W10Wheel (e.g. in Pass Mode, or after initState
+        // The physical up of that press has passed W10Wheel (e.g. while paused, or after initState
         // reset the flags)
         var upPassed = false
         // The press whose down (physical, resent alone, or remapped) has reached the application,
@@ -700,7 +700,7 @@ object Windows {
                     if (p.downPassedId == p.id && p.downPassedButton >= 0 && p.downPassedButton != button &&
                         !p.isReleaseQueued(p.downPassedId)) {
                         // The physical up of a down resent as another button (e.g. the LR trigger's
-                        // wait ended in Pass Mode): the button sent is released instead
+                        // wait ended while paused): the button sent is released instead
                         val id = p.downPassedId
                         val target = p.downPassedButton
                         p.queueRelease(id, true)
@@ -717,7 +717,7 @@ object Windows {
         }
         else {
             // (A remapped down whose up was missed has been released by handlingButton)
-            if (ctx.isPassMode || !Remap.isActive)
+            if (ctx.isPaused || !Remap.isActive)
                 passOriginal()
             else Remap.getTarget(button) match {
                 case Remap.Target.NoChange => passOriginal()
@@ -1055,9 +1055,9 @@ object Windows {
         Array(createButtonInput(pt, button, true, extra), createButtonInput(pt, button, false, extra))
 
     // The button sent for a physical button resent (a click, or a down and up pair): its target
-    // while a mapping is active, None if Disabled. Not in Pass Mode.
+    // while a mapping is active, None if Disabled. Not while paused.
     private def resolveResendButton(physButton: Int): Option[Int] = {
-        if (ctx.isPassMode || !Remap.isActive)
+        if (ctx.isPaused || !Remap.isActive)
             Some(physButton)
         else Remap.getTarget(physButton) match {
             case Remap.Target.NoChange => Some(physButton)
@@ -1084,7 +1084,7 @@ object Windows {
         case _ => throw new IllegalArgumentException(s"Not a left/right event: ${me.name}")
     }
 
-    // The resent downs and ups are checked by the hook (dropResent), the generation of Pass Mode is
+    // The resent downs and ups are checked by the hook (dropResent), the generation of Pause is
     // checked by the sender for the wheel events only (InputSender)
 
     // A down resent alone: its up is resent later by resendUp. As its target while a mapping is
@@ -1093,7 +1093,7 @@ object Windows {
     def resendDown(press: Int, me: MouseEvent): Unit = {
         val src = getButton(me)
         val target =
-            if (ctx.isPassMode || !Remap.isActive) Remap.Target.NoChange
+            if (ctx.isPaused || !Remap.isActive) Remap.Target.NoChange
             else Remap.getTarget(src)
         resentTargets.set(src, (press, target))
         val dst = target match {

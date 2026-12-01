@@ -12,7 +12,7 @@ import com.sun.jna.platform.win32.WinUser.{ WNDCLASSEX, WindowProc }
 
 import win32ex.User32Ex
 
-// The commands (--sendExit, --sendPassMode, --sendReloadProp, --sendInitState) are sent by another
+// The commands (--sendExit, --sendPause, --sendReloadProp, --sendInitState) are sent by another
 // instance of W10Wheel, started with the command, to the one running, as window messages (no hook
 // is needed to receive them). The protocol is shared by W10Wheel.NET, W10Wheel (Java) and
 // W10Wheel.rs, so that the command of any of them reaches any of them running: keep it the same in
@@ -54,7 +54,7 @@ object W10Message {
 
     private val W10_MESSAGE_BASE = 264816059 & 0x0FFFFFFF
     val W10_MESSAGE_EXIT = W10_MESSAGE_BASE + 1
-    val W10_MESSAGE_PASSMODE = W10_MESSAGE_BASE + 2
+    val W10_MESSAGE_PAUSE = W10_MESSAGE_BASE + 2
     val W10_MESSAGE_RELOAD_PROP = W10_MESSAGE_BASE + 3
     val W10_MESSAGE_INIT_STATE = W10_MESSAGE_BASE + 4
 
@@ -131,15 +131,15 @@ object W10Message {
         Context.exitAction()
     }
 
-    def sendPassMode(b: Boolean): Boolean = {
-        logger.debug("send W10_MESSAGE_PASSMODE")
-        val msg = setBoolBit(W10_MESSAGE_PASSMODE, b)
+    def sendPause(b: Boolean): Boolean = {
+        logger.debug("send W10_MESSAGE_PAUSE")
+        val msg = setBoolBit(W10_MESSAGE_PAUSE, b)
         sendMessage(msg)
     }
 
-    private def recvPassMode(b: Boolean): Unit = {
-        logger.debug("recv W10_MESSAGE_PASSMODE")
-        Context.setPassMode(b)
+    private def recvPause(b: Boolean): Unit = {
+        logger.debug("recv W10_MESSAGE_PAUSE")
+        Context.setPaused(b)
     }
 
     def sendReloadProp: Boolean = {
@@ -164,7 +164,7 @@ object W10Message {
 
     enum Command {
         case Exit
-        case PassMode(on: Boolean)
+        case Pause(on: Boolean)
         case ReloadProp
         case InitState
     }
@@ -177,7 +177,7 @@ object W10Message {
         else {
             val msg = wParam.toInt
             if (msg == W10_MESSAGE_EXIT) Some(Command.Exit)
-            else if (getFlag(msg) == W10_MESSAGE_PASSMODE) Some(Command.PassMode(getBoolBit(msg)))
+            else if (getFlag(msg) == W10_MESSAGE_PAUSE) Some(Command.Pause(getBoolBit(msg)))
             else if (msg == W10_MESSAGE_RELOAD_PROP) Some(Command.ReloadProp)
             else if (msg == W10_MESSAGE_INIT_STATE) Some(Command.InitState)
             else None
@@ -186,7 +186,7 @@ object W10Message {
 
     private def run(command: Command): Unit = command match {
         case Command.Exit => recvExit()
-        case Command.PassMode(b) => recvPassMode(b)
+        case Command.Pause(b) => recvPause(b)
         case Command.ReloadProp => recvReloadProp
         case Command.InitState => recvInitState
     }

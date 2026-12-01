@@ -120,7 +120,7 @@ object W10Wheel {
         // the exit code tells it). Sent as a window message (see W10Message), answered once taken.
         val sent = args.toList match {
             case "--sendExit" :: _ => Some(W10Message.sendExit())
-            case "--sendPassMode" :: rest => Some(W10Message.sendPassMode(getBool(rest)))
+            case "--sendPause" :: rest => Some(W10Message.sendPause(getBool(rest)))
             case "--sendReloadProp" :: _ => Some(W10Message.sendReloadProp)
             case "--sendInitState" :: _ => Some(W10Message.sendInitState)
             // Not a command for the users: the old instance is exiting (see lockInstance)

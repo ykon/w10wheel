@@ -44,7 +44,7 @@ object Hook {
 
         // The mouse hook is removed while paused (Context.Pass), on this thread at once: no event
         // comes here then. Passed, in case one does.
-        if (ctx.isPassMode)
+        if (ctx.isPaused)
             callNextHook()
         else {
             wParam.intValue match {
@@ -104,7 +104,7 @@ object Hook {
                 if (buttonEvent.isDefined)
                     EventWaiter.expireIfDue(info)
 
-                // Before Pass Mode and the triggers: the resent downs and ups are checked whatever
+                // Before Pause and the triggers: the resent downs and ups are checked whatever
                 // handles them, in the order the application gets them
                 buttonEvent match {
                     case Some((button, isDown)) if Windows.dropResent(button, isDown, info) => new LRESULT(1)
@@ -152,9 +152,9 @@ object Hook {
         // ending it). They do not change the flags of the physical keys either.
         else if (isInjectedKey(info))
             callNextHook()
-        // The keyboard hook is removed in Pass Mode (Context.setKeyboardHookOf), on this thread at
+        // The keyboard hook is removed while paused (Context.setKeyboardHookOf), on this thread at
         // once: no key comes here then. Passed, in case one does.
-        else if (ctx.isPassMode)
+        else if (ctx.isPaused)
             callNextHook()
         else {
             wParam.intValue match {

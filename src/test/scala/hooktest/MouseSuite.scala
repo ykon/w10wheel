@@ -508,11 +508,11 @@ class MouseSuite extends munit.FunSuite {
         assertEquals(receive(d), Pass)
     }
 
-    test("Pass Mode turned on ends the LR wait, the key's up is suppressed alone") {
+    test("Pause turned on ends the LR wait, the key's up is suppressed alone") {
         reset(DataID.LR, DataID.VK_LMENU)
         down(Left, 10, 10, 100)
         assertEquals(keyDown(VK_LMENU, 110), Suppress)
-        Context.ForTests.passModeOn()
+        Context.ForTests.pauseOn()
         // The wait's down is not resent
         assert(!waitTimesOut())
         assert(noneSent(50))
@@ -522,7 +522,7 @@ class MouseSuite extends munit.FunSuite {
         Context.exitScrollMode
     }
 
-    test("a resent down still queued when Pass Mode is turned on is not sent") {
+    test("a resent down still queued when Pause is turned on is not sent") {
         // The mouse hook is removed while paused: it would not drop the down if its physical up
         // has passed already (dropResent), and nothing would release it. The sender is held by the
         // click of a first press (it sends a click whole), the down of the second queued behind it.
@@ -532,7 +532,7 @@ class MouseSuite extends munit.FunSuite {
         up(Left, 10, 10, 150)
         down(Left, 10, 10, 300)
         assert(waitTimesOut())
-        setPassMode(true)
+        setPaused(true)
         releaseSender()
         assertEquals(buttonsOf(sentInputs(2)), List((Left, true), (Left, false)))
         assert(noneSent(50))

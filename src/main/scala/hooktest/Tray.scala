@@ -88,11 +88,11 @@ object Tray {
         m.add(settings)
         m.add(menuItem("Remap Settings...", () => Context.showRemapDialog()))
 
-        // Pass Mode: not stored (as in W10Wheel.NET, "Pause")
+        // Pause (also the command --sendPause): not stored, as in W10Wheel.NET
         pauseItem = new JCheckBoxMenuItem(convLang("Pause"))
         pauseItem.addActionListener(_ => {
             val b = pauseItem.isSelected
-            HookThread.post(() => Context.setPassMode(b))
+            HookThread.post(() => Context.setPaused(b))
         })
         items += ((pauseItem, "Pause"))
         m.add(pauseItem)
@@ -121,7 +121,7 @@ object Tray {
     // At the cursor (where the icon was clicked), kept in the screen by the menu (above the taskbar)
     private def showMenu(): Unit = {
         val pt = Option(MouseInfo.getPointerInfo).map(_.getLocation).getOrElse(new java.awt.Point(0, 0))
-        pauseItem.setSelected(Context.isPassMode)
+        pauseItem.setSelected(Context.isPaused)
         invoker.setLocation(pt.x, pt.y)
         invoker.setVisible(true)
         // Activated: the menu is closed by a click outside it (the dialog deactivated)
@@ -145,7 +145,7 @@ object Tray {
             def windowLostFocus(e: java.awt.event.WindowEvent): Unit = menu.setVisible(false)
         })
 
-        val pause = Context.isPassMode
+        val pause = Context.isPaused
         trayIcon = new TrayIcon(if (pause) iconStop else iconRun, getTrayText(pause))
         trayIcon.setImageAutoSize(true)
         trayIcon.addMouseListener(new MouseAdapter {
@@ -159,7 +159,7 @@ object Tray {
             // keyboard: Enter on the icon, without a button)
             override def mouseClicked(e: AwtMouseEvent): Unit = {
                 if (e.getButton == AwtMouseEvent.BUTTON1 && e.getClickCount == 2)
-                    HookThread.post(() => Context.setPassMode(!Context.isPassMode))
+                    HookThread.post(() => Context.setPaused(!Context.isPaused))
             }
         })
 
@@ -194,7 +194,7 @@ object Tray {
 
     // Pause has been switched, or the properties (their name in the tip): from any thread
     def update(): Unit = later(() => {
-        val pause = Context.isPassMode
+        val pause = Context.isPaused
         trayIcon.setImage(if (pause) iconStop else iconRun)
         trayIcon.setToolTip(getTrayText(pause))
         pauseItem.setSelected(pause)
@@ -203,6 +203,6 @@ object Tray {
     // The language has changed: from any thread
     def retext(): Unit = later(() => {
         items.foreach { case (item, engText) => item.setText(convLang(engText)) }
-        trayIcon.setToolTip(getTrayText(Context.isPassMode))
+        trayIcon.setToolTip(getTrayText(Context.isPaused))
     })
 }

@@ -37,34 +37,34 @@ object Context {
     // Asked at startup to restart as administrator when not running as administrator
     @volatile private var adminCheck = true // default
 
-    // Incremented whenever Pass Mode is turned on and the state is initialized. A wheel event queued
-    // before is not sent (InputSender), even if Pass Mode has been turned off again by then. (The
+    // Incremented whenever Pause is turned on and the state is initialized. A wheel event queued
+    // before is not sent (InputSender), even if Pause has been turned off again by then. (The
     // resent downs and ups are checked by the hook: Windows.dropResent. The LR trigger's wait is
     // canceled then: EventWaiter.) Changed on the hook thread, read by the sender too.
-    private val passModeGeneration = new AtomicInteger(0)
-    def getPassModeGeneration: Int = passModeGeneration.get
+    private val pauseGeneration = new AtomicInteger(0)
+    def getPauseGeneration: Int = pauseGeneration.get
 
-    private def newPassModeGeneration(): Unit =
-        passModeGeneration.incrementAndGet()
+    private def newPauseGeneration(): Unit =
+        pauseGeneration.incrementAndGet()
 
-    private object Pass {
+    private object Pause {
         @volatile private var __mode = false
         def mode = __mode
         // Without the tray and the hooks (also for the tests)
         def setModeCore(b: Boolean): Unit = {
-            if (b) newPassModeGeneration()
+            if (b) newPauseGeneration()
             __mode = b
 
             // The mouse hook is removed while paused, so nothing the handlers wait for completes
             // (e.g. the LR trigger wait would resend a down after its up has passed), and scroll
             // mode could not be left: leave it, cancel the wait and reset their state, as at the
             // exit
-            Scroll.setPassMode(b)
-            if (b) onPassModeOn()
+            Scroll.setPaused(b)
+            if (b) onPauseOn()
         }
 
-        // On the hook thread (the tray menu and icon, and --sendPassMode, posted to it). The mouse
-        // hook is removed while paused (passModeSet), as at the exit: nothing of the input goes
+        // On the hook thread (the tray menu and icon, and --sendPause, posted to it). The mouse
+        // hook is removed while paused (pauseSet), as at the exit: nothing of the input goes
         // through W10Wheel. It is installed again before the pause ends (resumeMouseHook): if it
         // cannot be, the pause goes on (the menu item, unchecked by its click, checked again).
         def mode_= (b: Boolean): Unit = {
@@ -80,7 +80,7 @@ object Context {
                     // The icon and the menu of the tray
                     Tray.update()
                     // The hooks follow it
-                    passModeSet(b)
+                    pauseSet(b)
             }
         }
 
@@ -89,15 +89,15 @@ object Context {
         }
     }
 
-    // The handlers' state reset as Pass Mode is turned on (its scroll ended by Scroll.setPassMode).
+    // The handlers' state reset as Pause is turned on (its scroll ended by Scroll.setPaused).
     // A down resent by W10Wheel (LR trigger) waits for W10Wheel to resend its up when the physical
     // up comes. While paused the physical up passes instead and releases it; a resent down not sent
     // yet is not sent (InputSender.sendDown).
-    private def onPassModeOn(): Unit =
-        resetState(RESET_PASS_MODE_ON)
+    private def onPauseOn(): Unit =
+        resetState(RESET_PAUSE_ON)
 
-    def isPassMode = Pass.mode
-    def setPassMode(b: Boolean) = Pass.mode = b
+    def isPaused = Pause.mode
+    def setPaused(b: Boolean) = Pause.mode = b
 
     // The programs in whose windows the triggers do nothing (in a file of their own, see
     // applyExclusions): their entries (Apps: the full paths of their .exe, and the apps by their
@@ -319,7 +319,7 @@ object Context {
         @volatile var releasedMode = false // not pressed
 
         @volatile private var closed = false // set at exit: no more scroll mode
-        @volatile private var passMode = false // Pass Mode is on: no scroll mode
+        @volatile private var paused = false // paused: no scroll mode
         @volatile private var byKeyboard = false // started by the keyboard trigger
         // A wheel event has been sent since scroll mode started (Windows.sendInput): the press of
         // the drag trigger is a drag then, even if the cursor would not have moved
@@ -343,7 +343,7 @@ object Context {
         }
 
         private def canStart: Boolean =
-            !closed && !passMode
+            !closed && !paused
 
         def start(info: HookInfo) = {
             // Not while in scroll mode: the handlers end it before, another trigger's included (for
@@ -392,8 +392,8 @@ object Context {
         // While paused the event handlers see nothing (the mouse hook is removed), so scroll mode
         // could not be left.
         // Turning it on leaves scroll mode and refuses starts until it is turned off.
-        def setPassMode(b: Boolean) = {
-            passMode = b
+        def setPaused(b: Boolean) = {
+            paused = b
             if (b) exitMode()
         }
 
@@ -697,13 +697,13 @@ object Context {
     }
 
     // The keyboard hook installed (again) if the keyboard trigger is on (on), else removed. Also
-    // removed while paused (Pass Mode): nothing of the keyboard is seen then (the up of a key held
+    // removed while paused: nothing of the keyboard is seen then (the up of a key held
     // when the pause starts passes alone; the trigger key held when it ends passes until its up,
     // KEventHandler.hookInstalled, the other keys pass anyway). Installed again when the pause ends
-    // (reinstallKeyboardHook). The mouse hook is removed too (see Pass.mode).
+    // (reinstallKeyboardHook). The mouse hook is removed too (see Pause.mode).
     private def setKeyboardHookOf(on: Boolean): Unit = {
         import Hook.KeyboardHookResult._
-        val b = on && !Pass.mode
+        val b = on && !Pause.mode
         Hook.setOrUnsetKeyboardHook(b) match {
             case Failed(err) =>
                 // Not installed (there was none): off, and the settings dialog shows it. Not stored
@@ -740,7 +740,7 @@ object Context {
     // after a resume or an unlock (SessionEvents), when mouse software can install its hook again
     // (e.g. X-Mouse Button Control). It is then called first, blocks the buttons it remaps and
     // injects others, and W10Wheel ignores injected input: no mouse trigger works any more. Also
-    // when Pass Mode is turned off: the way to do it by hand (e.g. after that software was turned
+    // when Pause is turned off: the way to do it by hand (e.g. after that software was turned
     // off and on). If the mouse hook cannot be installed now, the old one stays. None is installed
     // while paused (none to replace): it is installed when the pause ends (resumeMouseHook). Not
     // after the hooks have been removed for the exit. On the hook thread.
@@ -766,12 +766,12 @@ object Context {
     private val RESUME_HOOK_TRIES = 3
     private val RESUME_HOOK_RETRY_MS = 100L
 
-    // Before Pass Mode is turned off (Pass.mode): the mouse hook, removed while paused, installed
+    // Before Pause is turned off (Pause.mode): the mouse hook, removed while paused, installed
     // again (up to RESUME_HOOK_TRIES times), as a new one at startup: it sees no button held from
-    // before (the buttons' records were forgotten when the pause started, see onPassModeOn), their
+    // before (the buttons' records were forgotten when the pause started, see onPauseOn), their
     // ups pass. Not paused, the one installed is replaced (reinstallMouseHook: the way to be first
     // in the chain again by hand). The error if it could not be installed: the pause goes on
-    // (Pass.mode shows it). Not after the hooks have been removed for the exit (nothing installed
+    // (Pause.mode shows it). Not after the hooks have been removed for the exit (nothing installed
     // then, None). On the hook thread.
     private def resumeMouseHook(): Option[String] = {
         if (Hook.isMouseHooked) {
@@ -791,10 +791,10 @@ object Context {
         }
     }
 
-    // Pass Mode has been turned on (b): the mouse hook removed after the state has been reset
-    // (Pass.setModeCore), with the keyboard hook. Turned off: the mouse hook has been installed again
+    // Pause has been turned on (b): the mouse hook removed after the state has been reset
+    // (Pause.setModeCore), with the keyboard hook. Turned off: the mouse hook has been installed again
     // before (resumeMouseHook), the keyboard hook is.
-    private def passModeSet(b: Boolean): Unit = {
+    private def pauseSet(b: Boolean): Unit = {
         if (b) {
             Hook.unhookMouse
             setKeyboardHookOf(false)
@@ -2122,7 +2122,7 @@ object Context {
             case DataID.vhAdjusterMode => VHAdjuster.mode = b
             case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical = b
             case DataID.adminCheck => adminCheck = b
-            case DataID.passMode => Pass.mode = b
+            case DataID.pause => Pause.mode = b
         }
     }
 
@@ -2142,7 +2142,7 @@ object Context {
         case DataID.vhAdjusterMode => VHAdjuster.mode
         case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical
         case DataID.adminCheck => adminCheck
-        case DataID.passMode => Pass.mode
+        case DataID.pause => Pause.mode
     }
 
     def storeProperties: Unit = storeLock.synchronized {
@@ -2229,10 +2229,10 @@ object Context {
 
     // initState (Esc, --sendInitState): the scroll ended, the triggers' state reset
     private val RESET_INIT_STATE = Reset(ScrollReset.Any, ButtonsReset.Reset, KeysReset.LoneUp)
-    // Pass Mode turned on: as initState, its scroll ended by Scroll.setPassMode. The buttons'
+    // Pause turned on: as initState, its scroll ended by Scroll.setPaused. The buttons'
     // records forgotten (Windows.forgetPresses, as the remapped buttons released): the mouse hook is
     // removed while paused, it sees none of their ups.
-    private val RESET_PASS_MODE_ON =
+    private val RESET_PAUSE_ON =
         RESET_INIT_STATE.copy(scroll = ScrollReset.Keep, buttons = ButtonsReset.Forget)
     // The mouse hook lost (see mouseHookLost): the mouse triggers' only
     private val RESET_MOUSE_HOOK_LOST =
@@ -2247,8 +2247,8 @@ object Context {
         if (r.buttons != ButtonsReset.Keep) {
             // The physical ups now pass W10Wheel: the wheel events queued are not sent, and a down
             // resent before and sent after its physical up is dropped by the hook (Windows.
-            // dropResent). As Pass Mode does (again for it: as it is).
-            newPassModeGeneration()
+            // dropResent). As Pause does (again for it: as it is).
+            newPauseGeneration()
             // The LR trigger's wait canceled (its down not resent) before the buttons are reset
             EventWaiter.cancel()
             EventHandler.initState
@@ -2304,10 +2304,10 @@ object Context {
         def keyboardHookRemoved(): Unit = KEventHandler.changeTrigger(targetVKCode, false)
         def keyboardHookLost(): Unit = KEventHandler.hookLost()
         def keyboardHookInstalled(): Unit = KEventHandler.hookInstalled()
-        // The handlers' state reset as Pass Mode is turned on, without the hooks and the tray
-        def passModeOn(): Unit = onPassModeOn()
-        // Pass Mode switched without the tray and the hooks
-        def setPassMode(b: Boolean): Unit = Pass.setModeCore(b)
+        // The handlers' state reset as Pause is turned on, without the hooks and the tray
+        def pauseOn(): Unit = onPauseOn()
+        // Pause switched without the tray and the hooks
+        def setPaused(b: Boolean): Unit = Pause.setModeCore(b)
         // The triggers' state reset as initState resets it, the buttons held as remapped kept (not
         // released: Windows.resetRemapState), as W10Wheel.NET's initState
         def resetTriggers(): Unit = resetState(RESET_INIT_STATE)

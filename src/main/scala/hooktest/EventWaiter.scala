@@ -132,10 +132,10 @@ object EventWaiter {
 
     private def fromTimeout(w: Wait): Unit = {
         val down = w.down
-        // Pass Mode cancels the wait when it is turned on (Context.onPassModeOn): not resent in it
+        // Pause cancels the wait when it is turned on (Context.onPauseOn): not resent in it
         // anyway
-        if (ctx.isPassMode)
-            logger.debug(s"wait Trigger (${down.name} -->> Timeout): dropped (Pass Mode)")
+        if (ctx.isPaused)
+            logger.debug(s"wait Trigger (${down.name} -->> Timeout): dropped (Pause)")
         else {
             logger.debug(s"wait Trigger (${down.name} -->> Timeout): resend ${down.name}")
             Windows.resendDown(w.press, down)

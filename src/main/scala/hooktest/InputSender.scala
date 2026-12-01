@@ -18,11 +18,11 @@ object InputSender {
 
     // What a queued input is for: decides whether and how it is sent (see sendNow)
     sealed trait Kind
-    // A wheel event: not sent in Pass Mode, nor if Pass Mode has been turned on (or the state
+    // A wheel event: not sent while paused, nor if Pause has been turned on (or the state
     // initialized) since it was queued: W10Wheel does not scroll then
     case object Wheel extends Kind
     // A click, or a down and up pair of the same button: the down first, the rest after
-    // BATCH_INPUT_INTERVAL_MS. Sent even if Pass Mode has been turned on since it was queued: it
+    // BATCH_INPUT_INTERVAL_MS. Sent even if Pause has been turned on since it was queued: it
     // cannot leave the button pressed, and the user clicked before.
     case object Click extends Kind
     // A down resent alone (its up comes later) for a press of the left (0) or right (1) button, or
@@ -98,10 +98,10 @@ object InputSender {
     // - an up queued before its down was handled
     private val earlyRelease: Array[Option[Batch]] = Array.fill(Remap.BUTTON_COUNT)(None)
 
-    // With the Pass Mode generation now, to check a wheel event against when it is sent (the other
+    // With the Pause generation now, to check a wheel event against when it is sent (the other
     // kinds are not checked: see Click and Down). On the hook thread, where the generation changes.
     def enqueue(kind: Kind, inputs: Array[INPUT]): Unit =
-        queue.add(Batch(Context.getPassModeGeneration, kind, inputs))
+        queue.add(Batch(Context.getPauseGeneration, kind, inputs))
 
     private def sendOne(input: INPUT): Boolean =
         Host.sendInput(input)
@@ -148,8 +148,8 @@ object InputSender {
         retryUnsent(withRetry = true)
     }
 
-    private def isPassModeSince(generation: Int): Boolean =
-        Context.isPassMode || Context.getPassModeGeneration != generation
+    private def isPausedSince(generation: Int): Boolean =
+        Context.isPaused || Context.getPauseGeneration != generation
 
     private def sendRelease(button: Int, press: Int, b: Batch): Unit = {
         sentPresses(button).remove(press)
@@ -166,8 +166,8 @@ object InputSender {
                 false
             }
             // Paused (see Down): its up is dropped too (not sent, see Release)
-            else if (Context.isPassMode) {
-                logger.debug("InputSender: dropped a down (Pass Mode)")
+            else if (Context.isPaused) {
+                logger.debug("InputSender: dropped a down (Pause)")
                 false
             }
             else if (sendOne(b.inputs(0)))
@@ -199,8 +199,8 @@ object InputSender {
 
         b.kind match {
             case Wheel =>
-                if (isPassModeSince(b.generation))
-                    logger.debug("InputSender: dropped a wheel event (Pass Mode)")
+                if (isPausedSince(b.generation))
+                    logger.debug("InputSender: dropped a wheel event (Pause)")
                 else
                     sendOne(b.inputs(0))
             case Down(button, press) =>
