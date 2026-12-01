@@ -46,7 +46,7 @@ The default trigger is RightDragTrigger: hold the right button and move to scrol
 While scrolling with a trigger held, pressing another trigger (a mouse trigger or the keyboard trigger) ends scroll mode.  
 Keys sent by other software (e.g. the auto-type of a password manager, or macros) are not taken for the keyboard trigger.
 
-Commands for the running W10Wheel: `W10Wheel.exe --sendExit`, `--sendPassMode [true | false]`, `--sendReloadProp` and `--sendInitState`.  
+Commands for the running W10Wheel: `W10Wheel.exe --sendExit`, `--sendPause [true | false]`, `--sendReloadProp` and `--sendInitState`.  
 See `Readme.ja.txt` in the zip for the details (in Japanese).
 ## Build
 Requires JDK 25 and sbt 2.1.
