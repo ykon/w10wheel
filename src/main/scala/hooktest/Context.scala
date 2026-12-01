@@ -1376,8 +1376,10 @@ object Context {
 
         val excluded = dialog.addPage("Excluded Programs")
         excluded.addList(() => getExcludedPrograms, items => onHook(setExcludedPrograms(items)),
-                         () => askExcludedPrograms(owner), "Add...", "Remove", isSameProgram,
-                         tip = Some("The programs (.exe) whose windows have scrolling disabled\nJudged by the window under the cursor when a trigger is pressed\n(UWP / Store apps are not supported)"))
+                         Seq("Add from Window..." -> (() => askExcludedWindows(owner)),
+                             "Browse..." -> (() => askExcludedPrograms(owner))),
+                         "Remove", isSameProgram, item => Apps.withCom(Apps.describeEntry(item)),
+                         tip = Some(EXCLUDED_PROGRAMS_TIP))
         excluded.addNote("Scrolling is disabled in these programs")
 
         dialog
@@ -1408,6 +1410,15 @@ object Context {
             .filter(f => f.isFile && f.getName.toLowerCase(java.util.Locale.ROOT).endsWith(".exe"))
             .map(_.toPath.toAbsolutePath.normalize.toString)
     }
+
+    private val EXCLUDED_PROGRAMS_TIP =
+        "The programs whose windows have scrolling disabled\nJudged by the window under the cursor when a trigger is pressed\nAdd from Window: a program or app of an open window (UWP apps too)\nBrowse: a program (.exe)\nA warning icon: not found (e.g. uninstalled, or updated to another folder)"
+
+    // The programs to exclude chosen among the open windows (Apps.openWindows), in a dialog modal
+    // to owner (the settings dialog): their entries, an app (UWP, or a packaged program) by its
+    // AUMID, none if canceled
+    private def askExcludedWindows(owner: java.awt.Frame): Seq[String] =
+        OpenWindowsDialog.ask(owner, convLang, convLang("Select windows to exclude"), () => Apps.openWindows())
 
     // The programs to exclude chosen in a file dialog modal to owner (the settings dialog): their
     // full paths, none if canceled. The dialog of Windows (FileDialog): "*.exe" in the name shows

@@ -108,6 +108,12 @@ private object SettingsUI {
 
 import SettingsUI._
 
+// An item of the list of SettingsPage.addList: its text as it is shown now (toString: the text the
+// list searches by the keys typed), and whether it is found
+private final case class ListRow(item: String, text: String, found: Boolean) {
+    override def toString: String = text
+}
+
 // A page: rows of a label and a control (with the range of a number), or of a check box. A change
 // by the user sets the setting and calls changed (changedLater for a number); a change by refresh
 // (isRefreshing) does not. isReloading: the settings have been loaded (Reload, a switch of the
@@ -305,17 +311,27 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         addRow(Seq((l, 1), (cb, 2)))
     }
 
-    // A list of items (e.g. the paths of the excluded programs) with Add and Remove under it. get:
-    // the items; set: the items as they are to be (a change by the user). ask: the items to add
-    // (e.g. chosen in a file dialog), none if canceled; they are selected once added. sameItem:
-    // whether two items are the same, as set compares them (an item added that is already in is
-    // selected where it is). Remove (or the Delete key) removes the selected items. A long item
-    // scrolls horizontally: the list keeps its width.
-    def addList(get: () => Seq[String], set: Seq[String] => Unit, ask: () => Seq[String],
-                addText: String, removeText: String, sameItem: (String, String) => Boolean,
+    // A list of items (e.g. the entries of the excluded programs) with the Add buttons and Remove
+    // under it. get: the items; set: the items as they are to be (a change by the user). adds: the
+    // text of each Add button and its ask: the items to add (e.g. chosen in a dialog), none if
+    // canceled; they are selected once added. sameItem: whether two items are the same, as set
+    // compares them (an item added that is already in is selected where it is). Remove (or the
+    // Delete key) removes the selected items. A long item scrolls horizontally: the list keeps its
+    // width.
+    // describe: an item as it is shown, and whether it is found (else it is gray after a warning
+    // icon, e.g. an uninstalled program), looked up when the items change, and again when the list
+    // is shown (its page, or the dialog shown again: a program may have been uninstalled
+    // meanwhile). It is called for each item on a thread of its own, not to stop the dialog (e.g.
+    // a network share that does not answer), nor the other items (up to 4 at a time, the others
+    // waiting): each is shown once looked up, meanwhile as it was, or as it is written and found.
+    // An item still being looked up (or waiting) is not looked up again. A key typed selects the
+    // next item whose text shown starts with the keys typed (the search of the list: a row is its
+    // text shown).
+    def addList(get: () => Seq[String], set: Seq[String] => Unit, adds: Seq[(String, () => Seq[String])],
+                removeText: String, sameItem: (String, String) => Boolean, describe: String => (String, Boolean),
                 tip: Option[String] = None, key: Option[String] = None): Unit = {
-        val model = new DefaultListModel[String]()
-        val list = new JList[String](model)
+        val model = new DefaultListModel[ListRow]()
+        val list = new JList[ListRow](model)
         list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
         val scroll = new JScrollPane(list, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                                      ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED)
@@ -323,23 +339,112 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         // The items shown (set by refresh)
         var shown = Seq.empty[String]
 
-        val add = new JButton()
+        val addButtons = adds.map { case (text, ask) => (text, ask, new JButton()) }
         // Nothing selected: also when there is no item
         val remove = new JButton()
         remove.setEnabled(false)
         val buttons = new JPanel()
         buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS))
-        buttons.add(add)
-        buttons.add(Box.createHorizontalStrut(UIScale.scale(6)))
+        addButtons.foreach { case (_, _, add) =>
+            buttons.add(add)
+            buttons.add(Box.createHorizontalStrut(UIScale.scale(6)))
+        }
         buttons.add(remove)
 
+        // The warning icon of the items not found (as on the notes), as high as the text: while some
+        // are not found, the texts of all the items start after its place (else at the left)
+        val warning = new NoteIcon(NoteKind.Warning, () => list.getFontMetrics(list.getFont).getHeight)
+        val blank = new Icon {
+            def getIconWidth: Int = warning.getIconWidth
+            def getIconHeight: Int = warning.getIconHeight
+            def paintIcon(c: Component, g: Graphics, x: Int, y: Int): Unit = ()
+        }
+        var someNotFound = false
+        list.setCellRenderer(new DefaultListCellRenderer {
+            override def getListCellRendererComponent(l: JList[?], value: Any, index: Int,
+                                                      isSelected: Boolean, cellHasFocus: Boolean): Component = {
+                super.getListCellRendererComponent(l, value, index, isSelected, cellHasFocus)
+                val found = value match {
+                    case row: ListRow => row.found
+                    case _ => true
+                }
+                setIcon(if (!someNotFound) null else if (found) blank else warning)
+                setIconTextGap(UIScale.scale(4))
+                if (!found && !isSelected) setForeground(Theme.color("Label.disabledForeground", Color.GRAY))
+                this
+            }
+        })
+
+        // The items being looked up or waiting for it, those waiting, and how many threads look up
+        // (only read and changed on the Swing thread): a thread for each item (one that does not
+        // return keeps its own), at most MAX_LOOKUPS at a time
+        val MAX_LOOKUPS = 4
+        val lookingUp = scala.collection.mutable.Set.empty[String]
+        val waiting = scala.collection.mutable.Queue.empty[String]
+        var running = 0
+
+        def rows = (0 until model.size).map(model.get)
         def updateRemove(): Unit = remove.setEnabled(!list.isSelectionEmpty)
         def show(items: Seq[String]): Unit = {
+            // An item already shown keeps its text until it is looked up again
+            val known = rows.map(r => r.item -> r).toMap
             model.clear()
-            items.foreach(model.addElement)
+            items.foreach(item => model.addElement(known.getOrElse(item, ListRow(item, item, found = true))))
             shown = items
+            someNotFound = rows.exists(!_.found)
             updateRemove()
+            describeLater()
         }
+
+        // An item looked up: shown where it is still (the items may have changed meanwhile), its row
+        // changed in place (the selection and the scroll are kept)
+        def showLookedUp(item: String, text: String, found: Boolean): Unit = {
+            val row = ListRow(item, text, found)
+            val changed = (0 until model.size).filter(i => model.get(i).item == item && model.get(i) != row)
+            if (changed.nonEmpty) {
+                someNotFound = rows.exists(r => if (r.item == item) !found else !r.found)
+                changed.foreach(i => model.set(i, row))
+                list.repaint()
+            }
+        }
+
+        def startLookups(): Unit = {
+            while (running < MAX_LOOKUPS && waiting.nonEmpty) {
+                val item = waiting.dequeue()
+                // Removed meanwhile: not looked up
+                if (!shown.contains(item))
+                    lookingUp -= item
+                else {
+                    running += 1
+                    val t = new Thread(() => {
+                        val text =
+                            try Some(describe(item))
+                            catch {
+                                case e: Exception =>
+                                    Logger.getLogger().warn(s"describe: $item: $e")
+                                    None
+                            }
+                        SwingUtilities.invokeLater(() => {
+                            running -= 1
+                            lookingUp -= item
+                            text.foreach { case (t, found) => showLookedUp(item, t, found) }
+                            startLookups()
+                        })
+                    }, "Describe item")
+                    t.setDaemon(true)
+                    t.start()
+                }
+            }
+        }
+        def describeLater(): Unit = {
+            shown.distinct.foreach(item => if (lookingUp.add(item)) waiting.enqueue(item))
+            startLookups()
+        }
+        // Looked up again when the list is shown (its page, or the dialog shown again)
+        list.addHierarchyListener(e => {
+            if ((e.getChangeFlags & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && list.isShowing)
+                describeLater()
+        })
 
         list.addListSelectionListener(_ => updateRemove())
         // The change shows the items again (changed refreshes the dialog)
@@ -358,20 +463,22 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             }
         }
 
-        add.addActionListener(_ => {
-            // A number waiting to be stored first, as the buttons of the dialog do
-            beforeAction()
-            val added = ask()
-            if (added.nonEmpty) {
-                setItems(shown ++ added)
-                // The items chosen selected: the new ones, and those already in the list (where they
-                // were), which shows them
-                val indices = shown.indices.filter(i => added.exists(sameItem(_, shown(i)))).toArray
-                list.setSelectedIndices(indices)
-                indices.headOption.foreach(list.ensureIndexIsVisible)
-                list.requestFocusInWindow()
-            }
-        })
+        addButtons.foreach { case (_, ask, add) =>
+            add.addActionListener(_ => {
+                // A number waiting to be stored first, as the buttons of the dialog do
+                beforeAction()
+                val added = ask()
+                if (added.nonEmpty) {
+                    setItems(shown ++ added)
+                    // The items chosen selected: the new ones, and those already in the list (where
+                    // they were), which shows them
+                    val indices = shown.indices.filter(i => added.exists(sameItem(_, shown(i)))).toArray
+                    list.setSelectedIndices(indices)
+                    indices.headOption.foreach(list.ensureIndexIsVisible)
+                    list.requestFocusInWindow()
+                }
+            })
+        }
         remove.addActionListener(_ => {
             beforeAction()
             removeSelected()
@@ -390,7 +497,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             // Only if they have changed: the selection is kept
             () => { val items = get(); if (items != shown) show(items) },
             () => {
-                add.setText(conv(addText))
+                addButtons.foreach { case (text, _, add) => add.setText(conv(text)) }
                 remove.setText(conv(removeText))
             }))
         tipOn(Seq(list), tip, key)
