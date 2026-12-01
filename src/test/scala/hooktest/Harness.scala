@@ -12,7 +12,7 @@ package hooktest
 
 import java.io.File
 import java.nio.file.{ Files, Path }
-import java.util.concurrent.{ ConcurrentHashMap, ConcurrentLinkedQueue, CountDownLatch }
+import java.util.concurrent.{ ConcurrentHashMap, ConcurrentLinkedQueue, CountDownLatch, TimeUnit }
 
 import scala.collection.mutable.ListBuffer
 
@@ -51,6 +51,8 @@ object Harness {
 
     // The sender held (holdSender): SendInput waits, as when it is slow or busy
     @volatile private var senderGate = new CountDownLatch(0)
+    // Counted down when the sender comes to the gate (SendInput called): an input is being sent
+    @volatile private var senderAtGate = new CountDownLatch(0)
 
     // What the application gets, in its order: the physical events passed (their message and
     // mouseData) and the inputs sent (they pass the hook after, injected)
@@ -96,6 +98,7 @@ object Harness {
         }
         Host.stopWaitTimer = () => waitTimer = None
         Host.sendInput = input => {
+            senderAtGate.countDown()
             senderGate.await()
             if (failSendInput(input))
                 false
@@ -216,8 +219,14 @@ object Harness {
     }
 
     // The sender held, then let go: the inputs queued meanwhile are sent after the events handled
-    def holdSender(): Unit = senderGate = new CountDownLatch(1)
+    def holdSender(): Unit = {
+        senderAtGate = new CountDownLatch(1)
+        senderGate = new CountDownLatch(1)
+    }
     def releaseSender(): Unit = senderGate.countDown()
+    // Waits for the sender held to be sending an input (in SendInput, at the gate): it has taken
+    // it from the queue and passed its checks. False if it does not come within a second.
+    def senderAtGateHeld(): Boolean = senderAtGate.await(1, TimeUnit.SECONDS)
 
     // None sent within timeoutMs
     def noneSent(timeoutMs: Int): Boolean = takeSent(Int.MaxValue, timeoutMs).isEmpty

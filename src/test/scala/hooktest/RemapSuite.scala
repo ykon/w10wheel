@@ -724,12 +724,15 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(buttonsOf(rUp), List((Right, false)))
         assertEquals(receive(rUp.head), Suppress)
 
-        // 3. A click made before Pause is still sent whole after a click while paused
+        // 3. A click made before Pause, its down being sent when Pause is turned on, is still sent
+        //    whole after a click while paused (as at the exit: the up of a down sent is sent). A
+        //    down not sent yet is not sent then (see MouseSuite).
         reset(DataID.None, DataID.None)
         setRemap(true, 3 -> Target.Button(1))
         holdSender()
         assertEquals(down(X1, 10, 10, 100), Suppress)
         assertEquals(up(X1, 10, 10, 120), Suppress)
+        assert(senderAtGateHeld())
         setPaused(true)
         assertEquals(down(X1, 10, 10, 200), Pass)
         assertEquals(up(X1, 10, 10, 220), Pass)
