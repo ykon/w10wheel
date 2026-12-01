@@ -75,22 +75,14 @@ object Apps {
                 Some(Native.toString(info.szDisplayName)).filter(_.nonEmpty)
         }
 
-    // A small icon got by SHGetFileInfo, as an image (the icon destroyed), at the size of the small
-    // icons of Windows. An icon of no alpha (all 0) taken as opaque.
+    // A small icon got by SHGetFileInfo, as an image at its own size (the icon destroyed): drawn at
+    // the size of the list (ScaledImageIcon)
     private def imageOfIcon(hIcon: Pointer): Option[BufferedImage] = {
         if (hIcon == null)
             None
         else {
             val icon = new HICON(hIcon)
-            try {
-                val size = math.max(u32.GetSystemMetrics(WinUser.SM_CXSMICON), 16)
-                Admin.iconToImage(icon, size).map { img =>
-                    val pixels = img.getRGB(0, 0, size, size, null, 0, size)
-                    if (pixels.forall(p => (p >>> 24) == 0))
-                        img.setRGB(0, 0, size, size, pixels.map(_ | 0xFF000000), 0, size)
-                    img
-                }
-            }
+            try Admin.iconToImage(icon)
             finally u32.DestroyIcon(icon)
         }
     }

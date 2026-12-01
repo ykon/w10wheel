@@ -9,7 +9,7 @@ import java.awt.image.BufferedImage
 
 import com.sun.jna.{ Memory, Native }
 import com.sun.jna.platform.win32.{ Advapi32Util, GDI32, Shell32, ShellAPI, User32, WinGDI, WinUser }
-import com.sun.jna.platform.win32.WinDef.{ HICON, HINSTANCE }
+import com.sun.jna.platform.win32.WinDef.{ HBITMAP, HDC, HICON, HINSTANCE }
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.{ StdCallLibrary, W32APIOptions }
 
@@ -123,7 +123,7 @@ object Admin {
                     None
                 else {
                     val hIcon = new HICON(ref.getValue)
-                    try iconToImage(hIcon, size)
+                    try iconToImage(hIcon)
                     finally User32.INSTANCE.DestroyIcon(hIcon)
                 }
             })
@@ -135,8 +135,11 @@ object Admin {
         }
     }
 
-    // The pixels of the color bitmap of the icon (32 bits with alpha), of size (also Apps.entryIcon)
-    private[hooktest] def iconToImage(hIcon: HICON, size: Int): Option[BufferedImage] = {
+    // The image of an icon at its own size (of its color bitmap, e.g. a small icon of the shell
+    // need not be of the size asked), with its alpha: an icon of none (all 0, e.g. an older one of
+    // 24 bits) is transparent where its mask is set, opaque elsewhere. None for a monochrome icon
+    // (no color bitmap). Also Apps.entryIcon.
+    private[hooktest] def iconToImage(hIcon: HICON): Option[BufferedImage] = {
         val ii = new WinGDI.ICONINFO()
         if (!User32.INSTANCE.GetIconInfo(hIcon, ii))
             None
@@ -145,28 +148,37 @@ object Admin {
                 if (ii.hbmColor == null)
                     None
                 else {
-                    val bmi = new WinGDI.BITMAPINFO()
-                    bmi.bmiHeader.biSize = bmi.bmiHeader.size()
-                    bmi.bmiHeader.biWidth = size
-                    bmi.bmiHeader.biHeight = -size // top-down
-                    bmi.bmiHeader.biPlanes = 1
-                    bmi.bmiHeader.biBitCount = 32
-                    bmi.bmiHeader.biCompression = WinGDI.BI_RGB
-                    val buf = new Memory(size.toLong * size * 4)
                     val hdc = User32.INSTANCE.GetDC(null)
                     try {
-                        if (GDI32.INSTANCE.GetDIBits(hdc, ii.hbmColor, 0, size, buf, bmi, WinGDI.DIB_RGB_COLORS) == 0)
+                        // The size of the bitmap: GetDIBits with no bits (and no bit count) fills the header
+                        val header = new WinGDI.BITMAPINFO()
+                        header.bmiHeader.biSize = header.bmiHeader.size()
+                        if (GDI32.INSTANCE.GetDIBits(hdc, ii.hbmColor, 0, 0, null, header, WinGDI.DIB_RGB_COLORS) == 0)
                             None
                         else {
-                            val pixels = buf.getIntArray(0, size * size)
-                            val img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
-                            img.setRGB(0, 0, size, size, pixels, 0, size)
-                            Some(img)
+                            val w = header.bmiHeader.biWidth
+                            val h = math.abs(header.bmiHeader.biHeight)
+                            if (w <= 0 || h <= 0)
+                                None
+                            else
+                                pixelsOf(hdc, ii.hbmColor, w, h).map(pixels => {
+                                    if (pixels.forall(p => (p >>> 24) == 0)) {
+                                        // The mask of a color icon is as high as the icon: white
+                                        // (1) where it is transparent
+                                        val mask = Option(ii.hbmMask).flatMap(m => pixelsOf(hdc, m, w, h))
+                                        for (i <- pixels.indices) {
+                                            val transparent = mask.exists(m => (m(i) & 0xFFFFFF) != 0)
+                                            pixels(i) = if (transparent) 0 else pixels(i) | 0xFF000000
+                                        }
+                                    }
+                                    val img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+                                    img.setRGB(0, 0, w, h, pixels, 0, w)
+                                    img
+                                })
                         }
                     }
                     finally {
                         User32.INSTANCE.ReleaseDC(null, hdc)
-                        buf.close()
                     }
                 }
             }
@@ -174,6 +186,25 @@ object Admin {
                 if (ii.hbmColor != null) GDI32.INSTANCE.DeleteObject(ii.hbmColor)
                 if (ii.hbmMask != null) GDI32.INSTANCE.DeleteObject(ii.hbmMask)
             }
+        }
+    }
+
+    // The pixels of a bitmap (w x h) as 32 bits, top-down
+    private def pixelsOf(hdc: HDC, hbm: HBITMAP, w: Int, h: Int): Option[Array[Int]] = {
+        val bmi = new WinGDI.BITMAPINFO()
+        bmi.bmiHeader.biSize = bmi.bmiHeader.size()
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h // top-down
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = WinGDI.BI_RGB
+        val buf = new Memory(w.toLong * h * 4)
+        try {
+            if (GDI32.INSTANCE.GetDIBits(hdc, hbm, 0, h, buf, bmi, WinGDI.DIB_RGB_COLORS) == 0) None
+            else Some(buf.getIntArray(0, w * h))
+        }
+        finally {
+            buf.close()
         }
     }
 }
