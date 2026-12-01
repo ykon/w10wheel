@@ -97,14 +97,19 @@ object OpenWindowsDialog {
         ok.setEnabled(false)
 
         // The program as wide as its texts and its header (at most half of the list), the window's
-        // title the rest
+        // title the rest. The list laid out first: the vertical scroll bar shown or hidden for the
+        // windows listed. Its limits set free first: setMinWidth keeps it under the last maxWidth
+        // (a longer name listed by Refresh would not widen it).
         def fitColumns(): Unit = {
+            scroll.validate()
             val fm = table.getFontMetrics(table.getFont)
             val header = table.getTableHeader
             val texts = windows.map(w => fm.stringWidth(w.program)) :+
                 header.getFontMetrics(header.getFont).stringWidth(columns(1))
             val width = math.min(texts.max + UIScale.scale(24), scroll.getViewport.getExtentSize.width / 2)
             val column = table.getColumnModel.getColumn(1)
+            column.setMinWidth(0)
+            column.setMaxWidth(Int.MaxValue)
             column.setMinWidth(width)
             column.setMaxWidth(width)
             column.setPreferredWidth(width)
