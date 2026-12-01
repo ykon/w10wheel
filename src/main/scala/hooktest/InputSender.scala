@@ -27,10 +27,11 @@ object InputSender {
     case object Click extends Kind
     // A down resent alone (its up comes later) for a press of the left (0) or right (1) button, or
     // the down sent for a remapped button (0..4, Remap): button is the physical button of the press
-    // (the button sent may be another one). Sent even if Pass Mode has been turned on (or the state
-    // initialized) since it was queued: the hook drops it if its physical up has passed, and lets
-    // it pass if its up has been queued (Windows.dropResent), so that a press whose up is queued
-    // already is not lost
+    // (the button sent may be another one). Sent even if the state has been initialized since it
+    // was queued: the hook drops it if its physical up has passed, and lets it pass if its up has
+    // been queued (Windows.dropResent), so that a press whose up is queued already is not lost. Not
+    // sent while paused (as at the exit, see closing): the mouse hook is removed then, it would not
+    // drop it, and nothing would release it.
     case class Down(button: Int, press: Int) extends Kind
     // The up for that down: sent only if that down was sent, or it would be an up without a down
     // (e.g. a right up opens a context menu)
@@ -164,7 +165,11 @@ object InputSender {
                 logger.debug("InputSender: dropped a down (unsent ups)")
                 false
             }
-            // (not checked against Pass Mode: see Down)
+            // Paused (see Down): its up is dropped too (not sent, see Release)
+            else if (Context.isPassMode) {
+                logger.debug("InputSender: dropped a down (Pass Mode)")
+                false
+            }
             else if (sendOne(b.inputs(0)))
                 true
             else {

@@ -522,6 +522,22 @@ class MouseSuite extends munit.FunSuite {
         Context.exitScrollMode
     }
 
+    test("a resent down still queued when Pass Mode is turned on is not sent") {
+        // The mouse hook is removed while paused: it would not drop the down if its physical up
+        // has passed already (dropResent), and nothing would release it. The sender is held by the
+        // click of a first press (it sends a click whole), the down of the second queued behind it.
+        reset(DataID.LR, DataID.None)
+        holdSender()
+        down(Left, 10, 10, 100)
+        up(Left, 10, 10, 150)
+        down(Left, 10, 10, 300)
+        assert(waitTimesOut())
+        setPassMode(true)
+        releaseSender()
+        assertEquals(buttonsOf(sentInputs(2)), List((Left, true), (Left, false)))
+        assert(noneSent(50))
+    }
+
     test("another button's down ends the LR wait: the waiting down is resent, and the up for it") {
         // As the Rust version: the waiting down is resent at once (not after the timeout, nor after
         // the other button's whole click), and its up is resent for it

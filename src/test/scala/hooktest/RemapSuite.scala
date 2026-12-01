@@ -492,17 +492,17 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(sentButtons(1), List((Right, false)))
         assertEquals(up(X1, 10, 10, 150), Suppress)
 
-        // 2. Pass Mode turned on while X1 -> Right is held
+        // 2. Pass Mode turned on while X1 -> Right is held: released at once (the mouse hook is
+        //    removed while paused, it does not see the X1 up)
         reset(DataID.None, DataID.None)
         setRemap(true, 3 -> Target.Button(1))
         assertEquals(down(X1, 10, 10, 100), Suppress)
         assertEquals(receive(sentInputs(1).head), Pass)
         setPassMode(true)
-        assertEquals(up(X1, 10, 10, 150), Suppress)
         assertEquals(sentButtons(1), List((Right, false)))
 
         // 3. Pass Mode turned on after the LR trigger's down resent as Middle (Left -> Middle)
-        //    passed
+        //    passed: as 2
         reset(DataID.LR, DataID.None)
         setRemap(true, 0 -> Target.Button(2), 2 -> Target.Button(0))
         assertEquals(down(Left, 10, 10, 100), Suppress)
@@ -511,7 +511,6 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(buttonsOf(lDown), List((Middle, true)))
         assertEquals(receive(lDown.head), Pass)
         setPassMode(true)
-        assertEquals(up(Left, 10, 10, 400), Suppress)
         assertEquals(sentButtons(1), List((Middle, false)))
 
         // 4. At exit (releaseRemappedDowns), and when the input is lost
@@ -824,8 +823,9 @@ class RemapSuite extends munit.FunSuite {
     }
 
     test("a resent down dropped by the hook is not released at exit") {
-        // Left sent as Right at the timeout, the Left up handled in Pass Mode (dropped as an up
-        // whose down did not reach the application) before the Right down came back: the hook
+        // Left sent as Right at the timeout, the Left up handled after the triggers' state was
+        // reset (dropped as an up whose down did not reach the application; the reset of initState,
+        // without the release of the remapped buttons) before the Right down came back: the hook
         // drops that down. Nothing of it is released afterwards (at exit
         // the hooks are removed first, the up would reach the application alone: a context menu).
         reset(DataID.LR, DataID.None)
@@ -834,9 +834,8 @@ class RemapSuite extends munit.FunSuite {
         waitTimesOut()
         val downs = sentInputs(1)
         assertEquals(buttonsOf(downs), List((Right, true)))
-        setPassMode(true)
+        Context.ForTests.resetTriggers()
         up(Left, 10, 10, 200)
-        setPassMode(false)
         assertEquals(receive(downs.head), Suppress)
         Windows.releaseRemappedDowns()
         assert(noneSent(50))
@@ -863,10 +862,11 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(up(Right, 10, 10, 250), Pass)
     }
 
-    test("after Pass Mode, the up of the LR trigger's button held as another button ends the other's wait and releases it") {
-        // Left sent as Middle (the wait ended by a move): Middle held. Pass Mode turned on and off,
-        // then Right pressed (its wait) and Left released: the wait ends (Right down resent) and
-        // Middle is released, not left pressed by an up taken for one without its down
+    test("after Pass Mode, the LR trigger's button held as another button is released and its up passes") {
+        // Left sent as Middle (the wait ended by a move): Middle held. Pass Mode turned on releases
+        // Middle at once (the mouse hook is removed while paused, as at the exit). Turned off with
+        // Left still held, then Right pressed (its wait) and Left released: Left is not held as
+        // Middle any more (forgotten), nothing more of it is sent
         reset(DataID.LR, DataID.None)
         setRemap(true, 0 -> Target.Button(2), 2 -> Target.Button(0))
         assertEquals(down(Left, 10, 10, 100), Suppress)
@@ -875,17 +875,21 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(buttonsOf(held), List((Middle, true)))
         receiveAll(held)
         setPassMode(true)
+        val released = sentInputs(1)
+        assertEquals(buttonsOf(released), List((Middle, false)))
+        // The Middle up is not passed back to the hook: removed while paused, it does not see it
         setPassMode(false)
         Context.ForTests.setNumber(DataID.pollTimeout, 500)
         assertEquals(down(Right, 20, 10, 120), Suppress)
-        assertEquals(up(Left, 20, 10, 130), Suppress)
-        val released = sentInputs(2)
-        assertEquals(buttonsOf(released), List((Right, true), (Middle, false)))
-        receiveAll(released)
+        up(Left, 20, 10, 130)
+        val sent = sentInputs(1)
+        assertEquals(buttonsOf(sent), List((Right, true)))
+        receiveAll(sent)
         assertEquals(up(Right, 20, 10, 150), Suppress)
         val done = sentInputs(1)
         assertEquals(buttonsOf(done), List((Right, false)))
         receiveAll(done)
+        assert(noneSent(50))
     }
 
     private def dialog(lang: String, admin: Boolean): RemapDialog =

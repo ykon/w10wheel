@@ -356,8 +356,8 @@ object Windows {
         }
     }
 
-    // Called by the mouse hook for a button down or up before it is handled, also in Pass Mode:
-    // true to drop it.
+    // Called by the mouse hook for a button down or up before it is handled (also while paused, if
+    // one comes: Hook.procMouseEvent): true to drop it.
     // - A down resent or remapped for a press whose physical up has passed (or for an earlier press)
     //   would leave the button pressed. Not if its up has been queued (releasesQueued): it comes
     //   after, and the press would be lost.
@@ -489,8 +489,8 @@ object Windows {
         !isInjected(info) && p.downSuppressed && !downPassed
     }
 
-    // Called by the mouse hook when a button up is about to be passed on (by the handlers, or in
-    // Pass Mode): true to suppress it instead. If the physical down of its press was suppressed
+    // Called by the mouse hook when a button up is about to be passed on (by the handlers, or while
+    // paused if one comes): true to suppress it instead. If the physical down of its press was suppressed
     // and no down resent alone for it reached the application, the application has the button
     // released (or got a whole click instead): the up alone would be an up without a down (e.g. a
     // right up opens a context menu). The press is ended then: a down resent late for it is

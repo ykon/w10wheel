@@ -42,6 +42,8 @@ object Hook {
     private def procMouseEvent(wParam: WPARAM, info: HookInfo, callNextHook: () => LRESULT): LRESULT = {
         val eh = EventHandler
 
+        // The mouse hook is removed while paused (Context.Pass), on this thread at once: no event
+        // comes here then. Passed, in case one does.
         if (ctx.isPassMode)
             callNextHook()
         else {
@@ -200,7 +202,11 @@ object Hook {
     @volatile private var closed = false
     def isClosed: Boolean = closed
 
-    // None if installed, else the error message. At startup (W10Wheel.init).
+    // Whether the mouse hook is installed (not while paused: removed then, see Context.Pass)
+    def isMouseHooked: Boolean = mouseHhk != null
+
+    // None if installed, else the error message. At startup (W10Wheel.init), and at the end of a
+    // pause (Context.resumeMouseHook). Not after the exit (None then, W10Wheel is exiting).
     def setMouseHook: Option[String] = {
         if (closed)
             None
