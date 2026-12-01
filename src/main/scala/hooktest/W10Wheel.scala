@@ -28,6 +28,9 @@ object W10Wheel {
     private def closeInput(): Unit = {
         logger.debug("closeInput")
 
+        // First: no command is taken while exiting (one taken now would not run: the loop has ended)
+        W10Message.destroyWindow()
+
         // The buttons sent for remapped buttons still held are released, before input sending stops
         // and the hooks are removed
         Windows.releaseRemappedDowns()
@@ -113,7 +116,8 @@ object W10Wheel {
     private def procArgs(args: Array[String]): Unit = {
         logger.debug("procArgs")
         
-        // Some(false) if the command could not be sent (SendInput failed)
+        // Some(false) if no W10Wheel running has taken the command (none running: nothing is shown,
+        // the exit code tells it). Sent as a window message (see W10Message), answered once taken.
         val sent = args.toList match {
             case "--sendExit" :: _ => Some(W10Message.sendExit())
             case "--sendPassMode" :: rest => Some(W10Message.sendPassMode(getBool(rest)))
@@ -138,14 +142,7 @@ object W10Wheel {
             case _ => None
         }
 
-        sent.foreach(ok =>
-            if (ok) {
-                Thread.sleep(1000)
-                System.exit(0)
-            }
-            else
-                System.exit(1)
-        )
+        sent.foreach(ok => System.exit(if (ok) 0 else 1))
     }
 
     // The lock of the old instance is waited for after a restart (30 s at most): it is released when
@@ -221,6 +218,11 @@ object W10Wheel {
                 if (openRemapSettings) ctx.showRemapDialog()
             }
         })
+
+        // The commands (--sendExit...) taken once all is ready: they run from the message loop. Not
+        // if Exit was asked already (e.g. by the Restart Manager while starting): they would not run.
+        if (!ctx.isExitRequested)
+            W10Message.createWindow().foreach(err => logger.warn(s"W10Message.createWindow: $err"))
     }
 
     def main(args: Array[String]): Unit = {

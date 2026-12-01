@@ -738,13 +738,6 @@ object Windows {
         InputSender.enqueue(InputSender.Wheel, Array(createInput(pt, data, flags, time, extra)))
     }
 
-    // false if SendInput failed
-    def sendInputDirect(pt: POINT, data: Int, flags: Int, time: Int, extra: Int): Boolean = {
-        val input = createInputArray(1)
-        setInput(input(0), pt, data, flags, time, extra)
-        u32.SendInput(new DWORD(1), input, input(0).size()).intValue() == 1
-    }
-
     private var vwCount = 0
     private var hwCount = 0
 

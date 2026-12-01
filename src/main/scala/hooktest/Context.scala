@@ -683,7 +683,7 @@ object Context {
     // removed while paused (Pass Mode): nothing of the keyboard is seen then (the up of a key held
     // when the pause starts passes alone; the trigger key held when it ends passes until its up,
     // KEventHandler.hookInstalled, the other keys pass anyway). Installed again when the pause ends
-    // (reinstallHooks). The mouse hook stays: it receives the commands (W10Message), and passes all.
+    // (reinstallHooks). The mouse hook stays: it passes all.
     private def setKeyboardHookOf(on: Boolean): Unit = {
         import Hook.KeyboardHookResult._
         val b = on && !Pass.mode

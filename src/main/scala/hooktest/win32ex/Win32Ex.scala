@@ -149,6 +149,15 @@ trait User32ExTrait extends User32
 
     // The desktop window of the shell (Program Manager). Not in User32 of jna-platform.
     def GetShellWindow(): HWND
+
+    // The commands (W10Message). For one window (MSGFLT_ALLOW, 1: the message from the processes of
+    // a lower integrity too, UIPI); pChangeFilterStruct may be null. Not in User32 of jna-platform.
+    def ChangeWindowMessageFilterEx(hwnd: HWND, message: Int, action: Int, pChangeFilterStruct: Pointer): Boolean
+
+    // 0 if it failed or timed out. The result is a DWORD_PTR (that of User32 of jna-platform takes a
+    // DWORD, 4 bytes: too small on 64-bit).
+    def SendMessageTimeoutW(hWnd: HWND, msg: Int, wParam: WPARAM, lParam: LPARAM, fuFlags: Int, uTimeout: Int,
+                            lpdwResult: BaseTSD.ULONG_PTRByReference): LRESULT
 }
 // The apps (UWP and the packaged programs) known by their AUMID (Application User Model ID):
 // Host.appIdOfProcess, Host.appIdOfFrame, Apps. Not in jna-platform.

@@ -22,20 +22,6 @@ object Hook {
     @volatile private var mouseHhk: HHOOK = null
     @volatile private var keyboardHhk: HHOOK = null
 
-    private def procCommand(info: HookInfo): Boolean = {
-        if ((info.mouseData >>> 16) != 1)
-            false
-        else {
-            logger.debug("receive (mouseData >>> 16) = 1")
-            // Commands are sent with 32-bit values: anything larger is a normal wheel event
-            val extra = info.dwExtraInfo.longValue()
-            if ((extra >>> 32) != 0)
-                false
-            else
-                W10Message.procMessage(extra.toInt)
-        }
-    }
-
     // The button (0: left, 1: right, 2: middle, 3: X1, 4: X2) and whether it is a down, for the
     // checks of Windows (dropResent, dropLoneUp)
     private def buttonOf(msg: Int, info: HookInfo): Option[(Int, Boolean)] = {
@@ -56,12 +42,8 @@ object Hook {
     private def procMouseEvent(wParam: WPARAM, info: HookInfo, callNextHook: () => LRESULT): LRESULT = {
         val eh = EventHandler
 
-        if (ctx.isPassMode) {
-            if (wParam.intValue == WM_MOUSEHWHEEL && procCommand(info))
-                new LRESULT(1)
-            else
-                callNextHook()
-        }
+        if (ctx.isPassMode)
+            callNextHook()
         else {
             wParam.intValue match {
                 case WM_MOUSEMOVE => eh.move(info)
@@ -73,9 +55,6 @@ object Hook {
                 case WM_MBUTTONUP => eh.middleUp(info)
                 case WM_XBUTTONDOWN => eh.xDown(info)
                 case WM_XBUTTONUP => eh.xUp(info)
-                case WM_MOUSEWHEEL => callNextHook()
-                case WM_MOUSEHWHEEL =>
-                    if (procCommand(info)) new LRESULT(1) else callNextHook()
                 case _ => callNextHook()
             }
         }
