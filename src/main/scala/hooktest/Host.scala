@@ -206,10 +206,12 @@ object Host {
     // The AUMID set on a window (PKEY_AppUserModel_ID of SHGetPropertyStoreForWindow):
     // ApplicationFrameHost sets the one of its app on a frame. IPropertyStore called through its
     // table (GetValue: the 6th, after the 3 of IUnknown and GetCount, GetAt; Release: the 3rd),
-    // released however GetValue ends. The buffer freed at once (it runs in the hook).
+    // released however GetValue ends. The buffer freed at once (it runs in the hook). Any success
+    // (an HRESULT not negative) is one: GetValue gives S_FALSE (1) with the AUMID on a thread
+    // without COM (the hook thread).
     private def appIdOfWindowProperty(hWnd: HWND): Option[String] = {
         val ref = new PointerByReference
-        if (Shell32Ex.INSTANCE.SHGetPropertyStoreForWindow(hWnd, IID_IPropertyStore, ref) != 0 || ref.getValue == null)
+        if (Shell32Ex.INSTANCE.SHGetPropertyStoreForWindow(hWnd, IID_IPropertyStore, ref) < 0 || ref.getValue == null)
             None
         else {
             val store = ref.getValue
@@ -227,7 +229,7 @@ object Host {
                     try {
                         val result = method(5).invokeInt(Array[AnyRef](store, buffer, buffer.share(32)))
                         // VT_LPWSTR (31): a string after the type and 3 reserved words (8 bytes)
-                        if (result == 0 && buffer.getShort(32) == 31) {
+                        if (result >= 0 && buffer.getShort(32) == 31) {
                             val p = buffer.getPointer(40)
                             val s = if (p == null) "" else p.getWideString(0)
                             if (s.isEmpty) None else Some(s)
