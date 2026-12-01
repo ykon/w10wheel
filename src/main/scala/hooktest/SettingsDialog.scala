@@ -108,10 +108,93 @@ private object SettingsUI {
 
 import SettingsUI._
 
-// An item of the list of SettingsPage.addList: its text as it is shown now (toString: the text the
-// list searches by the keys typed), and whether it is found
+// An item of the list of SettingsPage.addList: its text as it is shown now (toString: the text read
+// by the accessibility of the list, searched by SearchedList), and whether it is found
 private final case class ListRow(item: String, text: String, found: Boolean) {
     override def toString: String = text
+}
+
+// The list of SettingsPage.addList. A key typed selects the next item whose text shown starts with
+// the keys typed within a second, as the list of Swing does, and as W10Wheel.NET's: a prefix, or the
+// last key alone if no item starts with it (Swing's would then select nothing); the same key again:
+// its next item. The search ends when the caret is moved otherwise (the arrow keys, Home..., a
+// click) or the list loses the focus: Space then selects, not a search with a space.
+private final class SearchedList(model: DefaultListModel[ListRow]) extends JList[ListRow](model) {
+    import java.awt.event.KeyEvent
+
+    private var typed = ""
+    private var typedAt = 0L
+
+    private def endSearch(): Unit = typed = ""
+
+    addKeyListener(new java.awt.event.KeyAdapter {
+        override def keyPressed(e: KeyEvent): Unit = e.getKeyCode match {
+            case KeyEvent.VK_UP | KeyEvent.VK_DOWN | KeyEvent.VK_LEFT | KeyEvent.VK_RIGHT | KeyEvent.VK_PAGE_UP |
+                 KeyEvent.VK_PAGE_DOWN | KeyEvent.VK_HOME | KeyEvent.VK_END | KeyEvent.VK_DELETE => endSearch()
+            case _ => ()
+        }
+    })
+    addMouseListener(new java.awt.event.MouseAdapter {
+        override def mousePressed(e: java.awt.event.MouseEvent): Unit = endSearch()
+    })
+    addFocusListener(new java.awt.event.FocusAdapter {
+        override def focusLost(e: java.awt.event.FocusEvent): Unit = endSearch()
+    })
+
+    // The keys typed are searched here, not by the search of the list's UI (they do not reach it)
+    override def processKeyEvent(e: KeyEvent): Unit = {
+        if (e.getID == KeyEvent.KEY_TYPED && search(e))
+            e.consume()
+        else
+            super.processKeyEvent(e)
+    }
+
+    // Whether the key typed is one of the search (a Space out of a search is not: Space selects)
+    private def search(e: KeyEvent): Boolean = {
+        val c = e.getKeyChar
+        if (c == KeyEvent.CHAR_UNDEFINED || Character.isISOControl(c) || e.isControlDown || e.isAltDown || e.isMetaDown)
+            false
+        else {
+            val now = e.getWhen
+            val searching = typed.nonEmpty && now - typedAt <= 1000
+            if (c == ' ' && !searching)
+                // Consumed: the list's own search would search a space
+                true
+            else {
+                val key = c.toString
+                typed = if (searching) typed + key else key
+                typedAt = now
+                // The same key repeated (in any case, as searched): its next item, as with a single key
+                val repeated = typed.length > 1 && typed.forall(_.toString.equalsIgnoreCase(key))
+                val prefix = if (repeated) key else typed
+                val count = model.size
+                if (count > 0) {
+                    // The caret: the item with the focus
+                    val lead = getLeadSelectionIndex
+                    val current = if (lead >= 0 && lead < count) lead else 0
+                    // From the next item for a search of one key if the caret's is selected, else
+                    // from the caret's (e.g. the list just focused with none selected)
+                    def find(p: String): Option[Int] = {
+                        val start = if (p.length == 1 && isSelectedIndex(current)) current + 1 else current
+                        (0 until count).map(k => (start + k) % count)
+                            .find(i => model.get(i).text.regionMatches(true, 0, p, 0, p.length))
+                    }
+                    val found = find(prefix) match {
+                        case None if prefix.length > 1 =>
+                            // No item starts with the keys typed: a new search from the last key
+                            typed = key
+                            find(key)
+                        case found => found
+                    }
+                    found.foreach(i => {
+                        setSelectedIndex(i)
+                        ensureIndexIsVisible(i)
+                    })
+                }
+                true
+            }
+        }
+    }
 }
 
 // A page: rows of a label and a control (with the range of a number), or of a check box. A change
@@ -325,13 +408,12 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // a network share that does not answer), nor the other items (up to 4 at a time, the others
     // waiting): each is shown once looked up, meanwhile as it was, or as it is written and found.
     // An item still being looked up (or waiting) is not looked up again. A key typed selects the
-    // next item whose text shown starts with the keys typed (the search of the list: a row is its
-    // text shown).
+    // next item whose text shown starts with the keys typed (SearchedList).
     def addList(get: () => Seq[String], set: Seq[String] => Unit, adds: Seq[(String, () => Seq[String])],
                 removeText: String, sameItem: (String, String) => Boolean, describe: String => (String, Boolean),
                 tip: Option[String] = None, key: Option[String] = None): Unit = {
         val model = new DefaultListModel[ListRow]()
-        val list = new JList[ListRow](model)
+        val list = new SearchedList(model)
         list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
         val scroll = new JScrollPane(list, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                                      ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED)

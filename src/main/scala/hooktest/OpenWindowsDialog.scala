@@ -44,6 +44,9 @@ object OpenWindowsDialog {
 
     def ask(owner: Window, conv: String => String, title: String, listWindows: () => Seq[Apps.OpenWindow]): Seq[String] = {
         val dialog = new JDialog(owner, title, java.awt.Dialog.ModalityType.APPLICATION_MODAL)
+        // Closed by its close box as by Cancel: disposed (not hidden), a listing still running then
+        // fills nothing (see load)
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE)
         var windows = IndexedSeq.empty[Apps.OpenWindow]
         // The icons of the entries (None: none found), kept through Refresh
         val icons = mutable.Map.empty[String, Option[Icon]]
