@@ -98,7 +98,7 @@ object OpenWindowsDialog {
                 !Character.isHighSurrogate(text.charAt(n - 1)) && fits(text.substring(0, n) + tail)).getOrElse(0)
             text.substring(0, n) + tail
         }
-        if (fits(text)) text
+        if (text.isEmpty || fits(text)) text
         else {
             val sep = text.lastIndexOf('\\')
             if (sep > 0 && fits(dots + text.substring(sep))) cut(sep - 1, dots + text.substring(sep))
@@ -209,6 +209,8 @@ object OpenWindowsDialog {
         // While the list is made again (show): the changes of its selection are not followed one by
         // one, the list is followed once made
         var showing = false
+        // A change of the filter not shown yet (filterChanged)
+        var showLater = false
 
         // The windows kept by the filter shown. keep: those selected still selected if kept (the
         // filter changed), the focus on the same window, and a Shift selection still from the same
@@ -216,6 +218,8 @@ object OpenWindowsDialog {
         // out, the focus goes to the anchor if it is selected, else to the first selected, and the
         // selection starts from it (not from a window shown no more).
         def show(keep: Boolean): Unit = {
+            // Made with the filter as it is now: a change of it pending is shown by this one
+            showLater = false
             val selection = table.getSelectionModel
             def windowOf(row: Int) = if (keep && row >= 0 && row < shown.length) Some(shown(row)) else None
             val selected = table.getSelectedRows.toSeq.flatMap(windowOf).toSet
@@ -298,13 +302,9 @@ object OpenWindowsDialog {
         // The list made again once the filter is changed (posted, once): a text replaced (e.g. a
         // selection typed over) is removed, then inserted, and the windows selected would be dropped
         // by the text between (none kept), not shown again after it. Made at once if still pending
-        // when a window is chosen (e.g. Enter queued before the post).
-        var showLater = false
-        def showPending(): Unit =
-            if (showLater) {
-                showLater = false
-                show(keep = true)
-            }
+        // when a window is chosen (e.g. Enter queued before the post), nothing more if the list has
+        // been made since (e.g. the windows found meanwhile).
+        def showPending(): Unit = if (showLater) show(keep = true)
         def filterChanged(): Unit =
             if (!showLater) {
                 showLater = true
@@ -372,6 +372,9 @@ object OpenWindowsDialog {
         dialog.setContentPane(panel)
         dialog.setResizable(false)
         dialog.pack()
+        // The program as wide as its header until the windows are found (e.g. a filter typed
+        // meanwhile), not half of the list
+        fitColumns()
         dialog.setLocationRelativeTo(owner)
         new Parts(dialog, filter, table, entry, refresh, () => load(), () => res)
     }

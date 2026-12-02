@@ -107,6 +107,21 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
         // Not in a surrogate pair
         assertEquals(fit("ab\uD83D\uDE00cdef", 6), "ab...")
         assertEquals(fit("abc", 2), "...")
+        // Nothing: nothing, with no width
+        assertEquals(fit("", -1), "")
+    }
+
+    test("the program's column is as wide as its header before the windows are found") {
+        val d = onEdt(OpenWindowsDialog.build(null, identity, "Test", () => Seq.empty, _ => None))
+        try {
+            val (program, half) = onEdt {
+                val scroll = SwingUtilities.getAncestorOfClass(classOf[javax.swing.JScrollPane], d.table)
+                    .asInstanceOf[javax.swing.JScrollPane]
+                (d.table.getColumnModel.getColumn(1).getWidth, scroll.getViewport.getExtentSize.width / 2)
+            }
+            assert(program > 0 && program < half, s"program: $program, half of the list: $half")
+        }
+        finally onEdt(d.dialog.dispose())
     }
 
     test("a Shift selection goes on from its start after the filter changes") {
