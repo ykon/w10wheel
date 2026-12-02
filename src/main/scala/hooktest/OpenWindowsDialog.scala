@@ -295,8 +295,26 @@ object OpenWindowsDialog {
             t.start()
         }
 
+        // The list made again once the filter is changed (posted, once): a text replaced (e.g. a
+        // selection typed over) is removed, then inserted, and the windows selected would be dropped
+        // by the text between (none kept), not shown again after it. Made at once if still pending
+        // when a window is chosen (e.g. Enter queued before the post).
+        var showLater = false
+        def showPending(): Unit =
+            if (showLater) {
+                showLater = false
+                show(keep = true)
+            }
+        def filterChanged(): Unit =
+            if (!showLater) {
+                showLater = true
+                SwingUtilities.invokeLater(() => if (dialog.isDisplayable) showPending())
+            }
+
+        // The windows selected as the filter shows them now: those filtered out are not chosen
         var res = Seq.empty[String]
         def choose(): Unit = {
+            showPending()
             val rows = table.getSelectedRows.toSeq
             if (rows.nonEmpty) {
                 res = rows.map(r => windowAt(r).entry).distinct
@@ -309,18 +327,6 @@ object OpenWindowsDialog {
             override def mouseClicked(e: MouseEvent): Unit =
                 if (e.getClickCount == 2 && SwingUtilities.isLeftMouseButton(e) && table.rowAtPoint(e.getPoint) >= 0) choose()
         })
-        // The list made again once the filter is changed (posted, once): a text replaced (e.g. a
-        // selection typed over) is removed, then inserted, and the windows selected would be dropped
-        // by the text between (none kept), not shown again after it
-        var showLater = false
-        def filterChanged(): Unit =
-            if (!showLater) {
-                showLater = true
-                SwingUtilities.invokeLater(() => {
-                    showLater = false
-                    if (dialog.isDisplayable) show(keep = true)
-                })
-            }
         filter.getDocument.addDocumentListener(new DocumentListener {
             def insertUpdate(e: DocumentEvent): Unit = filterChanged()
             def removeUpdate(e: DocumentEvent): Unit = filterChanged()

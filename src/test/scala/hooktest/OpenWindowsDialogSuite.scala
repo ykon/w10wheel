@@ -211,6 +211,36 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
         }
     }
 
+    test("Enter right after the filter is replaced chooses the windows it shows") {
+        val windows = Seq(window("Google Chrome"), window("Notepad"))
+        def selectChrome(d: OpenWindowsDialog.Parts): Unit = {
+            typeFilter(d, "Google")
+            press(d, "ctrl HOME")
+            assertEquals(selectedTitles(d), Seq("Google Chrome"))
+        }
+        // Enter (the default button) handled before the list is made again (posted)
+        def replaceAndEnter(d: OpenWindowsDialog.Parts, start: Int, end: Int, text: String): Unit = onEdt {
+            d.filter.select(start, end)
+            d.filter.replaceSelection(text)
+            d.dialog.getRootPane.getDefaultButton.doClick()
+        }
+
+        // The window selected filtered out: none chosen, the dialog still open
+        withDialog(windows) { d =>
+            selectChrome(d)
+            replaceAndEnter(d, 0, 6, "Notepad")
+            assertEquals(d.chosen(), Seq.empty[String])
+            assert(onEdt(d.dialog.isDisplayable))
+            assertEquals(selectedTitles(d), Seq.empty[String])
+        }
+        // The window selected still shown: chosen
+        withDialog(windows) { d =>
+            selectChrome(d)
+            replaceAndEnter(d, 4, 5, "L")
+            assertEquals(d.chosen(), Seq(windows(0).entry))
+        }
+    }
+
     test("the entry shown is of the window the focus has moved to") {
         val windows = Seq(window("first"), window("second"), window("third"))
         withDialog(windows) { d =>
