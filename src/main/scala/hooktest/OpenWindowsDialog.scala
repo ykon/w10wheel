@@ -77,11 +77,11 @@ final class PathLabel extends JLabel {
 object OpenWindowsDialog {
     private val logger = Logger.getLogger()
 
-    // Whether a window is kept by the filter (a text typed, trimmed): its title, its program or its
-    // entry has it, in any case (as String.equalsIgnoreCase compares). An empty filter keeps them
-    // all.
+    // Whether a window is kept by the filter (a text typed, stripped: an ideographic space typed
+    // with an IME too): its title, its program or its entry has it, in any case (as
+    // String.equalsIgnoreCase compares). An empty filter keeps them all.
     def windowMatches(filter: String, w: Apps.OpenWindow): Boolean = {
-        val f = filter.trim
+        val f = filter.strip
         f.isEmpty || Seq(w.title, w.program, w.entry).exists(text =>
             (0 to text.length - f.length).exists(i => text.regionMatches(true, i, f, 0, f.length)))
     }
@@ -309,9 +309,21 @@ object OpenWindowsDialog {
             override def mouseClicked(e: MouseEvent): Unit =
                 if (e.getClickCount == 2 && SwingUtilities.isLeftMouseButton(e) && table.rowAtPoint(e.getPoint) >= 0) choose()
         })
+        // The list made again once the filter is changed (posted, once): a text replaced (e.g. a
+        // selection typed over) is removed, then inserted, and the windows selected would be dropped
+        // by the text between (none kept), not shown again after it
+        var showLater = false
+        def filterChanged(): Unit =
+            if (!showLater) {
+                showLater = true
+                SwingUtilities.invokeLater(() => {
+                    showLater = false
+                    if (dialog.isDisplayable) show(keep = true)
+                })
+            }
         filter.getDocument.addDocumentListener(new DocumentListener {
-            def insertUpdate(e: DocumentEvent): Unit = show(keep = true)
-            def removeUpdate(e: DocumentEvent): Unit = show(keep = true)
+            def insertUpdate(e: DocumentEvent): Unit = filterChanged()
+            def removeUpdate(e: DocumentEvent): Unit = filterChanged()
             def changedUpdate(e: DocumentEvent): Unit = ()
         })
         refresh.addActionListener(_ => {

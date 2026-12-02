@@ -87,6 +87,8 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
         assertEquals(kept("   "), Seq(w.title, app.title))
         // In any case, trimmed
         assertEquals(kept(" SCALA "), Seq(w.title))
+        // An ideographic space (typed with an IME) stripped too
+        assertEquals(kept("　scala　"), Seq(w.title))
         assertEquals(kept("FireFox.EXE"), Seq(w.title))
         // The entry: a folder of the path, the AUMID
         assertEquals(kept("program files\\mozilla"), Seq(w.title))
@@ -186,6 +188,26 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
             typeFilter(d, "")
             assertEquals(rowCount(d), many.length)
             assertEquals(selectedTitles(d), Seq("keep 01"))
+        }
+    }
+
+    test("a window selected stays selected when a part of the filter is replaced") {
+        val windows = Seq(window("Google Chrome"), window("Notepad"), window("Google Earth"))
+        withDialog(windows) { d =>
+            typeFilter(d, "Google")
+            assertEquals(rowCount(d), 2)
+            press(d, "ctrl HOME")
+            assertEquals(selectedTitles(d), Seq("Google Chrome"))
+
+            // The l typed over with an L: removed, then inserted (no window kept by "Googe")
+            onEdt {
+                d.filter.select(4, 5)
+                d.filter.replaceSelection("L")
+            }
+            assertEquals(onEdt(d.filter.getText), "GoogLe")
+            assertEquals(rowCount(d), 2)
+            assertEquals(selectedTitles(d), Seq("Google Chrome"))
+            assertEquals(entry(d), windows(0).entry)
         }
     }
 
