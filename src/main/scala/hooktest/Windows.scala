@@ -1467,11 +1467,12 @@ object Windows {
         def nearestBelow(bars: List[(Int, Int, HWND)]): Option[HWND] =
             bars.collect { case (top, _, c) if pt.y < top => (top - pt.y, c) }.sortBy(_._1).headOption.map(_._2)
         // A bar at the top of hWnd (the window searched): its top within its height of the top of
-        // hWnd's client area (e.g. a margin over it). Not one under a pane above pt's (the pane's),
-        // nor one at the top of a window of hWnd around it only (e.g. a thin window around the bar
-        // of the pane above).
+        // hWnd's client area, either way (e.g. a margin over it, or over the border a few pixels).
+        // Not one under a pane above pt's (the pane's), nor one at the top of a window of hWnd
+        // around it only (e.g. a thin window around the bar of the pane above), nor one above the
+        // client area (cut off by it, shown still to IsWindowVisible).
         def isAtTop(top: Int, bottom: Int): Boolean =
-            Host.clientTop(hWnd).exists(t => top - t < bottom - top)
+            Host.clientTop(hWnd).exists(t => Math.abs(top - t) < bottom - top)
         // In the children, else in theirs, the bar under pt; none under it in both: the bar above
         // it if it is the only one, at the top of its window (e.g. a bar at the top of a list).
         // Not one of more above (the bars of the panes above pt's, which has none), nor one under a

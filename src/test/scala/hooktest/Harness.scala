@@ -172,13 +172,18 @@ object Harness {
     val WRAPPED_PANES = 62
     val BAR_WRAPPER = 63
     val WRAPPED_HBAR = 64
-    private val hScrollWindows = (LIST_VIEW to RIGHT_HBAR).toSet ++ (SINKS to WRAPPED_HBAR)
+    // A window (BAR_CUT_OFF: its client area from 3200) with its ScrollBar above its client area
+    // (CUT_OFF_HBAR: 3100 to 3120, e.g. scrolled out of it), not under the cursor
+    val BAR_CUT_OFF = 65
+    val CUT_OFF_HBAR = 66
+    private val hScrollWindows = (LIST_VIEW to RIGHT_HBAR).toSet ++ (SINKS to CUT_OFF_HBAR)
     private val scrollBars =
         Set(LIST_HBAR, LIST_VBAR, CONTENT_HBAR, UPPER_HBAR, LOWER_HBAR, BOTTOM_HBAR, THIN_HBAR, DIVIDED_HBAR, GRIP,
             ORPHAN_BAR, FOLDED_HBAR, ZERO_BAR, LIVE_BAR, LEFT_HBAR, RIGHT_HBAR, UPPER_SINK_HBAR, LOWER_SINK_HBAR,
-            TOP_HBAR, MIXED_UPPER_HBAR, MIXED_LOWER_HBAR, ROW1_HBAR, ROW2_HBAR, UPPER_ONLY_HBAR, WRAPPED_HBAR)
+            TOP_HBAR, MIXED_UPPER_HBAR, MIXED_LOWER_HBAR, ROW1_HBAR, ROW2_HBAR, UPPER_ONLY_HBAR, WRAPPED_HBAR, CUT_OFF_HBAR)
     // The tops of the client areas (TOP_BAR_VIEW: its bar at its top)
-    private val clientTops: Map[Int, Int] = Map(TOP_BAR_VIEW -> 1800, UPPER_ONLY -> 2600, WRAPPED_PANES -> 2900, BAR_WRAPPER -> 3000)
+    private val clientTops: Map[Int, Int] = Map(TOP_BAR_VIEW -> 1800, UPPER_ONLY -> 2600, WRAPPED_PANES -> 2900, BAR_WRAPPER -> 3000,
+        BAR_CUT_OFF -> 3200)
     private val windowStyles: Map[Int, Long] =
         Map(LIST_VBAR -> SBS_VERT.toLong, TREE_VIEW -> WinUser.WS_HSCROLL.toLong, GRIP -> SBS_SIZEGRIP.toLong,
             OTHER_TREE -> WinUser.WS_HSCROLL.toLong)
@@ -198,7 +203,8 @@ object Harness {
         MIXED_UPPER_HBAR -> MIXED, MIXED_SINK -> MIXED, MIXED_LOWER_HBAR -> MIXED_SINK,
         ROW1_HBAR -> ROWS, ROW2_HBAR -> ROWS,
         UPPER_ONLY_HBAR -> UPPER_ONLY,
-        BAR_WRAPPER -> WRAPPED_PANES, WRAPPED_HBAR -> BAR_WRAPPER)
+        BAR_WRAPPER -> WRAPPED_PANES, WRAPPED_HBAR -> BAR_WRAPPER,
+        CUT_OFF_HBAR -> BAR_CUT_OFF)
     private val parentOf = windowParents.toMap
     private val windowRects: Map[Int, (Int, Int, Int, Int)] = Map(
         CONTENT -> (0, 100, 300, 300), CONTENT_HBAR -> (0, 300, 300, 320),
@@ -216,7 +222,8 @@ object Harness {
         MIXED_UPPER_HBAR -> (0, 2000, 300, 2020), MIXED_LOWER_HBAR -> (0, 2120, 300, 2140),
         ROW1_HBAR -> (0, 2300, 300, 2320), ROW2_HBAR -> (0, 2420, 300, 2440),
         UPPER_ONLY_HBAR -> (0, 2700, 300, 2720),
-        BAR_WRAPPER -> (0, 3000, 300, 3020), WRAPPED_HBAR -> (0, 3000, 300, 3020))
+        BAR_WRAPPER -> (0, 3000, 300, 3020), WRAPPED_HBAR -> (0, 3000, 300, 3020),
+        CUT_OFF_HBAR -> (0, 3100, 300, 3120))
 
     // The messages posted (WM_HSCROLL): the window, the request and the scroll bar (0: none)
     private val posted = new ConcurrentLinkedQueue[(Int, Int, Int)]()

@@ -241,6 +241,13 @@ class HScrollSuite extends munit.FunSuite {
         deltaOfMove(100, 3070, 100)
     }
 
+    test("a window with its only bar above its client area (cut off by it) scrolls none") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 3250, BAR_CUT_OFF)
+        setPrograms(HSCROLL_PROGRAM)
+        deltaOfMove(100, 3250, 100)
+    }
+
     test("a window with one bar at its top scrolls it, none under the cursor") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 1900, TOP_BAR_VIEW)
@@ -334,11 +341,14 @@ class HScrollSuite extends munit.FunSuite {
         val pageCode = if (pages > 0) SB_PAGERIGHT else SB_PAGELEFT
         assertEquals(takePosted(), linesPosted(LIST_SINK, pageCode, Math.abs(pages), LIST_HBAR))
 
-        wheelScrollChars = 100000
-        scroll(100, 100, Seq(100))
         val lines = d * 100 / WHEEL_DELTA
         val lineCode = if (lines > 0) SB_LINERIGHT else SB_LINELEFT
-        assertEquals(takePosted(), linesPosted(LIST_SINK, lineCode, Math.abs(lines), LIST_HBAR))
+        // More than 100, and more than Int.MaxValue (unsigned: negative here, not WHEEL_PAGESCROLL)
+        for (chars <- Seq(100000, Int.MinValue, -2)) {
+            wheelScrollChars = chars
+            scroll(100, 100, Seq(100))
+            assertEquals(takePosted(), linesPosted(LIST_SINK, lineCode, Math.abs(lines), LIST_HBAR), s"chars: $chars")
+        }
     }
 
     test("a program out of the list, or a window with no horizontal scroll bar, gets WM_MOUSEHWHEEL") {
