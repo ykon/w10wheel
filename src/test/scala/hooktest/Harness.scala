@@ -272,6 +272,7 @@ object Harness {
         cursor = (500, 400)
         rawInputFails = false
         Context.ForTests.setExcludedPrograms(Nil)
+        Context.ForTests.setHScrollPrograms(Nil)
         Context.ForTests.setSendMiddleClick(false)
         Context.ForTests.setDraggedLock(false)
         Context.ForTests.setNumber(DataID.scrollLocktime, 200)

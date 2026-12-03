@@ -191,6 +191,12 @@ object Context {
 
     def getExcludedPrograms: Vector[String] = exclusions.programs
 
+    // The programs sent the horizontal scroll as WM_HSCROLL (H-Scroll Compatibility), which ignore
+    // WM_MOUSEHWHEEL (e.g. Explorer): see Windows.initHScroll
+    val hScrollPrograms = new ProgramList("hscroll")
+
+    def getHScrollPrograms: Vector[String] = hScrollPrograms.programs
+
     // Two entries of the same program, as the lists compare them (the settings dialog)
     private def isSameProgram(a: String, b: String): Boolean = ProgramList.keyOf(a) == ProgramList.keyOf(b)
 
@@ -1448,13 +1454,26 @@ object Context {
                     "A move above this switches the direction (Switching)")
         vhAdjuster.addNote("Used when Horizontal Scroll is enabled")
 
-        val excluded = dialog.addPage("Excluded Programs")
-        excluded.addList(() => exclusions.programs, items => onHook(exclusions.setPrograms(items)),
-                         Seq("Add from Window..." -> (() => askExcludedWindows(owner)),
-                             "Browse..." -> (() => askExcludedPrograms(owner))),
+        // A page of a list of programs, the same for each list with its texts: a heading (what the
+        // list is for, to tell the pages apart at a glance), the list with Add from Window and
+        // Browse (their dialogs titled windowsTitle and programsTitle) and Remove, tip on the
+        // heading and the list
+        def addProgramListPage(title: String, heading: String, list: ProgramList, windowsTitle: String,
+                               programsTitle: String, tip: String): Unit = {
+            val page = dialog.addPage(title)
+            page.addHeading(heading, tip = Some(tip))
+            page.addList(() => list.programs, items => onHook(list.setPrograms(items)),
+                         Seq("Add from Window..." -> (() => askWindows(windowsTitle, owner)),
+                             "Browse..." -> (() => askPrograms(programsTitle, owner))),
                          "Remove", isSameProgram, item => Apps.withCom(Apps.describeEntry(item)),
-                         tip = Some(EXCLUDED_PROGRAMS_TIP))
-        excluded.addNote("Scrolling is disabled in these programs")
+                         tip = Some(tip))
+        }
+
+        addProgramListPage("Excluded Programs", "Scrolling Disabled", exclusions,
+                           "Select windows to exclude", "Select programs to exclude", EXCLUDED_PROGRAMS_TIP)
+        addProgramListPage("H-Scroll Compatibility", "Horizontal Scroll by Scroll Bar", hScrollPrograms,
+                           "Select windows for H-Scroll Compatibility", "Select programs for H-Scroll Compatibility",
+                           HSCROLL_PROGRAMS_TIP)
 
         dialog
     }
@@ -1488,19 +1507,23 @@ object Context {
     private val EXCLUDED_PROGRAMS_TIP =
         "The programs whose windows have scrolling disabled\nJudged by the window under the cursor when a trigger is pressed\nAdd from Window: a program or app of an open window (UWP apps too)\nBrowse: a program (.exe)\nA warning icon: not found (e.g. uninstalled, or updated to another folder)"
 
-    // The programs to exclude chosen among the open windows (Apps.openWindows), in a dialog modal
-    // to owner (the settings dialog): their entries, an app (UWP, or a packaged program) by its
-    // AUMID, none if canceled
-    private def askExcludedWindows(owner: java.awt.Frame): Seq[String] =
-        OpenWindowsDialog.ask(owner, convLang, convLang("Select windows to exclude"), () => Apps.openWindows())
+    private val HSCROLL_PROGRAMS_TIP =
+        "The programs that do not scroll horizontally with the horizontal wheel (e.g. Explorer)\nThe horizontal scroll is sent to their scroll bars (WM_HSCROLL)\nJudged by the window under the cursor when scrolling starts\nUsed when Horizontal Scroll is enabled\nAdd from Window: a program or app of an open window (UWP apps too)\nBrowse: a program (.exe)\nA warning icon: not found (e.g. uninstalled, or updated to another folder)"
 
-    // The programs to exclude chosen in a file dialog modal to owner (the settings dialog): their
-    // full paths, none if canceled. The dialog of Windows (FileDialog): "*.exe" in the name shows
-    // only the programs (also in the other folders), but another name typed (e.g. "*") shows all
-    // the files, so the files chosen that are not programs are told and not added. A shortcut is
-    // taken for its target: the dialog does not when more than one is chosen.
-    private def askExcludedPrograms(owner: java.awt.Frame): Seq[String] = {
-        val d = new java.awt.FileDialog(owner, convLang("Select programs to exclude"), java.awt.FileDialog.LOAD)
+    // The programs to add to a list chosen among the open windows (Apps.openWindows), in a dialog
+    // titled title, modal to owner (the settings dialog): their entries, an app (UWP, or a packaged
+    // program) by its AUMID, none if canceled
+    private def askWindows(title: String, owner: java.awt.Frame): Seq[String] =
+        OpenWindowsDialog.ask(owner, convLang, convLang(title), () => Apps.openWindows())
+
+    // The programs to add to a list chosen in a file dialog titled title, modal to owner (the
+    // settings dialog): their full paths, none if canceled. The dialog of Windows (FileDialog):
+    // "*.exe" in the name shows only the programs (also in the other folders), but another name
+    // typed (e.g. "*") shows all the files, so the files chosen that are not programs are told and
+    // not added. A shortcut is taken for its target: the dialog does not when more than one is
+    // chosen.
+    private def askPrograms(title: String, owner: java.awt.Frame): Seq[String] = {
+        val d = new java.awt.FileDialog(owner, convLang(title), java.awt.FileDialog.LOAD)
         val chosen = try {
             d.setMultipleMode(true)
             d.setFile("*.exe")
@@ -1860,8 +1883,27 @@ object Context {
                             "The exclusions file could not be read: changes are not saved",
                             "The changes could not be saved to the exclusions file")
 
+    // The Windows folder (as Windows gives it, e.g. not C: on some PCs)
+    private def windowsFolder: String =
+        try com.sun.jna.platform.win32.Shell32Util.getKnownFolderPath(com.sun.jna.platform.win32.KnownFolders.FOLDERID_Windows)
+        catch {
+            case e: Exception =>
+                logger.warn(s"windowsFolder: $e")
+                Option(System.getenv("SystemRoot")).getOrElse("""C:\Windows""")
+        }
+
+    // The programs sent the horizontal scroll as WM_HSCROLL: Explorer by default (its file not
+    // found). An empty list is written (an empty file), not deleted: Explorer removed stays
+    // removed. Set as it is: the window scrolled is found when scroll mode starts
+    // (Windows.initHScroll).
+    private val hScrollFile =
+        new ProgramListFile(hScrollPrograms, Properties.HSCROLL_EXT,
+                            Vector(java.nio.file.Paths.get(windowsFolder, "explorer.exe").toString),
+                            "The H-Scroll Compatibility file could not be read: changes are not saved",
+                            "The changes could not be saved to the H-Scroll Compatibility file")
+
     // The lists of the properties, in this order (e.g. the lists read by readLists)
-    private val programListFiles = Seq(exclusionsFile)
+    private val programListFiles = Seq(exclusionsFile, hScrollFile)
 
     // The lists of programs of the properties name read (on the thread that reads their properties
     // file, see onHook), in the order of programListFiles: why if one cannot be
@@ -2337,6 +2379,7 @@ object Context {
         def setSendMiddleClick(b: Boolean): Unit = sendMiddleClick = b
         def setDraggedLock(b: Boolean): Unit = Scroll.draggedLock = b
         def setExcludedPrograms(entries: Seq[String]): Unit = exclusions.setPrograms(entries)
+        def setHScrollPrograms(entries: Seq[String]): Unit = hScrollPrograms.setPrograms(entries)
         // Reset to defaults, without its confirmation
         def resetToDefaults(): Unit = Context.resetToDefaults()
         // The mouse hook replaced after Windows removed the old one (reinstallHooks)

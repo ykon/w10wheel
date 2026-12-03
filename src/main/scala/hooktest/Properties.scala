@@ -445,11 +445,13 @@ object Properties {
         Files.delete(getPath(name))
     }
 
-    // The lists of programs of the properties of name (the excluded programs) are in files of their
-    // own, beside theirs (as W10Wheel.NET keeps them), one of each extension: .W10Wheel.<ext>
-    // (Default), .W10Wheel.<name>.<ext>. Not keys of the properties: a path can have "#", which
-    // starts a comment there. Not .txt files, which could be edited by mistake.
+    // The lists of programs of the properties of name (the excluded programs, and those sent the
+    // horizontal scroll as WM_HSCROLL) are in files of their own, beside theirs (as W10Wheel.NET
+    // keeps them), one of each extension: .W10Wheel.<ext> (Default), .W10Wheel.<name>.<ext>. Not
+    // keys of the properties: a path can have "#", which starts a comment there. Not .txt files,
+    // which could be edited by mistake.
     val EXCLUSIONS_EXT = "exclusions"
+    val HSCROLL_EXT = "hscroll"
 
     def getListPath(ext: String, name: String): Path = {
         if (name == DEFAULT_DEF)
