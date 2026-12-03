@@ -127,14 +127,20 @@ object Harness {
     val OUT_VIEW = 46
     val OUT_SINK = 47
     val OUT_HBAR = 48
+    // A window (SPAN_VIEW: 2200 to 2300) with a child (SPAN_SINK: 2400 to 2500) out of it, whose
+    // horizontal ScrollBar (SPAN_HBAR: 2290 to 2410) overlaps both, not where they overlap (none):
+    // hidden
+    val SPAN_VIEW = 49
+    val SPAN_SINK = 50
+    val SPAN_HBAR = 51
     private val hScrollWindows =
         Set(LIST_VIEW, LIST_SINK, LIST_HBAR, LIST_VSINK, LIST_VBAR, TREE_VIEW, NO_BAR_VIEW, PANES, CONTENT, CONTENT_HBAR,
             SPLIT, LEFT_HBAR, RIGHT_HBAR, SINKS, UPPER_SINK, LOWER_SINK, UPPER_SINK_HBAR, LOWER_SINK_HBAR,
             DEEP, DEEP_OUTER, DEEP_INNER, DEEP_HBAR, GRIP_VIEW, GRIP, ORPHAN_BAR, ZEROS_VIEW, ZERO_BAR, LIVE_BAR,
-            OUT_VIEW, OUT_SINK, OUT_HBAR)
+            OUT_VIEW, OUT_SINK, OUT_HBAR, SPAN_VIEW, SPAN_SINK, SPAN_HBAR)
     private val scrollBars =
         Set(LIST_HBAR, LIST_VBAR, CONTENT_HBAR, LEFT_HBAR, RIGHT_HBAR, UPPER_SINK_HBAR, LOWER_SINK_HBAR, DEEP_HBAR, GRIP,
-            ORPHAN_BAR, ZERO_BAR, LIVE_BAR, OUT_HBAR)
+            ORPHAN_BAR, ZERO_BAR, LIVE_BAR, OUT_HBAR, SPAN_HBAR)
     private val windowStyles: Map[Int, Long] =
         Map(LIST_VBAR -> SBS_VERT.toLong, TREE_VIEW -> WinUser.WS_HSCROLL.toLong, GRIP -> SBS_SIZEGRIP.toLong,
             OTHER_TREE -> WinUser.WS_HSCROLL.toLong)
@@ -147,7 +153,8 @@ object Harness {
         DEEP_OUTER -> DEEP, DEEP_INNER -> DEEP_OUTER, DEEP_HBAR -> DEEP_INNER,
         GRIP -> GRIP_VIEW,
         ZERO_BAR -> ZEROS_VIEW, LIVE_BAR -> ZEROS_VIEW,
-        OUT_SINK -> OUT_VIEW, OUT_HBAR -> OUT_SINK)
+        OUT_SINK -> OUT_VIEW, OUT_HBAR -> OUT_SINK,
+        SPAN_SINK -> SPAN_VIEW, SPAN_HBAR -> SPAN_SINK)
     private val parentOf = windowParents.toMap
     // The rectangles of the windows (a scroll bar of no height: ZERO_BAR; one out of its parent:
     // OUT_HBAR)
@@ -160,7 +167,8 @@ object Harness {
         DEEP_HBAR -> (0, 180, 300, 200),
         ORPHAN_BAR -> (0, 90, 300, 110),
         ZEROS_VIEW -> (0, 0, 300, 200), ZERO_BAR -> (0, 200, 300, 200), LIVE_BAR -> (0, 180, 300, 200),
-        OUT_VIEW -> (0, 1900, 300, 2100), OUT_SINK -> (0, 1900, 300, 2000), OUT_HBAR -> (0, 2050, 300, 2070))
+        OUT_VIEW -> (0, 1900, 300, 2100), OUT_SINK -> (0, 1900, 300, 2000), OUT_HBAR -> (0, 2050, 300, 2070),
+        SPAN_VIEW -> (0, 2200, 300, 2300), SPAN_SINK -> (0, 2400, 300, 2500), SPAN_HBAR -> (0, 2290, 300, 2410))
 
     // The messages posted (WM_HSCROLL): the window, the request and the scroll bar (0: none)
     private val posted = new ConcurrentLinkedQueue[(Int, Int, Int)]()

@@ -1449,13 +1449,17 @@ object Windows {
             if (parent == null || Host.rootWindow(bar) == bar) None else Some(HScrollTarget(parent, bar))
         }
         // Not out of the windows it is in (ws, up to hWnd: hidden by them, shown still to
-        // IsWindowVisible): it overlaps their rectangles on the screen
-        def isIn(ws: List[HWND])(bar: HWND): Boolean = Host.windowRect(bar) match {
-            case Some((left, top, right, bottom)) =>
-                ws.forall(w => Host.windowRect(w).exists { case (wLeft, wTop, wRight, wBottom) =>
-                    left < wRight && wLeft < right && top < wBottom && wTop < bottom
-                })
-            case None => false
+        // IsWindowVisible): its rectangle on the screen cut by theirs, something is left (not only
+        // overlapping each, e.g. over a parent out of hWnd and hWnd, not where they overlap)
+        def isIn(ws: List[HWND])(bar: HWND): Boolean = {
+            def cut(rect: Option[(Int, Int, Int, Int)], w: HWND): Option[(Int, Int, Int, Int)] =
+                (rect, Host.windowRect(w)) match {
+                    case (Some((left, top, right, bottom)), Some((wLeft, wTop, wRight, wBottom))) =>
+                        val (l, t, r, b) = (left max wLeft, top max wTop, right min wRight, bottom min wBottom)
+                        if (l < r && t < b) Some((l, t, r, b)) else None
+                    case _ => None
+                }
+            ws.foldLeft(Host.windowRect(bar))(cut).isDefined
         }
         // In the children of hWnd, and in theirs if they are shown (in a child hidden, none is)
         def onlyBarIn(): Option[HScrollTarget] = {
