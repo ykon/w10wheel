@@ -1437,7 +1437,7 @@ object Windows {
     // (WS_HSCROLL, e.g. a tree view), or a horizontal ScrollBar control: the window itself (the
     // cursor on it), one of its children or of theirs in the columns of pt, under it (e.g. the file
     // list of Explorer: DirectUIHWND > CtrlNotifySink > ScrollBar; not that of another pane drawn
-    // by the window), else the only one above it, at the top of its window.
+    // by the window), else the only one above it, at the top of the window.
     // Not deeper: a window around panes would find the scroll bar of another pane. Else,
     // in each window around it up to its top-level window: a horizontal ScrollBar control in it
     // (beside the window or one of its parents, e.g. a content area and its scroll bar in one
@@ -1466,13 +1466,12 @@ object Windows {
         // own).
         def nearestBelow(bars: List[(Int, Int, HWND)]): Option[HWND] =
             bars.collect { case (top, _, c) if pt.y < top => (top - pt.y, c) }.sortBy(_._1).headOption.map(_._2)
-        // A bar at the top of the window it is in: its top within its height of the top of the
-        // client area (e.g. a margin over it). Not one under a pane above it in the window (the
-        // pane's).
-        def isAtTop(top: Int, bottom: Int, bar: HWND): Boolean = {
-            val parent = Host.parentWindow(bar)
-            parent != null && Host.clientTop(parent).exists(t => top - t < bottom - top)
-        }
+        // A bar at the top of hWnd (the window searched): its top within its height of the top of
+        // hWnd's client area (e.g. a margin over it). Not one under a pane above pt's (the pane's),
+        // nor one at the top of a window of hWnd around it only (e.g. a thin window around the bar
+        // of the pane above).
+        def isAtTop(top: Int, bottom: Int): Boolean =
+            Host.clientTop(hWnd).exists(t => top - t < bottom - top)
         // In the children, else in theirs, the bar under pt; none under it in both: the bar above
         // it if it is the only one, at the top of its window (e.g. a bar at the top of a list).
         // Not one of more above (the bars of the panes above pt's, which has none), nor one under a
@@ -1484,7 +1483,7 @@ object Windows {
             nearestBelow(bars)
                 .orElse(nearestBelow(inner))
                 .orElse((bars ++ inner).filter { case (_, bottom, _) => bottom <= pt.y } match {
-                    case List((top, bottom, c)) if isAtTop(top, bottom, c) => Some(c)
+                    case List((top, bottom, c)) if isAtTop(top, bottom) => Some(c)
                     case _ => None
                 })
                 .flatMap(barControl)
