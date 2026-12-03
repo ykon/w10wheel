@@ -190,6 +190,32 @@ class HScrollSuite extends munit.FunSuite {
         assertEquals(takePosted().map(_._3).distinct, List(LOWER_SINK_HBAR))
     }
 
+    test("a bar under the cursor in the children's children comes before one above it in the children") {
+        reset(DataID.Middle, DataID.None)
+        // In the lower pane: the upper pane's bar, above, is a child; the lower pane's a grandchild
+        addHScrollPoint(100, 2070, MIXED)
+        setPrograms(HSCROLL_PROGRAM)
+        scroll(100, 2070, Seq(100))
+        val posts = takePosted()
+        assert(posts.nonEmpty)
+        posts.foreach { case (hWnd, _, bar) =>
+            assertEquals(hWnd, MIXED_SINK)
+            assertEquals(bar, MIXED_LOWER_HBAR)
+        }
+    }
+
+    test("a row with no bar under bars of rows above scrolls none of them") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 2370, ROWS)
+        addHScrollPoint(100, 2490, ROWS)
+        setPrograms(HSCROLL_PROGRAM)
+        // The middle row: its bar
+        scroll(100, 2370, Seq(100))
+        assertEquals(takePosted().map(_._3).distinct, List(ROW2_HBAR))
+        // The lowest row: not the bar of the middle one (nor of the upper one)
+        deltaOfMove(100, 2490, 100)
+    }
+
     test("a window with one bar at its top scrolls it, none under the cursor") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 1900, TOP_BAR_VIEW)
