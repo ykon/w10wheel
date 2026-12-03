@@ -1054,33 +1054,36 @@ object Context {
     // language: written into prop (the keys that are not settings stay, e.g. the custom accel table),
     // applied as a load does, and stored. The lists of programs back to their defaults too.
     private def resetToDefaults(): Unit = {
-        onHook {
-            // prop has the values of the last load: the current settings first, or the language
-            // changed since would be set back
-            setSettings(prop)
-            val keys = Seq(DataID.firstTrigger, DataID.accelMultiplier, DataID.processPriority,
-                           DataID.targetVKCode, DataID.vhAdjusterMethod) ++ BooleanNames ++ NumberNames
-            keys.foreach(k => prop.setProperty(k, defaultProp.getProperty(k)))
-
-            try {
-                applyProperties()
-            }
-            catch {
-                case e: Exception => logger.warn(s"reset: $e")
-            }
-            // All the settings written (not only those changed in W10Wheel: one edited in the file
-            // and not reloaded would stay), the other lines of the file kept
-            storedSettings = new Properties.SProperties
-            // The lists of programs back to their defaults (no program excluded): their files
-            // deleted, also if a list was as its defaults (the file may have been made since it was
-            // read)
-            programListFiles.foreach { f =>
-                f.list.setPrograms(f.defaults)
-                f.rewrite = true
-            }
-        }
+        onHook(setDefaults())
         storeProperties
         refreshSettingsDialog()
+    }
+
+    // The settings and the lists set to their defaults (resetToDefaults), not stored yet: on the
+    // hook thread
+    private def setDefaults(): Unit = {
+        // prop has the values of the last load: the current settings first, or the language changed
+        // since would be set back
+        setSettings(prop)
+        val keys = Seq(DataID.firstTrigger, DataID.accelMultiplier, DataID.processPriority,
+                       DataID.targetVKCode, DataID.vhAdjusterMethod) ++ BooleanNames ++ NumberNames
+        keys.foreach(k => prop.setProperty(k, defaultProp.getProperty(k)))
+
+        try {
+            applyProperties()
+        }
+        catch {
+            case e: Exception => logger.warn(s"reset: $e")
+        }
+        // All the settings written (not only those changed in W10Wheel: one edited in the file and
+        // not reloaded would stay), the other lines of the file kept
+        storedSettings = new Properties.SProperties
+        // The lists of programs back to their defaults (no program excluded): their files deleted,
+        // also if a list was as its defaults (the file may have been made since it was read)
+        programListFiles.foreach { f =>
+            f.list.setPrograms(f.defaults)
+            f.rewrite = true
+        }
     }
 
     private def resetSettings(owner: java.awt.Window): Unit = {
@@ -2380,8 +2383,11 @@ object Context {
         def setDraggedLock(b: Boolean): Unit = Scroll.draggedLock = b
         def setExcludedPrograms(entries: Seq[String]): Unit = exclusions.setPrograms(entries)
         def setHScrollPrograms(entries: Seq[String]): Unit = hScrollPrograms.setPrograms(entries)
-        // Reset to defaults, without its confirmation
-        def resetToDefaults(): Unit = Context.resetToDefaults()
+        // Reset to defaults, without its confirmation (on the test's thread: no hook thread runs)
+        def resetToDefaults(): Unit = {
+            setDefaults()
+            storeProperties
+        }
         // The mouse hook replaced after Windows removed the old one (reinstallHooks)
         def mouseHookLost(): Unit = Context.mouseHookLost()
         // The keyboard hook removed (setKeyboardHookOf), replaced after Windows removed the old
