@@ -127,6 +127,20 @@ class HScrollSuite extends munit.FunSuite {
         }
     }
 
+    test("a ScrollBar hidden by a parent of the window (the window out of it) is not counted") {
+        reset(DataID.Middle, DataID.None)
+        // In the window, out of the client area of its parent: the one shown is the only one
+        addHScrollPoint(100, 3050, CLIP_VIEW)
+        setPrograms(HSCROLL_PROGRAM)
+        scroll(100, 3050, Seq(100))
+        val posts = takePosted()
+        assert(posts.nonEmpty)
+        posts.foreach { case (hWnd, _, bar) =>
+            assertEquals(hWnd, CLIP_VIEW)
+            assertEquals(bar, CLIP_SHOWN_HBAR)
+        }
+    }
+
     test("a ScrollBar beside the window, or deeper in it than its children's children, is not looked for") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 200, CONTENT)

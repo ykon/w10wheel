@@ -1483,8 +1483,8 @@ object Windows {
             val parent = Host.parentWindow(bar)
             if (parent == null || Host.rootWindow(bar) == bar) None else Some(HScrollTarget(parent, bar))
         }
-        // Not out of the windows it is in (ws, up to hWnd: hidden by them, shown still to
-        // IsWindowVisible): its rectangle on the screen cut by their client areas (a child is shown
+        // Not out of the windows it is in (ws, up to the top-level window: hidden by them, shown
+        // still to IsWindowVisible): its rectangle on the screen cut by their client areas (a child is shown
         // only in its parent's: not in its title bar or frame), something is left (not only
         // overlapping each, e.g. over a parent out of hWnd and hWnd, not where they overlap)
         def isIn(ws: List[HWND])(bar: HWND): Boolean = {
@@ -1497,14 +1497,21 @@ object Windows {
                 }
             ws.foldLeft(Host.windowRect(bar))(cut).isDefined
         }
-        // In the children of hWnd, and in theirs if they are shown (in a child hidden, none is)
+        // In the children of hWnd, and in theirs if they are shown (in a child hidden, none is).
+        // Hidden by the parents of hWnd too (e.g. a pane out of the client area of its parent).
         def onlyBarIn(): Option[HScrollTarget] = {
             val children = Host.childWindows(hWnd)
+            def parentsOf(w: HWND): List[HWND] = {
+                val parent = Host.parentWindow(w)
+                // Up to a top-level window: not the desktop (its parent, of the primary screen only)
+                if (parent == null || Host.rootWindow(w) == w) Nil else parent :: parentsOf(parent)
+            }
+            val up = hWnd :: parentsOf(hWnd)
             def barsOf(ws: List[HWND], windows: List[HWND]): List[HWND] =
                 windows.filter(b => isHScrollBar(b) && isIn(ws)(b))
             val inChildren =
-                children.filter(Host.isWindowVisible).flatMap(c => barsOf(List(c, hWnd), Host.childWindows(c)))
-            barsOf(List(hWnd), children) ++ inChildren match {
+                children.filter(Host.isWindowVisible).flatMap(c => barsOf(c :: up, Host.childWindows(c)))
+            barsOf(up, children) ++ inChildren match {
                 case List(bar) => barControl(bar)
                 case _ => None
             }
