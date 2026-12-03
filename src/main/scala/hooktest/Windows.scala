@@ -738,6 +738,103 @@ object Windows {
         InputSender.enqueue(InputSender.Wheel, Array(createInput(pt, data, flags, time, extra)))
     }
 
+    // H-Scroll Compatibility: the horizontal scroll of a program that ignores WM_MOUSEHWHEEL (e.g.
+    // the file list of Explorer), in its list (Context.hScrollPrograms), is sent to a scroll bar as
+    // WM_HSCROLL, posted to the window that has it (hWnd): its own (bar null), or a ScrollBar
+    // control (bar, its parent getting it). Found when scroll mode starts (initHScroll), None to
+    // send WM_MOUSEHWHEEL. On the hook thread, as the scroll.
+    private final case class HScrollTarget(hWnd: HWND, bar: HWND)
+
+    private var hScrollTarget: Option[HScrollTarget] = None
+    // The characters (lines) scrolled by a notch (WHEEL_DELTA), as set in Windows, and the delta
+    // times them not scrolled yet (less than a line): as a window scrolls for WM_MOUSEHWHEEL. A page
+    // a notch instead (hScrollPage) if Windows is set so (WHEEL_PAGESCROLL), and no more than 100
+    // characters (more: many messages posted by a move, on the hook thread)
+    private val HSCROLL_CHARS_MAX = 100
+    private var hScrollChars = 3
+    private var hScrollPage = false
+    // In Long: a large delta (e.g. of a large multiplier of the custom table) times the characters
+    // is more than an Int (its sign would turn)
+    private var hScrollRest = 0L
+    // The lines (pages) posted for a delta (a move: Real Wheel Mode sends its notches as one): no
+    // more than 100, the others dropped (a large delta would post thousands, filling the queue of
+    // the window, SB_ENDSCROLL not posted, on the hook thread)
+    private val HSCROLL_LINES_MAX = 100L
+
+    private def handleOf(hWnd: HWND): Long =
+        if (hWnd == null) 0L else Pointer.nativeValue(hWnd.getPointer)
+
+    // Deltas of the horizontal wheel as WM_MOUSEHWHEEL, each an input (as Real Wheel Mode sends a
+    // notch: the delta of a message is 16 bits)
+    private def sendHWheels(pt: POINT, delta: Int, count: Int): Unit =
+        for (_ <- 1 to count)
+            sendInput(pt, delta, MOUSEEVENTF_HWHEEL, 0, 0)
+
+    // The deltas of the horizontal wheel (count of delta, as WM_MOUSEHWHEEL: positive to the right;
+    // more than one: the notches of a move in Real Wheel Mode) sent as the lines they make together,
+    // each SB_LINERIGHT or SB_LINELEFT (pages: SB_PAGERIGHT, SB_PAGELEFT), no more than
+    // HSCROLL_LINES_MAX, then SB_ENDSCROLL. The rest of the other direction is dropped. If a message
+    // cannot be posted (e.g. to a program of an administrator, or its queue full), the rest of the
+    // scroll is sent as WM_MOUSEHWHEEL, and so are the deltas (each an input) none of whose lines was
+    // posted. Not a delta some of whose were: the window would scroll twice (if it takes
+    // WM_MOUSEHWHEEL too), its lines not posted are dropped.
+    private def sendHScroll(pt: POINT, target: HScrollTarget, delta: Int, count: Int): Unit = {
+        ctx.setScrolled()
+        if ((hScrollRest > 0 && delta < 0) || (hScrollRest < 0 && delta > 0))
+            hScrollRest = 0
+        val restBefore = Math.abs(hScrollRest)
+        hScrollRest += delta.toLong * count * hScrollChars
+        val allLines = hScrollRest / WHEEL_DELTA
+        hScrollRest -= allLines * WHEEL_DELTA
+        val lines = Math.max(-HSCROLL_LINES_MAX, Math.min(HSCROLL_LINES_MAX, allLines))
+        if (lines != 0) {
+            def post(code: Int) = Host.postMessage(target.hWnd, WM_HSCROLL, code, handleOf(target.bar))
+            val code = (lines > 0, hScrollPage) match {
+                case (true, false) => SB_LINERIGHT
+                case (false, false) => SB_LINELEFT
+                case (true, true) => SB_PAGERIGHT
+                case (false, true) => SB_PAGELEFT
+            }
+            var posted = 0L
+            while (posted < Math.abs(lines) && post(code))
+                posted += 1
+            if (posted < Math.abs(lines) || !post(SB_ENDSCROLL)) {
+                hScrollTarget = None
+                if (posted < Math.abs(lines)) {
+                    // The deltas some of whose lines were posted (each making its lines, in 120ths
+                    // of a line, after the rest before them), none if none was; the others as
+                    // WM_MOUSEHWHEEL
+                    val ofDelta = Math.abs(delta.toLong) * hScrollChars
+                    val started =
+                        if (posted == 0) 0L
+                        else (posted * WHEEL_DELTA - restBefore + ofDelta - 1) / ofDelta
+                    val left = count - started
+                    logger.debug(s"sendHScroll: $posted of ${Math.abs(lines)} lines posted, $left of $count deltas as WM_MOUSEHWHEEL")
+                    if (left > 0)
+                        sendHWheels(pt, delta, left.toInt)
+                }
+            }
+        }
+    }
+
+    // A ScrollBar control destroyed (e.g. made again) or moved to another window: its parent still
+    // gets the messages (posted), and does nothing with them
+    private def isBarGone(target: HScrollTarget): Boolean =
+        target.bar != null && Host.parentWindow(target.bar) != target.hWnd
+
+    // Deltas of the horizontal wheel (count of delta): to the scroll bar of H-Scroll Compatibility
+    // if there is one (as WM_MOUSEHWHEEL from then on if it is gone)
+    private def sendHWheelInputs(pt: POINT, delta: Int, count: Int): Unit = hScrollTarget match {
+        case Some(target) if isBarGone(target) =>
+            logger.debug("sendHWheelInputs: the scroll bar is gone, WM_MOUSEHWHEEL sent")
+            hScrollTarget = None
+            sendHWheels(pt, delta, count)
+        case Some(target) => sendHScroll(pt, target, delta, count)
+        case None => sendHWheels(pt, delta, count)
+    }
+
+    private def sendHWheelInput(pt: POINT, delta: Int): Unit = sendHWheelInputs(pt, delta, 1)
+
     private var vwCount = 0
     private var hwCount = 0
 
@@ -843,17 +940,19 @@ object Windows {
             sendInput(pt, delta, MOUSEEVENTF_WHEEL, 0, 0)
     }
 
+    // The notches of a move sent together: each an input of the horizontal wheel, to the scroll bar
+    // of H-Scroll Compatibility as one (its lines no more than HSCROLL_LINES_MAX a move, one
+    // SB_ENDSCROLL)
     private def sendRealHWheel(pt: POINT, d: Int): Unit = {
-        def send = sendInput(pt, getHWheelDelta(d), MOUSEEVENTF_HWHEEL, 0, 0)
-
         if (isTurnMove(hLastMove, d))
             hwCount = if (quickTurn) hWheelMove else hWheelMove / 2
 
         hwCount += Math.abs(d)
 
-        while (hWheelMove > 0 && hwCount >= hWheelMove) {
-            send
-            hwCount -= hWheelMove
+        if (hWheelMove > 0 && hwCount >= hWheelMove) {
+            val notches = hwCount / hWheelMove
+            hwCount -= notches * hWheelMove
+            sendHWheelInputs(pt, getHWheelDelta(d), notches)
         }
 
         hLastMove = if (d > 0) Plus() else Minus()
@@ -862,7 +961,7 @@ object Windows {
     private def sendDirectHWheel(pt: POINT, d: Int): Unit = {
         val delta = reverseIfH(addAccelIf(d))
         if (delta != 0)
-            sendInput(pt, delta, MOUSEEVENTF_HWHEEL, 0, 0)
+            sendHWheelInput(pt, delta)
     }
 
     private var sendVWheel: (POINT, Int) => Unit = sendDirectVWheel
@@ -932,6 +1031,8 @@ object Windows {
             initVhAdjusterMode
         else
             initStdMode
+
+        initHScroll()
     }
     
     private def changeCursorVHD(vhd: VHDirection): Unit = vhd match {
@@ -1302,53 +1403,149 @@ object Windows {
         res
     }
 
-    // The program of a process excluded: by its path, or by its app (a packaged program, or the
-    // CoreWindow of a UWP app), each looked up only if one of its kind is excluded
-    private def isExcludedProcess(processId: Int): Boolean =
-        (ctx.hasExcludedPaths && Host.fullPathOfProcess(processId).exists(ctx.isExcludedProgram)) ||
-        (ctx.hasExcludedApps && Host.appIdOfProcess(processId).exists(ctx.isExcludedApp))
+    // The program of a process in a list (Context.ProgramList): by its path, or by its app (a
+    // packaged program, or the CoreWindow of a UWP app), each looked up only if one of its kind is
+    // in the list
+    private def isListedProcess(list: Context.ProgramList, processId: Int): Boolean =
+        (list.hasPaths && Host.fullPathOfProcess(processId).exists(list.containsPath)) ||
+        (list.hasApps && Host.appIdOfProcess(processId).exists(list.containsApp))
 
-    // A frame of a UWP app (of ApplicationFrameHost.exe) whose app is excluded
-    private def isExcludedFrame(hWnd: HWND): Boolean =
-        ctx.hasExcludedApps && Host.appIdOfFrame(hWnd).exists(ctx.isExcludedApp)
+    // A frame of a UWP app (of ApplicationFrameHost.exe) whose app is in a list
+    private def isListedFrame(list: Context.ProgramList, hWnd: HWND): Boolean =
+        list.hasApps && Host.appIdOfFrame(hWnd).exists(list.containsApp)
 
     // Whether the window at pt (of the hook: physical coordinates, as WindowFromPoint takes them,
-    // the JVM being per-monitor DPI aware) is of an excluded program (Context.isExcludedProgram, or
-    // Context.isExcludedApp), the one the input goes to. The program of its top-level window too,
-    // if it is another: a child window can be of another process, e.g. the content of WebView2
-    // (msedgewebview2.exe) in the window of an app. A UWP app: the window found is often of
-    // ApplicationFrameHost.exe (its frame, the top-level window), not of the app: the app of the
-    // frame (Host.appIdOfFrame) is looked up then. It runs in the hook, at a down of a trigger
-    // only: with no program excluded (the default), nothing is looked up; with no app excluded,
-    // only the paths.
-    def isExcludedWindowAt(pt: POINT): Boolean = {
-        if (!ctx.hasExcludedPrograms)
+    // the JVM being per-monitor DPI aware) is of a program in a list (e.g. Context.exclusions), the
+    // one the input goes to. The program of its top-level window too, if it is another: a child
+    // window can be of another process, e.g. the content of WebView2 (msedgewebview2.exe) in the
+    // window of an app. A UWP app: the window found is often of ApplicationFrameHost.exe (its frame,
+    // the top-level window), not of the app: the app of the frame (Host.appIdOfFrame) is looked up
+    // then. It runs in the hook (e.g. at a down of a trigger only): with an empty list (e.g. no
+    // program excluded, the default), nothing is looked up; with no app in it, only the paths.
+    private def isListedWindowAt(list: Context.ProgramList, pt: POINT): Boolean =
+        list.hasAny && isListedWindow(list, Host.windowFromPoint(pt))
+
+    // The same for a window found at a point (WindowFromPoint: null if none), e.g. the one whose
+    // scroll bar is looked for then (initHScroll): not found again, it could be another meanwhile
+    private def isListedWindow(list: Context.ProgramList, hWnd: HWND): Boolean = {
+        if (hWnd == null)
             false
         else {
-            val hWnd = Host.windowFromPoint(pt)
-            if (hWnd == null)
-                false
+            val pid = Host.processIdOfWindow(hWnd)
+            if (pid != 0 && isListedProcess(list, pid))
+                true
             else {
-                val pid = Host.processIdOfWindow(hWnd)
-                if (pid != 0 && isExcludedProcess(pid))
-                    true
-                else {
-                    val found = Host.rootWindow(hWnd)
-                    val root = if (found == null) hWnd else found
-                    val rootPid = if (root == hWnd) pid else Host.processIdOfWindow(root)
-                    (rootPid != pid && rootPid != 0 && isExcludedProcess(rootPid)) || isExcludedFrame(root)
-                }
+                val found = Host.rootWindow(hWnd)
+                val root = if (found == null) hWnd else found
+                val rootPid = if (root == hWnd) pid else Host.processIdOfWindow(root)
+                (rootPid != pid && rootPid != 0 && isListedProcess(list, rootPid)) || isListedFrame(list, root)
             }
         }
     }
 
+    // The window at pt is of an excluded program (Context.exclusions)
+    def isExcludedWindowAt(pt: POINT): Boolean =
+        isListedWindowAt(ctx.exclusions, pt)
+
     // For the keyboard trigger: the window under the cursor, where it scrolls
     def isExcludedWindowAtCursor: Boolean = {
-        if (!ctx.hasExcludedPrograms)
+        if (!ctx.exclusions.hasAny)
             false
         else {
             val pt = new POINT
             Host.getCursorPos(pt) && isExcludedWindowAt(pt)
+        }
+    }
+
+    // A horizontal ScrollBar control (not a size box or grip), enabled and shown, of some size (not
+    // folded to none, shown still)
+    private def isHScrollBar(hWnd: HWND): Boolean = {
+        val style = Host.windowStyle(hWnd)
+        Host.className(hWnd).equalsIgnoreCase("ScrollBar") &&
+        (style & (SBS_VERT | SBS_SIZEBOX | SBS_SIZEGRIP)) == 0 &&
+        (style & WS_DISABLED) == 0 && Host.isWindowVisible(hWnd) &&
+        Host.windowRect(hWnd).exists { case (left, top, right, bottom) => left < right && top < bottom }
+    }
+
+    // The scroll bar that H-Scroll Compatibility scrolls for hWnd (the window under the cursor,
+    // that it would send WM_MOUSEHWHEEL to), None if none is certain: its own horizontal scroll bar
+    // (WS_HSCROLL, e.g. a tree view), the window itself if it is a horizontal ScrollBar control (the
+    // cursor on it), else the only horizontal ScrollBar control in its children and theirs, not out
+    // of them (e.g. the file list of Explorer: DirectUIHWND > CtrlNotifySink > ScrollBar, besides a
+    // vertical one). None if there are more (e.g. panes, each with its scroll bar: which one is the
+    // cursor's is not looked for), nor deeper (a window around panes), nor around it. Only the
+    // styles and the windows are read: no message is sent (on the hook thread, to a program that
+    // may not answer).
+    private def hScrollTargetOf(hWnd: HWND): Option[HScrollTarget] = {
+        // Its parent gets the messages: none if it has none (e.g. destroyed: PostMessage to no
+        // window posts to the thread itself, and succeeds), or if it is a top-level window
+        def barControl(bar: HWND): Option[HScrollTarget] = {
+            val parent = Host.parentWindow(bar)
+            if (parent == null || Host.rootWindow(bar) == bar) None else Some(HScrollTarget(parent, bar))
+        }
+        // Not out of the windows it is in (ws, up to the top-level window: hidden by them, shown
+        // still to IsWindowVisible): its rectangle on the screen cut by their client areas (a child is shown
+        // only in its parent's: not in its title bar or frame), something is left (not only
+        // overlapping each, e.g. over a parent out of hWnd and hWnd, not where they overlap)
+        def isIn(ws: List[HWND])(bar: HWND): Boolean = {
+            def cut(rect: Option[(Int, Int, Int, Int)], w: HWND): Option[(Int, Int, Int, Int)] =
+                (rect, Host.clientRect(w)) match {
+                    case (Some((left, top, right, bottom)), Some((wLeft, wTop, wRight, wBottom))) =>
+                        val (l, t, r, b) = (left max wLeft, top max wTop, right min wRight, bottom min wBottom)
+                        if (l < r && t < b) Some((l, t, r, b)) else None
+                    case _ => None
+                }
+            ws.foldLeft(Host.windowRect(bar))(cut).isDefined
+        }
+        // In the children of hWnd, and in theirs if they are shown (in a child hidden, none is).
+        // Hidden by the parents of hWnd too (e.g. a pane out of the client area of its parent).
+        def onlyBarIn(): Option[HScrollTarget] = {
+            val children = Host.childWindows(hWnd)
+            def parentsOf(w: HWND): List[HWND] = {
+                val parent = Host.parentWindow(w)
+                // Up to a top-level window: not the desktop (its parent, of the primary screen only)
+                if (parent == null || Host.rootWindow(w) == w) Nil else parent :: parentsOf(parent)
+            }
+            val up = hWnd :: parentsOf(hWnd)
+            def barsOf(ws: List[HWND], windows: List[HWND]): List[HWND] =
+                windows.filter(b => isHScrollBar(b) && isIn(ws)(b))
+            val inChildren =
+                children.filter(Host.isWindowVisible).flatMap(c => barsOf(c :: up, Host.childWindows(c)))
+            barsOf(up, children) ++ inChildren match {
+                case List(bar) => barControl(bar)
+                case _ => None
+            }
+        }
+        if (hWnd == null)
+            None
+        else if ((Host.windowStyle(hWnd) & WS_HSCROLL) != 0)
+            Some(HScrollTarget(hWnd, null))
+        else if (isHScrollBar(hWnd))
+            barControl(hWnd)
+        else
+            onlyBarIn()
+    }
+
+    // When scroll mode starts: the scroll bar of H-Scroll Compatibility at its start point if the
+    // horizontal scroll is used and the window there is of a program in its list (looked up only
+    // then: with an empty list, nothing), else None (WM_MOUSEHWHEEL)
+    private def initHScroll(): Unit = {
+        hScrollRest = 0
+        hScrollTarget =
+            if (ctx.isHorizontalScroll && ctx.hScrollPrograms.hasAny) {
+                // The window found once: the one in the list is the one scrolled
+                val pt = new POINT(scrollStartPoint._1, scrollStartPoint._2)
+                val hWnd = Host.windowFromPoint(pt)
+                if (isListedWindow(ctx.hScrollPrograms, hWnd)) hScrollTargetOf(hWnd) else None
+            }
+            else
+                None
+        hScrollTarget.foreach { t =>
+            val chars = Host.wheelScrollChars()
+            hScrollPage = chars == WHEEL_PAGESCROLL
+            // An unsigned number: one above Int.MaxValue (negative here) is more than the maximum
+            hScrollChars = if (hScrollPage) 1 else if (chars < 0) HSCROLL_CHARS_MAX else Math.min(chars, HSCROLL_CHARS_MAX)
+            logger.debug(s"initHScroll: $t, $hScrollChars chars, page: $hScrollPage")
         }
     }
 }

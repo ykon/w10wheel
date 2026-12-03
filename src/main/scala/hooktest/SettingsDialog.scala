@@ -290,6 +290,23 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     def addGap(): Unit =
         gap = true
 
+    // A heading at the top of the page, larger and bold (e.g. what a list of programs is for, to
+    // tell the pages of the lists apart). Its font made from that of the theme each time the theme
+    // is set (updateUI), not from its own (it would grow each time). tip: as addCheck.
+    def addHeading(engText: String, tip: Option[String] = None): Unit = {
+        val l = new JLabel() {
+            override def updateUI(): Unit = {
+                setFont(null)
+                super.updateUI()
+                Option(getFont).foreach(f => setFont(f.deriveFont(Font.BOLD, f.getSize2D * 1.3f)))
+            }
+        }
+        l.setBorder(BorderFactory.createEmptyBorder(0, 0, UIScale.scale(3), 0))
+        register(Binding(ignore, () => l.setText(conv(engText))))
+        tipOn(Seq(l), tip, None)
+        addRow(Seq((l, 3)))
+    }
+
     // enabled: whether it can be changed (e.g. Dragged Lock for a drag trigger only); indent: an
     // option of the setting above (e.g. of the mouse trigger)
     def addCheck(engText: String, get: () => Boolean, set: Boolean => Unit, enabled: Option[() => Boolean] = None,

@@ -78,6 +78,25 @@ object User32Ex {
 
     // https://msdn.microsoft.com/library/windows/desktop/ms724947.aspx
     val SPI_SETCURSORS = 0x0057
+    // The characters scrolled by a notch of the horizontal wheel (a UINT; WHEEL_PAGESCROLL: a page)
+    val SPI_GETWHEELSCROLLCHARS = 0x006C
+    val WHEEL_PAGESCROLL = 0xFFFFFFFF
+
+    // WM_HSCROLL and its requests (SB_LINELEFT, SB_LINERIGHT, SB_PAGELEFT, SB_PAGERIGHT,
+    // SB_ENDSCROLL)
+    val WM_HSCROLL = 0x0114
+    val SB_LINELEFT = 0
+    val SB_LINERIGHT = 1
+    val SB_PAGELEFT = 2
+    val SB_PAGERIGHT = 3
+    val SB_ENDSCROLL = 8
+
+    // The style (GWL_STYLE) of a ScrollBar control: vertical (SBS_VERT), a size box or grip
+    // (SBS_SIZEBOX, SBS_SIZEGRIP: at the corner of a window, no scroll bar), else horizontal. Of a
+    // window: WS_HSCROLL, WS_DISABLED (WinUser).
+    val SBS_VERT = 0x0001
+    val SBS_SIZEBOX = 0x0008
+    val SBS_SIZEGRIP = 0x0010
 
     // ChangeWindowMessageFilter (for the process)
     val MSGFLT_ADD = 1
@@ -153,6 +172,13 @@ trait User32ExTrait extends User32
     // The commands (W10Message). For one window (MSGFLT_ALLOW, 1: the message from the processes of
     // a lower integrity too, UIPI); pChangeFilterStruct may be null. Not in User32 of jna-platform.
     def ChangeWindowMessageFilterEx(hwnd: HWND, message: Int, action: Int, pChangeFilterStruct: Pointer): Boolean
+
+    // The class a window is of (e.g. ScrollBar for a superclass of it: WindowsForms10.ScrollBar...):
+    // the length of its name, 0 if it failed. Not in User32 of jna-platform.
+    def RealGetWindowClassW(hwnd: HWND, ptszClassName: Array[Char], cchClassNameMax: Int): Int
+
+    // Whether it was posted (that of User32 of jna-platform returns nothing)
+    def PostMessageW(hWnd: HWND, msg: Int, wParam: WPARAM, lParam: LPARAM): Boolean
 
     // 0 if it failed or timed out. The result is a DWORD_PTR (that of User32 of jna-platform takes a
     // DWORD, 4 bytes: too small on 64-bit).

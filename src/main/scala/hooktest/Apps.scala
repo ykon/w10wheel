@@ -14,7 +14,7 @@ import com.sun.jna.ptr.{ IntByReference, PointerByReference }
 
 import win32ex._
 
-// The excluded programs (Context.setExcludedPrograms) as the settings dialog shows and adds them:
+// The excluded programs (Context.exclusions) as the settings dialog shows and adds them:
 // the full path of a program (.exe), or an app (UWP, or a packaged program such as the Notepad of
 // Windows 11) by its AUMID, written "aumid:<AUMID>" (the path of a packaged program changes at
 // each of its updates, and the window of a UWP app is often of ApplicationFrameHost.exe, the same

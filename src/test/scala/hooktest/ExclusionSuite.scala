@@ -73,8 +73,8 @@ class ExclusionSuite extends munit.FunSuite {
                                                  app.toUpperCase(java.util.Locale.ROOT), "aumid:"))
         // "aumid:" alone has no AUMID: kept as a path (never matched), as an older version keeps it
         assertEquals(Context.getExcludedPrograms, Vector(app, EXCLUDED_PROGRAM, "aumid:"))
-        assert(Context.isExcludedApp(UWP_APP.toLowerCase(java.util.Locale.ROOT)))
-        assert(!Context.isExcludedProgram(app))
+        assert(Context.exclusions.containsApp(UWP_APP.toLowerCase(java.util.Locale.ROOT)))
+        assert(!Context.exclusions.containsPath(app))
     }
 
     test("an entry is an app's only with its prefix") {

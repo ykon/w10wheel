@@ -154,6 +154,60 @@ class StoreSuite extends munit.FunSuite {
         }
     }
 
+    test("the reason of the changes not stored is of the list changed, not of another not read") {
+        loadEmpty()
+        val hScrollPath = Properties.getListPath(Properties.HSCROLL_EXT, Properties.DEFAULT_DEF)
+        Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
+        Context.ForTests.setHScrollPrograms(Seq("""C:\Apps\one.exe"""))
+        Context.storeProperties
+        // The excluded programs not read at a Reload (not changed), H-Scroll Compatibility changed
+        // and not written (read-only)
+        locked(exclusionsPath) {
+            assert(Context.ForTests.reloadProperties())
+        }
+        readOnly(hScrollPath, true)
+        try {
+            Context.ForTests.setHScrollPrograms(Seq("""C:\Apps\one.exe""", """C:\Apps\two.exe"""))
+            Context.storeProperties
+            Context.ForTests.unstoredReason(false) match {
+                case Some(e: AccessDeniedException) => assert(e.getMessage.contains(hScrollPath.getFileName.toString), e.getMessage)
+                case other => fail(s"not the error of the H-Scroll Compatibility file: $other")
+            }
+            // And the warning of the settings dialog
+            assertEquals(status, Some("The changes could not be saved to the H-Scroll Compatibility file"))
+        }
+        finally {
+            readOnly(hScrollPath, false)
+        }
+    }
+
+    test("H-Scroll Compatibility has Explorer by default, keeps an empty list, and Reset sets it back") {
+        val path = Properties.getListPath(Properties.HSCROLL_EXT, Properties.DEFAULT_DEF)
+        val explorer = java.nio.file.Paths.get(System.getenv("SystemRoot"), "explorer.exe").toString
+        // Its file not found: Explorer, and no file written for it
+        loadEmpty()
+        assertEquals(Context.getHScrollPrograms.map(_.toLowerCase), Vector(explorer.toLowerCase))
+        Context.storeProperties
+        assert(!Files.exists(path))
+
+        // Explorer removed: an empty file, read as none
+        Context.ForTests.setHScrollPrograms(Nil)
+        Context.storeProperties
+        assert(Files.exists(path))
+        assertEquals(Files.readString(path), "")
+        assert(Context.ForTests.reloadProperties())
+        assertEquals(Context.getHScrollPrograms, Vector.empty)
+
+        // Reset to defaults: Explorer again, the file deleted; the excluded programs none
+        Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
+        Context.ForTests.resetToDefaults()
+        assertEquals(Context.getHScrollPrograms.map(_.toLowerCase), Vector(explorer.toLowerCase))
+        assertEquals(Context.getExcludedPrograms, Vector.empty)
+        assert(!Files.exists(path))
+        assert(!Files.exists(exclusionsPath))
+        assertEquals(status, None)
+    }
+
     test("the defaults are those of a start, not the settings of a test") {
         // Reset to defaults sets them back (resetSettings): kept before the tests changed any
         // setting
