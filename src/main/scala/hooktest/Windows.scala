@@ -753,7 +753,9 @@ object Windows {
     private val HSCROLL_CHARS_MAX = 100
     private var hScrollChars = 3
     private var hScrollPage = false
-    private var hScrollRest = 0
+    // In Long: a large delta (e.g. of a large multiplier of the custom table) times the characters
+    // is more than an Int (its sign would turn)
+    private var hScrollRest = 0L
 
     private def handleOf(hWnd: HWND): Long =
         if (hWnd == null) 0L else Pointer.nativeValue(hWnd.getPointer)
@@ -768,7 +770,7 @@ object Windows {
         ctx.setScrolled()
         if ((hScrollRest > 0 && delta < 0) || (hScrollRest < 0 && delta > 0))
             hScrollRest = 0
-        hScrollRest += delta * hScrollChars
+        hScrollRest += delta.toLong * hScrollChars
         val lines = hScrollRest / WHEEL_DELTA
         hScrollRest -= lines * WHEEL_DELTA
         if (lines != 0) {
@@ -779,7 +781,7 @@ object Windows {
                 case (true, true) => SB_PAGERIGHT
                 case (false, true) => SB_PAGELEFT
             }
-            var posted = 0
+            var posted = 0L
             while (posted < Math.abs(lines) && post(code))
                 posted += 1
             if (posted < Math.abs(lines) || !post(SB_ENDSCROLL)) {
@@ -1385,23 +1387,23 @@ object Windows {
     // the top-level window), not of the app: the app of the frame (Host.appIdOfFrame) is looked up
     // then. It runs in the hook (e.g. at a down of a trigger only): with an empty list (e.g. no
     // program excluded, the default), nothing is looked up; with no app in it, only the paths.
-    private def isListedWindowAt(list: Context.ProgramList, pt: POINT): Boolean = {
-        if (!list.hasAny)
+    private def isListedWindowAt(list: Context.ProgramList, pt: POINT): Boolean =
+        list.hasAny && isListedWindow(list, Host.windowFromPoint(pt))
+
+    // The same for a window found at a point (WindowFromPoint: null if none), e.g. the one whose
+    // scroll bar is looked for then (initHScroll): not found again, it could be another meanwhile
+    private def isListedWindow(list: Context.ProgramList, hWnd: HWND): Boolean = {
+        if (hWnd == null)
             false
         else {
-            val hWnd = Host.windowFromPoint(pt)
-            if (hWnd == null)
-                false
+            val pid = Host.processIdOfWindow(hWnd)
+            if (pid != 0 && isListedProcess(list, pid))
+                true
             else {
-                val pid = Host.processIdOfWindow(hWnd)
-                if (pid != 0 && isListedProcess(list, pid))
-                    true
-                else {
-                    val found = Host.rootWindow(hWnd)
-                    val root = if (found == null) hWnd else found
-                    val rootPid = if (root == hWnd) pid else Host.processIdOfWindow(root)
-                    (rootPid != pid && rootPid != 0 && isListedProcess(list, rootPid)) || isListedFrame(list, root)
-                }
+                val found = Host.rootWindow(hWnd)
+                val root = if (found == null) hWnd else found
+                val rootPid = if (root == hWnd) pid else Host.processIdOfWindow(root)
+                (rootPid != pid && rootPid != 0 && isListedProcess(list, rootPid)) || isListedFrame(list, root)
             }
         }
     }
@@ -1430,19 +1432,19 @@ object Windows {
         Host.windowRect(hWnd).exists { case (left, top, right, bottom) => left < right && top < bottom }
     }
 
-    // The scroll bar that H-Scroll Compatibility scrolls for the window at pt (that it would send
-    // WM_MOUSEHWHEEL to), None if it has none: the window's own horizontal scroll bar (WS_HSCROLL,
-    // e.g. a tree view), or a horizontal ScrollBar control: the window itself (the cursor on it), one
-    // of its children or of theirs (e.g. the file list of Explorer: DirectUIHWND > CtrlNotifySink >
-    // ScrollBar). Not deeper: a window around panes would find the scroll bar of another pane. Else,
+    // The scroll bar that H-Scroll Compatibility scrolls for hWnd, the window at pt (that it would
+    // send WM_MOUSEHWHEEL to), None if it has none: the window's own horizontal scroll bar
+    // (WS_HSCROLL, e.g. a tree view), or a horizontal ScrollBar control: the window itself (the
+    // cursor on it), one of its children or of theirs under pt (e.g. the file list of Explorer:
+    // DirectUIHWND > CtrlNotifySink > ScrollBar; not that of another pane drawn by the window).
+    // Not deeper: a window around panes would find the scroll bar of another pane. Else,
     // in each window around it up to its top-level window: a horizontal ScrollBar control in it
     // (beside the window or one of its parents, e.g. a content area and its scroll bar in one
     // window) under pt (pt over it, as the content it scrolls) and at the bottom of the window pt is
     // in (not the bar of a pane under it), or its own horizontal scroll bar. Only the styles, the
     // windows and their places are read: no message is sent (on the hook thread, to a program that
     // may not answer).
-    private def hScrollTargetAt(pt: POINT): Option[HScrollTarget] = {
-        val hWnd = Host.windowFromPoint(pt)
+    private def hScrollTargetAt(pt: POINT, hWnd: HWND): Option[HScrollTarget] = {
         def ownBar(w: HWND): Option[HScrollTarget] =
             if ((Host.windowStyle(w) & WS_HSCROLL) != 0) Some(HScrollTarget(w, null)) else None
         // Its parent gets the messages: none if it has none (e.g. destroyed: PostMessage to no
@@ -1451,10 +1453,21 @@ object Windows {
             val parent = Host.parentWindow(bar)
             if (parent == null || Host.rootWindow(bar) == bar) None else Some(HScrollTarget(parent, bar))
         }
+        // The horizontal ScrollBar of ws under pt (pt over it, as the content it scrolls), the
+        // nearest if more: not that of another pane of the window (e.g. left and right panes drawn
+        // by the window itself, each with its scroll bar)
+        def barUnder(ws: List[HWND]): Option[HWND] =
+            ws.filter(isHScrollBar)
+                .flatMap(c => Host.windowRect(c).collect {
+                    case (left, top, right, _) if left <= pt.x && pt.x < right && pt.y < top => (top, c)
+                })
+                .sortBy(_._1)
+                .headOption
+                .map(_._2)
         def inChildren(): Option[HScrollTarget] = {
             val children = Host.childWindows(hWnd)
-            children.find(isHScrollBar)
-                .orElse(children.iterator.flatMap(c => Host.childWindows(c).find(isHScrollBar)).nextOption())
+            barUnder(children)
+                .orElse(children.iterator.flatMap(c => barUnder(Host.childWindows(c))).nextOption())
                 .flatMap(barControl)
         }
         // In w, the horizontal ScrollBar at the bottom of inner (the window of w that the window
@@ -1514,8 +1527,10 @@ object Windows {
         hScrollRest = 0
         hScrollTarget =
             if (ctx.isHorizontalScroll && ctx.hScrollPrograms.hasAny) {
+                // The window found once: the one in the list is the one scrolled
                 val pt = new POINT(scrollStartPoint._1, scrollStartPoint._2)
-                if (isListedWindowAt(ctx.hScrollPrograms, pt)) hScrollTargetAt(pt) else None
+                val hWnd = Host.windowFromPoint(pt)
+                if (isListedWindow(ctx.hScrollPrograms, hWnd)) hScrollTargetAt(pt, hWnd) else None
             }
             else
                 None

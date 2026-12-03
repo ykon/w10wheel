@@ -156,6 +156,55 @@ class HScrollSuite extends munit.FunSuite {
         }
     }
 
+    test("of the panes a window draws itself, the one under the cursor scrolls its own ScrollBar") {
+        reset(DataID.Middle, DataID.None)
+        // Over the right pane, the left pane's bar found first among the children
+        addHScrollPoint(200, 200, SPLIT)
+        addHScrollPoint(50, 200, SPLIT)
+        // Under the scroll bars: none of them is under the cursor
+        addHScrollPoint(100, 400, SPLIT)
+        setPrograms(HSCROLL_PROGRAM)
+        def barsPosted(x: Int, y: Int): List[Int] = {
+            scroll(x, y, Seq(100))
+            takePosted().map(_._3).distinct
+        }
+        assertEquals(barsPosted(200, 200), List(RIGHT_HBAR))
+        assertEquals(barsPosted(50, 200), List(LEFT_HBAR))
+        deltaOfMove(100, 400, 100)
+    }
+
+    test("the window found in the list is the one scrolled, not another found there after it") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 100, LIST_VIEW)
+        setPrograms(HSCROLL_PROGRAM)
+        // A window of another program with a scroll bar of its own shown there once the window
+        // has been found (e.g. a popup)
+        replaceAfterLookup(100, 100, OTHER_TREE)
+        scroll(100, 100, Seq(100))
+        val posts = takePosted()
+        assert(posts.nonEmpty)
+        posts.foreach { case (hWnd, _, bar) =>
+            assertEquals(hWnd, LIST_SINK)
+            assertEquals(bar, LIST_HBAR)
+        }
+    }
+
+    test("a large delta (e.g. of a large multiplier of the custom table) keeps its direction") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 100, LIST_VIEW)
+        val d = deltaOfMove(100, 100, 100)
+        setPrograms(HSCROLL_PROGRAM)
+        // A delta (2,000,000,000 or more) times 2 characters: more than an Int, negative in an Int.
+        // A few posted, then posting fails (not millions of them).
+        wheelScrollChars = 2
+        postsLeft = 5
+        scroll(100, 100, Seq(2000000000))
+        val posts = takePosted()
+        assertEquals(posts.length, 5)
+        val code = if (d > 0) SB_LINERIGHT else SB_LINELEFT
+        posts.foreach(p => assertEquals(p._2, code))
+    }
+
     test("a size grip is not a horizontal scroll bar") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 100, GRIP_VIEW)

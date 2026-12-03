@@ -132,12 +132,20 @@ object Harness {
     val ZEROS_VIEW = 39
     val ZERO_BAR = 40
     val LIVE_BAR = 41
-    private val hScrollWindows = (LIST_VIEW to LIVE_BAR).toSet
+    // A window (SPLIT) that draws left and right panes itself (x 0 to 150, 150 to 300), each with
+    // its horizontal ScrollBar under it in the window (LEFT_HBAR, found first, and RIGHT_HBAR)
+    val SPLIT = 42
+    val LEFT_HBAR = 43
+    val RIGHT_HBAR = 44
+    // A window of another program (not HSCROLL_PROGRAM) with its own horizontal scroll bar
+    val OTHER_TREE = 45
+    private val hScrollWindows = (LIST_VIEW to RIGHT_HBAR).toSet
     private val scrollBars =
         Set(LIST_HBAR, LIST_VBAR, CONTENT_HBAR, UPPER_HBAR, LOWER_HBAR, BOTTOM_HBAR, THIN_HBAR, DIVIDED_HBAR, GRIP,
-            ORPHAN_BAR, FOLDED_HBAR, ZERO_BAR, LIVE_BAR)
+            ORPHAN_BAR, FOLDED_HBAR, ZERO_BAR, LIVE_BAR, LEFT_HBAR, RIGHT_HBAR)
     private val windowStyles: Map[Int, Long] =
-        Map(LIST_VBAR -> SBS_VERT.toLong, TREE_VIEW -> WinUser.WS_HSCROLL.toLong, GRIP -> SBS_SIZEGRIP.toLong)
+        Map(LIST_VBAR -> SBS_VERT.toLong, TREE_VIEW -> WinUser.WS_HSCROLL.toLong, GRIP -> SBS_SIZEGRIP.toLong,
+            OTHER_TREE -> WinUser.WS_HSCROLL.toLong)
     // In the order of the children of a window (FindWindowEx)
     private val windowParents: Seq[(Int, Int)] = Seq(
         LIST_SINK -> LIST_VIEW, LIST_HBAR -> LIST_SINK, LIST_VSINK -> LIST_VIEW, LIST_VBAR -> LIST_VSINK,
@@ -147,7 +155,8 @@ object Harness {
         THIN_HBAR -> STACK_THIN, TOP_OF_THIN -> STACK_THIN, THIN -> STACK_THIN,
         DIVIDED_HBAR -> DIVIDED, DIVIDER -> DIVIDED, DIVIDED_PANE -> DIVIDED,
         GRIP -> GRIP_VIEW, FOLDED_PANE -> FOLDED, FOLDED_HBAR -> FOLDED,
-        ZERO_BAR -> ZEROS_VIEW, LIVE_BAR -> ZEROS_VIEW)
+        ZERO_BAR -> ZEROS_VIEW, LIVE_BAR -> ZEROS_VIEW,
+        LEFT_HBAR -> SPLIT, RIGHT_HBAR -> SPLIT)
     private val parentOf = windowParents.toMap
     private val windowRects: Map[Int, (Int, Int, Int, Int)] = Map(
         CONTENT -> (0, 100, 300, 300), CONTENT_HBAR -> (0, 300, 300, 320),
@@ -158,7 +167,8 @@ object Harness {
         DIVIDED_PANE -> (0, 1200, 300, 1300), DIVIDER -> (0, 1300, 300, 1301), DIVIDED_HBAR -> (0, 1301, 300, 1318),
         FOLDED_PANE -> (0, 1400, 300, 1500), FOLDED_HBAR -> (0, 1500, 300, 1500),
         LIST_HBAR -> (0, 180, 300, 200), ORPHAN_BAR -> (0, 90, 300, 110),
-        ZERO_BAR -> (0, 200, 300, 200), LIVE_BAR -> (0, 180, 300, 200))
+        ZERO_BAR -> (0, 200, 300, 200), LIVE_BAR -> (0, 180, 300, 200),
+        LEFT_HBAR -> (0, 300, 150, 320), RIGHT_HBAR -> (150, 300, 300, 320))
 
     // The messages posted (WM_HSCROLL): the window, the request and the scroll bar (0: none)
     private val posted = new ConcurrentLinkedQueue[(Int, Int, Int)]()
@@ -218,8 +228,13 @@ object Harness {
             pt.y = cursor._2
             true
         }
-        Host.windowFromPoint = pt => windowOf(Option(pointWindows.get((pt.x, pt.y))).map(_.intValue).getOrElse(
-            if (excludedPoints.contains((pt.x, pt.y))) EXCLUDED_WINDOW else OTHER_WINDOW))
+        Host.windowFromPoint = pt => {
+            val found = windowOf(Option(pointWindows.get((pt.x, pt.y))).map(_.intValue).getOrElse(
+                if (excludedPoints.contains((pt.x, pt.y))) EXCLUDED_WINDOW else OTHER_WINDOW))
+            // Another window there from now on (replaceAfterLookup)
+            Option(replacedAfterLookup.remove((pt.x, pt.y))).foreach(h => pointWindows.put((pt.x, pt.y), h))
+            found
+        }
         Host.rootWindow = hWnd => {
             @scala.annotation.tailrec
             def root(w: Int): Int = parentOf.get(w) match {
@@ -328,6 +343,11 @@ object Harness {
     def addHScrollPoint(x: Int, y: Int, hWnd: Int): Unit = pointWindows.put((x, y), hWnd)
     def addNoBarPoint(x: Int, y: Int): Unit = pointWindows.put((x, y), NO_BAR_VIEW)
 
+    // The window at a point replaced by hWnd once it has been looked up (e.g. a popup shown there
+    // meanwhile)
+    private val replacedAfterLookup = new ConcurrentHashMap[(Int, Int), Integer]()
+    def replaceAfterLookup(x: Int, y: Int, hWnd: Int): Unit = replacedAfterLookup.put((x, y), hWnd)
+
     // The messages posted since the last call: the window, the request and the scroll bar
     def takePosted(): List[(Int, Int, Int)] = {
         val res = ListBuffer.empty[(Int, Int, Int)]
@@ -403,6 +423,7 @@ object Harness {
         keysDown.clear()
         excludedPoints.clear()
         pointWindows.clear()
+        replacedAfterLookup.clear()
         appIdLookups.set(0)
         pathLookups.set(0)
         cursor = (500, 400)
