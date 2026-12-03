@@ -80,185 +80,43 @@ class HScrollSuite extends munit.FunSuite {
         }
     }
 
-    test("a ScrollBar beside the window under the cursor gets the messages if it is under the cursor") {
+    test("the cursor on a horizontal ScrollBar posts to its parent") {
         reset(DataID.Middle, DataID.None)
-        // In the content area: over its scroll bar, and right of it (another pane's place)
-        addHScrollPoint(100, 200, CONTENT)
-        addHScrollPoint(400, 200, CONTENT)
+        addHScrollPoint(100, 190, LIST_HBAR)
         setPrograms(HSCROLL_PROGRAM)
-        scroll(100, 200, Seq(100))
+        scroll(100, 190, Seq(100))
         val posts = takePosted()
         assert(posts.nonEmpty)
         posts.foreach { case (hWnd, _, bar) =>
-            assertEquals(hWnd, PANES)
-            assertEquals(bar, CONTENT_HBAR)
-        }
-        deltaOfMove(400, 200, 100)
-    }
-
-    test("of two panes one above the other, each scrolls its own ScrollBar, and one without none") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 450, UPPER)
-        addHScrollPoint(100, 570, LOWER)
-        addHScrollPoint(100, 750, TOP)
-        addHScrollPoint(100, 850, BOTTOM)
-        setPrograms(HSCROLL_PROGRAM)
-        def barsPosted(x: Int, y: Int): List[Int] = {
-            scroll(x, y, Seq(100))
-            takePosted().map(_._3).distinct
-        }
-        assertEquals(barsPosted(100, 450), List(UPPER_HBAR))
-        assertEquals(barsPosted(100, 570), List(LOWER_HBAR))
-        assertEquals(barsPosted(100, 850), List(BOTTOM_HBAR))
-        // The scroll bar under the upper pane is the lower pane's: WM_MOUSEHWHEEL
-        deltaOfMove(100, 750, 100)
-    }
-
-    test("a scroll bar under a pane lower than it is that pane's, not the one above") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 1050, TOP_OF_THIN)
-        addHScrollPoint(100, 1107, THIN)
-        setPrograms(HSCROLL_PROGRAM)
-        deltaOfMove(100, 1050, 100)
-        scroll(100, 1107, Seq(100))
-        val posts = takePosted()
-        assert(posts.nonEmpty)
-        posts.foreach(p => assertEquals(p._3, THIN_HBAR))
-    }
-
-    test("a line between a pane and its scroll bar is not taken for another pane") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 1250, DIVIDED_PANE)
-        setPrograms(HSCROLL_PROGRAM)
-        scroll(100, 1250, Seq(100))
-        val posts = takePosted()
-        assert(posts.nonEmpty)
-        posts.foreach(p => assertEquals(p._3, DIVIDED_HBAR))
-    }
-
-    test("a ScrollBar of no height under a pane is not its scroll bar") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 1450, FOLDED_PANE)
-        setPrograms(HSCROLL_PROGRAM)
-        deltaOfMove(100, 1450, 100)
-    }
-
-    test("a ScrollBar of no size in the window is not taken before one shown") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 100, ZEROS_VIEW)
-        setPrograms(HSCROLL_PROGRAM)
-        scroll(100, 100, Seq(100))
-        val posts = takePosted()
-        assert(posts.nonEmpty)
-        posts.foreach { case (hWnd, _, bar) =>
-            assertEquals(hWnd, ZEROS_VIEW)
-            assertEquals(bar, LIVE_BAR)
+            assertEquals(hWnd, LIST_SINK)
+            assertEquals(bar, LIST_HBAR)
         }
     }
 
-    test("of the panes a window draws itself, the one under the cursor scrolls its own ScrollBar") {
+    test("a window with more than one horizontal ScrollBar in it gets WM_MOUSEHWHEEL") {
         reset(DataID.Middle, DataID.None)
-        // Over the right pane, the left pane's bar found first among the children
-        addHScrollPoint(200, 200, SPLIT)
-        addHScrollPoint(50, 200, SPLIT)
-        // Right of the scroll bars: none of them is in the columns of the cursor
-        addHScrollPoint(400, 200, SPLIT)
-        setPrograms(HSCROLL_PROGRAM)
-        def barsPosted(x: Int, y: Int): List[Int] = {
-            scroll(x, y, Seq(100))
-            takePosted().map(_._3).distinct
-        }
-        assertEquals(barsPosted(200, 200), List(RIGHT_HBAR))
-        assertEquals(barsPosted(50, 200), List(LEFT_HBAR))
-        deltaOfMove(400, 200, 100)
-    }
-
-    test("of the bars in the children of a window, the nearest under the cursor, not the first found") {
-        reset(DataID.Middle, DataID.None)
-        // In the upper pane, the lower pane's bar found first; in the lower pane
+        // In the window (panes it draws itself), and in its children
+        addHScrollPoint(100, 200, SPLIT)
         addHScrollPoint(100, 1550, SINKS)
-        addHScrollPoint(100, 1670, SINKS)
         setPrograms(HSCROLL_PROGRAM)
-        scroll(100, 1550, Seq(100))
-        val upper = takePosted()
-        assert(upper.nonEmpty)
-        upper.foreach { case (hWnd, _, bar) =>
-            assertEquals(hWnd, UPPER_SINK)
-            assertEquals(bar, UPPER_SINK_HBAR)
-        }
-        scroll(100, 1670, Seq(100))
-        assertEquals(takePosted().map(_._3).distinct, List(LOWER_SINK_HBAR))
+        deltaOfMove(100, 200, 100)
+        deltaOfMove(100, 1550, 100)
     }
 
-    test("a bar under the cursor in the children's children comes before one above it in the children") {
+    test("a ScrollBar out of its parent window (hidden by it) is not taken") {
         reset(DataID.Middle, DataID.None)
-        // In the lower pane: the upper pane's bar, above, is a child; the lower pane's a grandchild
-        addHScrollPoint(100, 2070, MIXED)
+        addHScrollPoint(100, 1950, OUT_VIEW)
         setPrograms(HSCROLL_PROGRAM)
-        scroll(100, 2070, Seq(100))
-        val posts = takePosted()
-        assert(posts.nonEmpty)
-        posts.foreach { case (hWnd, _, bar) =>
-            assertEquals(hWnd, MIXED_SINK)
-            assertEquals(bar, MIXED_LOWER_HBAR)
-        }
+        deltaOfMove(100, 1950, 100)
     }
 
-    test("a row with no bar under bars of rows above scrolls none of them") {
+    test("a ScrollBar beside the window, or deeper in it than its children's children, is not looked for") {
         reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 2370, ROWS)
-        addHScrollPoint(100, 2490, ROWS)
+        addHScrollPoint(100, 200, CONTENT)
+        addHScrollPoint(100, 100, DEEP)
         setPrograms(HSCROLL_PROGRAM)
-        // The middle row: its bar
-        scroll(100, 2370, Seq(100))
-        assertEquals(takePosted().map(_._3).distinct, List(ROW2_HBAR))
-        // The lowest row: not the bar of the middle one (nor of the upper one)
-        deltaOfMove(100, 2490, 100)
-    }
-
-    test("a pane with no bar under the only bar, that of the pane above it, scrolls none") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 2650, UPPER_ONLY)
-        addHScrollPoint(100, 2770, UPPER_ONLY)
-        setPrograms(HSCROLL_PROGRAM)
-        // The upper pane: its bar
-        scroll(100, 2650, Seq(100))
-        assertEquals(takePosted().map(_._3).distinct, List(UPPER_ONLY_HBAR))
-        // The lower pane: not the bar of the upper one (not at the top of the window)
-        deltaOfMove(100, 2770, 100)
-    }
-
-    test("a pane with no bar under the only bar, in a window at its top only, scrolls none") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 2950, WRAPPED_PANES)
-        addHScrollPoint(100, 3070, WRAPPED_PANES)
-        setPrograms(HSCROLL_PROGRAM)
-        // The upper pane: its bar
-        scroll(100, 2950, Seq(100))
-        assertEquals(takePosted().map(_._3).distinct, List(WRAPPED_HBAR))
-        // The lower pane: not the bar of the upper one (at the top of its thin window, not of the
-        // window searched)
-        deltaOfMove(100, 3070, 100)
-    }
-
-    test("a window with its only bar above its client area (cut off by it) scrolls none") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 3250, BAR_CUT_OFF)
-        setPrograms(HSCROLL_PROGRAM)
-        deltaOfMove(100, 3250, 100)
-    }
-
-    test("a window with one bar at its top scrolls it, none under the cursor") {
-        reset(DataID.Middle, DataID.None)
-        addHScrollPoint(100, 1900, TOP_BAR_VIEW)
-        setPrograms(HSCROLL_PROGRAM)
-        scroll(100, 1900, Seq(100))
-        val posts = takePosted()
-        assert(posts.nonEmpty)
-        posts.foreach { case (hWnd, _, bar) =>
-            assertEquals(hWnd, TOP_BAR_VIEW)
-            assertEquals(bar, TOP_HBAR)
-        }
+        deltaOfMove(100, 200, 100)
+        deltaOfMove(100, 100, 100)
     }
 
     test("the window found in the list is the one scrolled, not another found there after it") {
@@ -291,6 +149,19 @@ class HScrollSuite extends munit.FunSuite {
         assertEquals(posts.length, 5)
         val code = if (d > 0) SB_LINERIGHT else SB_LINELEFT
         posts.foreach(p => assertEquals(p._2, code))
+    }
+
+    test("a ScrollBar of no size in the window is not taken before one shown") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 100, ZEROS_VIEW)
+        setPrograms(HSCROLL_PROGRAM)
+        scroll(100, 100, Seq(100))
+        val posts = takePosted()
+        assert(posts.nonEmpty)
+        posts.foreach { case (hWnd, _, bar) =>
+            assertEquals(hWnd, ZEROS_VIEW)
+            assertEquals(bar, LIVE_BAR)
+        }
     }
 
     test("a size grip is not a horizontal scroll bar") {

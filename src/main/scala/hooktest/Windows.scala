@@ -1432,111 +1432,51 @@ object Windows {
         Host.windowRect(hWnd).exists { case (left, top, right, bottom) => left < right && top < bottom }
     }
 
-    // The scroll bar that H-Scroll Compatibility scrolls for hWnd, the window at pt (that it would
-    // send WM_MOUSEHWHEEL to), None if it has none: the window's own horizontal scroll bar
-    // (WS_HSCROLL, e.g. a tree view), or a horizontal ScrollBar control: the window itself (the
-    // cursor on it), one of its children or of theirs in the columns of pt, under it (e.g. the file
-    // list of Explorer: DirectUIHWND > CtrlNotifySink > ScrollBar; not that of another pane drawn
-    // by the window), else the only one above it, at the top of the window.
-    // Not deeper: a window around panes would find the scroll bar of another pane. Else,
-    // in each window around it up to its top-level window: a horizontal ScrollBar control in it
-    // (beside the window or one of its parents, e.g. a content area and its scroll bar in one
-    // window) under pt (pt over it, as the content it scrolls) and at the bottom of the window pt is
-    // in (not the bar of a pane under it), or its own horizontal scroll bar. Only the styles, the
-    // windows and their places are read: no message is sent (on the hook thread, to a program that
+    // The scroll bar that H-Scroll Compatibility scrolls for hWnd (the window under the cursor,
+    // that it would send WM_MOUSEHWHEEL to), None if none is certain: its own horizontal scroll bar
+    // (WS_HSCROLL, e.g. a tree view), the window itself if it is a horizontal ScrollBar control (the
+    // cursor on it), else the only horizontal ScrollBar control in its children and theirs, not out
+    // of them (e.g. the file list of Explorer: DirectUIHWND > CtrlNotifySink > ScrollBar, besides a
+    // vertical one). None if there are more (e.g. panes, each with its scroll bar: which one is the
+    // cursor's is not looked for), nor deeper (a window around panes), nor around it. Only the
+    // styles and the windows are read: no message is sent (on the hook thread, to a program that
     // may not answer).
-    private def hScrollTargetAt(pt: POINT, hWnd: HWND): Option[HScrollTarget] = {
-        def ownBar(w: HWND): Option[HScrollTarget] =
-            if ((Host.windowStyle(w) & WS_HSCROLL) != 0) Some(HScrollTarget(w, null)) else None
+    private def hScrollTargetOf(hWnd: HWND): Option[HScrollTarget] = {
         // Its parent gets the messages: none if it has none (e.g. destroyed: PostMessage to no
         // window posts to the thread itself, and succeeds), or if it is a top-level window
         def barControl(bar: HWND): Option[HScrollTarget] = {
             val parent = Host.parentWindow(bar)
             if (parent == null || Host.rootWindow(bar) == bar) None else Some(HScrollTarget(parent, bar))
         }
-        // The horizontal ScrollBars of ws in the columns of pt (not those of other panes of the
-        // window, e.g. left and right panes drawn by the window itself, each with its scroll bar):
-        // their tops and bottoms
-        def barsInColumns(ws: List[HWND]): List[(Int, Int, HWND)] =
-            ws.filter(isHScrollBar).flatMap(c => Host.windowRect(c).collect {
-                case (left, top, right, bottom) if left <= pt.x && pt.x < right => (top, bottom, c)
-            })
-        // Of them, the nearest under pt (pt over it, as the content it scrolls): that of the pane pt
-        // is in, not of one under it. All those of one depth compared (e.g. each in a window of its
-        // own).
-        def nearestBelow(bars: List[(Int, Int, HWND)]): Option[HWND] =
-            bars.collect { case (top, _, c) if pt.y < top => (top - pt.y, c) }.sortBy(_._1).headOption.map(_._2)
-        // A bar at the top of hWnd (the window searched): its top within its height of the top of
-        // hWnd's client area, either way (e.g. a margin over it, or over the border a few pixels).
-        // Not one under a pane above pt's (the pane's), nor one at the top of a window of hWnd
-        // around it only (e.g. a thin window around the bar of the pane above), nor one above the
-        // client area (cut off by it, shown still to IsWindowVisible).
-        def isAtTop(top: Int, bottom: Int): Boolean =
-            Host.clientTop(hWnd).exists(t => Math.abs(top - t) < bottom - top)
-        // In the children, else in theirs, the bar under pt; none under it in both: the bar above
-        // it if it is the only one, at the top of its window (e.g. a bar at the top of a list).
-        // Not one of more above (the bars of the panes above pt's, which has none), nor one under a
-        // pane above pt's (the pane's).
-        def inChildren(): Option[HScrollTarget] = {
-            val children = Host.childWindows(hWnd)
-            val bars = barsInColumns(children)
-            lazy val inner = barsInColumns(children.flatMap(Host.childWindows))
-            nearestBelow(bars)
-                .orElse(nearestBelow(inner))
-                .orElse((bars ++ inner).filter { case (_, bottom, _) => bottom <= pt.y } match {
-                    case List((top, bottom, c)) if isAtTop(top, bottom) => Some(c)
-                    case _ => None
+        // Not out of the windows it is in (ws, up to hWnd: hidden by them, shown still to
+        // IsWindowVisible): it overlaps their rectangles on the screen
+        def isIn(ws: List[HWND])(bar: HWND): Boolean = Host.windowRect(bar) match {
+            case Some((left, top, right, bottom)) =>
+                ws.forall(w => Host.windowRect(w).exists { case (wLeft, wTop, wRight, wBottom) =>
+                    left < wRight && wLeft < right && top < wBottom && wTop < bottom
                 })
-                .flatMap(barControl)
+            case None => false
         }
-        // In w, the horizontal ScrollBar at the bottom of inner (the window of w that the window
-        // under the cursor is in, or is), the nearest if more: under pt, its top within its height
-        // of inner's bottom, and no other pane between them: a window shown of w over the bar's
-        // columns, ending below inner and above the bar's bottom (e.g. a pane lower than its bar
-        // under inner), at least half as high as the bar (lower: a line between, e.g. a divider of
-        // 1 pixel)
-        def barBeside(w: HWND, inner: HWND): Option[HScrollTarget] = Host.windowRect(inner) match {
-            case Some((_, _, _, innerBottom)) =>
-                val children = Host.childWindows(w)
-                def isBetween(bar: HWND, barRect: (Int, Int, Int, Int))(c: HWND): Boolean = {
-                    val (barLeft, barTop, barRight, barBottom) = barRect
-                    c != bar && c != inner && Host.isWindowVisible(c) &&
-                    Host.windowRect(c).exists { case (left, top, right, bottom) =>
-                        left < barRight && barLeft < right && top < barTop && innerBottom < bottom && bottom < barBottom &&
-                        2 * (bottom - top) >= barBottom - barTop
-                    }
-                }
-                def isBarOfInner(bar: HWND, rect: (Int, Int, Int, Int)): Boolean = {
-                    val (left, top, right, bottom) = rect
-                    left <= pt.x && pt.x < right && pt.y < top && Math.abs(top - innerBottom) <= bottom - top &&
-                    !children.exists(isBetween(bar, rect))
-                }
-                children
-                    .filter(isHScrollBar)
-                    .flatMap(c => Host.windowRect(c).collect { case rect if isBarOfInner(c, rect) => (rect._2, c) })
-                    .sortBy(_._1)
-                    .headOption
-                    .flatMap { case (_, c) => barControl(c) }
-            case None => None
-        }
-        def inParents(): Option[HScrollTarget] = {
-            val root = Host.rootWindow(hWnd)
-            @scala.annotation.tailrec
-            def up(w: HWND, inner: HWND): Option[HScrollTarget] = {
-                if (w == null) None
-                else barBeside(w, inner).orElse(ownBar(w)) match {
-                    case found @ Some(_) => found
-                    case None => if (w == root) None else up(Host.parentWindow(w), w)
-                }
+        // In the children of hWnd, and in theirs if they are shown (in a child hidden, none is)
+        def onlyBarIn(): Option[HScrollTarget] = {
+            val children = Host.childWindows(hWnd)
+            def barsOf(ws: List[HWND], windows: List[HWND]): List[HWND] =
+                windows.filter(b => isHScrollBar(b) && isIn(ws)(b))
+            val inChildren =
+                children.filter(Host.isWindowVisible).flatMap(c => barsOf(List(c, hWnd), Host.childWindows(c)))
+            barsOf(List(hWnd), children) ++ inChildren match {
+                case List(bar) => barControl(bar)
+                case _ => None
             }
-            if (hWnd == root) None else up(Host.parentWindow(hWnd), hWnd)
         }
         if (hWnd == null)
             None
+        else if ((Host.windowStyle(hWnd) & WS_HSCROLL) != 0)
+            Some(HScrollTarget(hWnd, null))
         else if (isHScrollBar(hWnd))
             barControl(hWnd)
         else
-            ownBar(hWnd).orElse(inChildren()).orElse(inParents())
+            onlyBarIn()
     }
 
     // When scroll mode starts: the scroll bar of H-Scroll Compatibility at its start point if the
@@ -1549,7 +1489,7 @@ object Windows {
                 // The window found once: the one in the list is the one scrolled
                 val pt = new POINT(scrollStartPoint._1, scrollStartPoint._2)
                 val hWnd = Host.windowFromPoint(pt)
-                if (isListedWindow(ctx.hScrollPrograms, hWnd)) hScrollTargetAt(pt, hWnd) else None
+                if (isListedWindow(ctx.hScrollPrograms, hWnd)) hScrollTargetOf(hWnd) else None
             }
             else
                 None

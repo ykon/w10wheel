@@ -80,7 +80,7 @@ object Host {
         pid.getValue
     }
 
-    // The windows of H-Scroll Compatibility (Windows.hScrollTargetAt): the style of a window
+    // The windows of H-Scroll Compatibility (Windows.hScrollTargetOf): the style of a window
     // (GWL_STYLE), whether it is visible (its parents too), its class (the real one: ScrollBar for a
     // superclass of it, e.g. the HScrollBar of WinForms), its parent (GA_PARENT: the desktop for a
     // top-level window, null if none), and its children (not theirs). None sends a message to the
@@ -120,13 +120,6 @@ object Host {
     @volatile var windowRect: HWND => Option[(Int, Int, Int, Int)] = hWnd => {
         val r = new RECT
         if (u32.GetWindowRect(hWnd, r)) Some((r.left, r.top, r.right, r.bottom)) else None
-    }
-
-    // The top of the client area of a window on the screen (under its title bar, its menu and its
-    // border), None if it cannot be read
-    @volatile var clientTop: HWND => Option[Int] = hWnd => {
-        val p = new POINT(0, 0)
-        if (u32ex.ClientToScreen(hWnd, p)) Some(p.y) else None
     }
 
     // A message posted to a window (WM_HSCROLL), lParam a window's handle (0: none): false if it

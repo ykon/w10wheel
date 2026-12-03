@@ -86,104 +86,55 @@ object Harness {
     private val LIST_VBAR = 10
     val TREE_VIEW = 11
     private val NO_BAR_VIEW = 12
-    // A window (PANES) with a content area (CONTENT, over x 0 to 300) and its horizontal ScrollBar
-    // under it (CONTENT_HBAR: 0, 300 to 300, 320) side by side
+    // A window (PANES) with a content area (CONTENT) and its horizontal ScrollBar beside it
+    // (CONTENT_HBAR), not in it
     val PANES = 13
     val CONTENT = 14
     val CONTENT_HBAR = 15
-    // Two panes one above the other in a window (STACK), each with its horizontal ScrollBar under
-    // it: UPPER (y 400 to 500) and UPPER_HBAR, LOWER (520 to 620) and LOWER_HBAR (found first). And
-    // in another (STACK_NO_UPPER_BAR), the upper pane (TOP: 700 to 800) has none, the lower one
-    // (BOTTOM: 800 to 900) has BOTTOM_HBAR.
-    val STACK = 16
-    val UPPER = 17
-    val UPPER_HBAR = 18
-    val LOWER = 19
-    val LOWER_HBAR = 20
-    val STACK_NO_UPPER_BAR = 21
-    val TOP = 22
-    val BOTTOM = 23
-    val BOTTOM_HBAR = 24
-    // And one (STACK_THIN) like that, the lower pane lower than its scroll bar: TOP_OF_THIN (1000
-    // to 1100, no bar), THIN (1100 to 1114), THIN_HBAR (1114 to 1131)
-    val STACK_THIN = 25
-    val TOP_OF_THIN = 26
-    val THIN = 27
-    val THIN_HBAR = 28
-    // And one (DIVIDED) with a line of 1 pixel between a pane and its scroll bar: DIVIDED_PANE
-    // (1200 to 1300), DIVIDER (1300 to 1301), DIVIDED_HBAR (1301 to 1318)
-    val DIVIDED = 29
-    val DIVIDED_PANE = 30
-    val DIVIDER = 31
-    val DIVIDED_HBAR = 32
+    // A window (SPLIT) with two horizontal ScrollBars (LEFT_HBAR, RIGHT_HBAR: of panes it draws
+    // itself)
+    val SPLIT = 16
+    val LEFT_HBAR = 17
+    val RIGHT_HBAR = 18
+    // A window (SINKS) with two horizontal ScrollBars in its children (UPPER_SINK_HBAR in
+    // UPPER_SINK, LOWER_SINK_HBAR in LOWER_SINK)
+    val SINKS = 19
+    val UPPER_SINK = 20
+    val LOWER_SINK = 21
+    val UPPER_SINK_HBAR = 22
+    val LOWER_SINK_HBAR = 23
+    // A window (DEEP) with a horizontal ScrollBar in the child (DEEP_INNER) of its child
+    // (DEEP_OUTER): deeper than its children's children
+    val DEEP = 24
+    val DEEP_OUTER = 25
+    val DEEP_INNER = 26
+    val DEEP_HBAR = 27
     // A window (GRIP_VIEW) with a size grip (GRIP: a ScrollBar of SBS_SIZEGRIP), no horizontal
     // scroll bar
     val GRIP_VIEW = 33
     val GRIP = 34
     // A ScrollBar with no parent (ORPHAN_BAR: e.g. a top-level one, or one just destroyed)
     val ORPHAN_BAR = 35
-    // A pane (FOLDED_PANE: 1400 to 1500) and a ScrollBar folded to no height under it
-    // (FOLDED_HBAR) in a window (FOLDED)
-    val FOLDED = 36
-    val FOLDED_PANE = 37
-    val FOLDED_HBAR = 38
     // A window (ZEROS_VIEW) with two ScrollBars: one of no height (ZERO_BAR, found first), and
     // LIVE_BAR
     val ZEROS_VIEW = 39
     val ZERO_BAR = 40
     val LIVE_BAR = 41
-    // A window (SPLIT) that draws left and right panes itself (x 0 to 150, 150 to 300), each with
-    // its horizontal ScrollBar under it in the window (LEFT_HBAR, found first, and RIGHT_HBAR)
-    val SPLIT = 42
-    val LEFT_HBAR = 43
-    val RIGHT_HBAR = 44
     // A window of another program (not HSCROLL_PROGRAM) with its own horizontal scroll bar
     val OTHER_TREE = 45
-    // A window (SINKS) whose upper and lower panes (y 1500 to 1600, 1620 to 1720) have each their
-    // horizontal ScrollBar under them in a child window of their own: UPPER_SINK_HBAR (1600 to 1620)
-    // in UPPER_SINK, LOWER_SINK_HBAR (1720 to 1740) in LOWER_SINK (found first)
-    val SINKS = 46
-    val UPPER_SINK = 47
-    val LOWER_SINK = 48
-    val UPPER_SINK_HBAR = 49
-    val LOWER_SINK_HBAR = 50
-    // A window (TOP_BAR_VIEW) with one horizontal ScrollBar at its top (TOP_HBAR: 1800 to 1820)
-    val TOP_BAR_VIEW = 51
-    val TOP_HBAR = 52
-    // A window (MIXED) whose upper pane (1900 to 2000) has its ScrollBar in it (MIXED_UPPER_HBAR: 2000
-    // to 2020), and its lower pane (2020 to 2120) in a child window (MIXED_SINK: MIXED_LOWER_HBAR,
-    // 2120 to 2140)
-    val MIXED = 53
-    val MIXED_UPPER_HBAR = 54
-    val MIXED_SINK = 55
-    val MIXED_LOWER_HBAR = 56
-    // A window (ROWS) that draws three rows itself, the two upper ones with their ScrollBars under
-    // them (ROW1_HBAR: 2300 to 2320, ROW2_HBAR: 2420 to 2440), the lowest one (2440 to 2540) none
-    val ROWS = 57
-    val ROW1_HBAR = 58
-    val ROW2_HBAR = 59
-    // A window (UPPER_ONLY: its client area from 2600) that draws an upper pane (2600 to 2700) with
-    // its ScrollBar under it (UPPER_ONLY_HBAR: 2700 to 2720) and a lower pane (2720 to 2820) with none
-    val UPPER_ONLY = 60
-    val UPPER_ONLY_HBAR = 61
-    // The same, with the ScrollBar of the upper pane (WRAPPED_HBAR: 3000 to 3020) in a thin child
-    // window around it (BAR_WRAPPER: its client area from 3000) of the window (WRAPPED_PANES: its
-    // client area from 2900)
-    val WRAPPED_PANES = 62
-    val BAR_WRAPPER = 63
-    val WRAPPED_HBAR = 64
-    // A window (BAR_CUT_OFF: its client area from 3200) with its ScrollBar above its client area
-    // (CUT_OFF_HBAR: 3100 to 3120, e.g. scrolled out of it), not under the cursor
-    val BAR_CUT_OFF = 65
-    val CUT_OFF_HBAR = 66
-    private val hScrollWindows = (LIST_VIEW to RIGHT_HBAR).toSet ++ (SINKS to CUT_OFF_HBAR)
+    // A window (OUT_VIEW) with a horizontal ScrollBar (OUT_HBAR) in a child (OUT_SINK) out of it
+    // (hidden by it, shown still to IsWindowVisible)
+    val OUT_VIEW = 46
+    val OUT_SINK = 47
+    val OUT_HBAR = 48
+    private val hScrollWindows =
+        Set(LIST_VIEW, LIST_SINK, LIST_HBAR, LIST_VSINK, LIST_VBAR, TREE_VIEW, NO_BAR_VIEW, PANES, CONTENT, CONTENT_HBAR,
+            SPLIT, LEFT_HBAR, RIGHT_HBAR, SINKS, UPPER_SINK, LOWER_SINK, UPPER_SINK_HBAR, LOWER_SINK_HBAR,
+            DEEP, DEEP_OUTER, DEEP_INNER, DEEP_HBAR, GRIP_VIEW, GRIP, ORPHAN_BAR, ZEROS_VIEW, ZERO_BAR, LIVE_BAR,
+            OUT_VIEW, OUT_SINK, OUT_HBAR)
     private val scrollBars =
-        Set(LIST_HBAR, LIST_VBAR, CONTENT_HBAR, UPPER_HBAR, LOWER_HBAR, BOTTOM_HBAR, THIN_HBAR, DIVIDED_HBAR, GRIP,
-            ORPHAN_BAR, FOLDED_HBAR, ZERO_BAR, LIVE_BAR, LEFT_HBAR, RIGHT_HBAR, UPPER_SINK_HBAR, LOWER_SINK_HBAR,
-            TOP_HBAR, MIXED_UPPER_HBAR, MIXED_LOWER_HBAR, ROW1_HBAR, ROW2_HBAR, UPPER_ONLY_HBAR, WRAPPED_HBAR, CUT_OFF_HBAR)
-    // The tops of the client areas (TOP_BAR_VIEW: its bar at its top)
-    private val clientTops: Map[Int, Int] = Map(TOP_BAR_VIEW -> 1800, UPPER_ONLY -> 2600, WRAPPED_PANES -> 2900, BAR_WRAPPER -> 3000,
-        BAR_CUT_OFF -> 3200)
+        Set(LIST_HBAR, LIST_VBAR, CONTENT_HBAR, LEFT_HBAR, RIGHT_HBAR, UPPER_SINK_HBAR, LOWER_SINK_HBAR, DEEP_HBAR, GRIP,
+            ORPHAN_BAR, ZERO_BAR, LIVE_BAR, OUT_HBAR)
     private val windowStyles: Map[Int, Long] =
         Map(LIST_VBAR -> SBS_VERT.toLong, TREE_VIEW -> WinUser.WS_HSCROLL.toLong, GRIP -> SBS_SIZEGRIP.toLong,
             OTHER_TREE -> WinUser.WS_HSCROLL.toLong)
@@ -191,39 +142,25 @@ object Harness {
     private val windowParents: Seq[(Int, Int)] = Seq(
         LIST_SINK -> LIST_VIEW, LIST_HBAR -> LIST_SINK, LIST_VSINK -> LIST_VIEW, LIST_VBAR -> LIST_VSINK,
         CONTENT -> PANES, CONTENT_HBAR -> PANES,
-        LOWER_HBAR -> STACK, UPPER -> STACK, UPPER_HBAR -> STACK, LOWER -> STACK,
-        BOTTOM_HBAR -> STACK_NO_UPPER_BAR, TOP -> STACK_NO_UPPER_BAR, BOTTOM -> STACK_NO_UPPER_BAR,
-        THIN_HBAR -> STACK_THIN, TOP_OF_THIN -> STACK_THIN, THIN -> STACK_THIN,
-        DIVIDED_HBAR -> DIVIDED, DIVIDER -> DIVIDED, DIVIDED_PANE -> DIVIDED,
-        GRIP -> GRIP_VIEW, FOLDED_PANE -> FOLDED, FOLDED_HBAR -> FOLDED,
-        ZERO_BAR -> ZEROS_VIEW, LIVE_BAR -> ZEROS_VIEW,
         LEFT_HBAR -> SPLIT, RIGHT_HBAR -> SPLIT,
-        LOWER_SINK -> SINKS, UPPER_SINK -> SINKS, UPPER_SINK_HBAR -> UPPER_SINK, LOWER_SINK_HBAR -> LOWER_SINK,
-        TOP_HBAR -> TOP_BAR_VIEW,
-        MIXED_UPPER_HBAR -> MIXED, MIXED_SINK -> MIXED, MIXED_LOWER_HBAR -> MIXED_SINK,
-        ROW1_HBAR -> ROWS, ROW2_HBAR -> ROWS,
-        UPPER_ONLY_HBAR -> UPPER_ONLY,
-        BAR_WRAPPER -> WRAPPED_PANES, WRAPPED_HBAR -> BAR_WRAPPER,
-        CUT_OFF_HBAR -> BAR_CUT_OFF)
+        UPPER_SINK -> SINKS, LOWER_SINK -> SINKS, UPPER_SINK_HBAR -> UPPER_SINK, LOWER_SINK_HBAR -> LOWER_SINK,
+        DEEP_OUTER -> DEEP, DEEP_INNER -> DEEP_OUTER, DEEP_HBAR -> DEEP_INNER,
+        GRIP -> GRIP_VIEW,
+        ZERO_BAR -> ZEROS_VIEW, LIVE_BAR -> ZEROS_VIEW,
+        OUT_SINK -> OUT_VIEW, OUT_HBAR -> OUT_SINK)
     private val parentOf = windowParents.toMap
+    // The rectangles of the windows (a scroll bar of no height: ZERO_BAR; one out of its parent:
+    // OUT_HBAR)
     private val windowRects: Map[Int, (Int, Int, Int, Int)] = Map(
-        CONTENT -> (0, 100, 300, 300), CONTENT_HBAR -> (0, 300, 300, 320),
-        UPPER -> (0, 400, 300, 500), UPPER_HBAR -> (0, 500, 300, 520),
-        LOWER -> (0, 520, 300, 620), LOWER_HBAR -> (0, 620, 300, 640),
-        TOP -> (0, 700, 300, 800), BOTTOM -> (0, 800, 300, 900), BOTTOM_HBAR -> (0, 900, 300, 920),
-        TOP_OF_THIN -> (0, 1000, 300, 1100), THIN -> (0, 1100, 300, 1114), THIN_HBAR -> (0, 1114, 300, 1131),
-        DIVIDED_PANE -> (0, 1200, 300, 1300), DIVIDER -> (0, 1300, 300, 1301), DIVIDED_HBAR -> (0, 1301, 300, 1318),
-        FOLDED_PANE -> (0, 1400, 300, 1500), FOLDED_HBAR -> (0, 1500, 300, 1500),
-        LIST_HBAR -> (0, 180, 300, 200), ORPHAN_BAR -> (0, 90, 300, 110),
-        ZERO_BAR -> (0, 200, 300, 200), LIVE_BAR -> (0, 180, 300, 200),
-        LEFT_HBAR -> (0, 300, 150, 320), RIGHT_HBAR -> (150, 300, 300, 320),
+        LIST_VIEW -> (0, 0, 300, 200), LIST_SINK -> (0, 180, 300, 200), LIST_HBAR -> (0, 180, 300, 200),
+        CONTENT_HBAR -> (0, 300, 300, 320),
+        SPLIT -> (0, 100, 300, 320), LEFT_HBAR -> (0, 300, 150, 320), RIGHT_HBAR -> (150, 300, 300, 320),
+        SINKS -> (0, 1500, 300, 1740), UPPER_SINK -> (0, 1600, 300, 1620), LOWER_SINK -> (0, 1720, 300, 1740),
         UPPER_SINK_HBAR -> (0, 1600, 300, 1620), LOWER_SINK_HBAR -> (0, 1720, 300, 1740),
-        TOP_HBAR -> (0, 1800, 300, 1820),
-        MIXED_UPPER_HBAR -> (0, 2000, 300, 2020), MIXED_LOWER_HBAR -> (0, 2120, 300, 2140),
-        ROW1_HBAR -> (0, 2300, 300, 2320), ROW2_HBAR -> (0, 2420, 300, 2440),
-        UPPER_ONLY_HBAR -> (0, 2700, 300, 2720),
-        BAR_WRAPPER -> (0, 3000, 300, 3020), WRAPPED_HBAR -> (0, 3000, 300, 3020),
-        CUT_OFF_HBAR -> (0, 3100, 300, 3120))
+        DEEP_HBAR -> (0, 180, 300, 200),
+        ORPHAN_BAR -> (0, 90, 300, 110),
+        ZEROS_VIEW -> (0, 0, 300, 200), ZERO_BAR -> (0, 200, 300, 200), LIVE_BAR -> (0, 180, 300, 200),
+        OUT_VIEW -> (0, 1900, 300, 2100), OUT_SINK -> (0, 1900, 300, 2000), OUT_HBAR -> (0, 2050, 300, 2070))
 
     // The messages posted (WM_HSCROLL): the window, the request and the scroll bar (0: none)
     private val posted = new ConcurrentLinkedQueue[(Int, Int, Int)]()
@@ -331,7 +268,6 @@ object Harness {
         Host.isWindowVisible = _ => true
         Host.className = hWnd => if (scrollBars.contains(handleOf(hWnd))) "ScrollBar" else ""
         Host.windowRect = hWnd => windowRects.get(handleOf(hWnd))
-        Host.clientTop = hWnd => clientTops.get(handleOf(hWnd))
         Host.parentWindow = hWnd => parentOf.get(handleOf(hWnd)).map(windowOf).orNull
         Host.childWindows = hWnd => {
             val h = handleOf(hWnd)
