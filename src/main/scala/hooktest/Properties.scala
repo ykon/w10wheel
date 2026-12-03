@@ -445,37 +445,47 @@ object Properties {
         Files.delete(getPath(name))
     }
 
-    // The excluded programs of the properties of name are in a file of their own, beside theirs (as
-    // W10Wheel.NET keeps them): .W10Wheel.exclusions (Default), .W10Wheel.<name>.exclusions. Not a
-    // key of the properties: a path can have "#", which starts a comment there. Not a .txt file,
-    // which could be edited by mistake.
-    private val EXCLUSIONS_EXT = "exclusions"
+    // The lists of programs of the properties of name (the excluded programs) are in files of their
+    // own, beside theirs (as W10Wheel.NET keeps them), one of each extension: .W10Wheel.<ext>
+    // (Default), .W10Wheel.<name>.<ext>. Not keys of the properties: a path can have "#", which
+    // starts a comment there. Not .txt files, which could be edited by mistake.
+    val EXCLUSIONS_EXT = "exclusions"
 
-    def getExclusionsPath(name: String): Path = {
+    def getListPath(ext: String, name: String): Path = {
         if (name == DEFAULT_DEF)
-            Paths.get(USER_DIR, s"$PROP_NAME.$EXCLUSIONS_EXT")
+            Paths.get(USER_DIR, s"$PROP_NAME.$ext")
         else
-            Paths.get(USER_DIR, s"$PROP_NAME.$name.$EXCLUSIONS_EXT")
+            Paths.get(USER_DIR, s"$PROP_NAME.$name.$ext")
     }
 
+    def getExclusionsPath(name: String): Path = getListPath(EXCLUSIONS_EXT, name)
+
+    // The same entries as the defaults (a path without case, as the lists look them up)
+    private def isDefaultList(defaults: Array[String], entries: Array[String]): Boolean =
+        entries.length == defaults.length && entries.zip(defaults).forall { case (e, d) => e.equalsIgnoreCase(d) }
+
     // A path on each line (no comments), the spaces at the ends and the empty lines ignored (UTF-8,
-    // a BOM skipped). Not found: none. Another error (e.g. locked) is thrown.
-    def readExclusions(path: Path): Array[String] = {
+    // a BOM skipped). Not found: the defaults of the list (an empty file: none). Another error (e.g.
+    // locked) is thrown.
+    def readList(path: Path, defaults: Array[String]): Array[String] = {
         try {
             TextFile.read(path).lines.map(_.strip).filter(_.nonEmpty).toArray
         }
         catch {
-            case _: NoSuchFileException => Array.empty[String]
+            case _: NoSuchFileException => defaults
         }
     }
 
     // Written whole (as the properties: a write that fails leaves the file as it was), or deleted
-    // when there is none (not found: the default, none). A symbolic link is emptied instead: it
-    // stays a link, as the write keeps it (the file it points to is written).
-    def writeExclusions(path: Path, paths: Array[String]): Unit = {
-        if (paths.isEmpty && !Files.isSymbolicLink(path))
+    // when they are the defaults of the list (not found: the defaults; none for the excluded
+    // programs). A symbolic link is written instead: it stays a link, as the write keeps it (the
+    // file it points to is written).
+    def writeList(path: Path, defaults: Array[String], paths: Array[String]): Unit = {
+        if (isDefaultList(defaults, paths) && !Files.isSymbolicLink(path))
             Files.deleteIfExists(path)
         else
             TextFile.write(path, TextFile(paths.toList, System.lineSeparator, false))
     }
+
+    def writeExclusions(path: Path, paths: Array[String]): Unit = writeList(path, Array.empty, paths)
 }

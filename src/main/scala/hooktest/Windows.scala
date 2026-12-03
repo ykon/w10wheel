@@ -1302,27 +1302,27 @@ object Windows {
         res
     }
 
-    // The program of a process excluded: by its path, or by its app (a packaged program, or the
-    // CoreWindow of a UWP app), each looked up only if one of its kind is excluded
-    private def isExcludedProcess(processId: Int): Boolean =
-        (ctx.hasExcludedPaths && Host.fullPathOfProcess(processId).exists(ctx.isExcludedProgram)) ||
-        (ctx.hasExcludedApps && Host.appIdOfProcess(processId).exists(ctx.isExcludedApp))
+    // The program of a process in a list (Context.ProgramList): by its path, or by its app (a
+    // packaged program, or the CoreWindow of a UWP app), each looked up only if one of its kind is
+    // in the list
+    private def isListedProcess(list: Context.ProgramList, processId: Int): Boolean =
+        (list.hasPaths && Host.fullPathOfProcess(processId).exists(list.containsPath)) ||
+        (list.hasApps && Host.appIdOfProcess(processId).exists(list.containsApp))
 
-    // A frame of a UWP app (of ApplicationFrameHost.exe) whose app is excluded
-    private def isExcludedFrame(hWnd: HWND): Boolean =
-        ctx.hasExcludedApps && Host.appIdOfFrame(hWnd).exists(ctx.isExcludedApp)
+    // A frame of a UWP app (of ApplicationFrameHost.exe) whose app is in a list
+    private def isListedFrame(list: Context.ProgramList, hWnd: HWND): Boolean =
+        list.hasApps && Host.appIdOfFrame(hWnd).exists(list.containsApp)
 
     // Whether the window at pt (of the hook: physical coordinates, as WindowFromPoint takes them,
-    // the JVM being per-monitor DPI aware) is of an excluded program (Context.isExcludedProgram, or
-    // Context.isExcludedApp), the one the input goes to. The program of its top-level window too,
-    // if it is another: a child window can be of another process, e.g. the content of WebView2
-    // (msedgewebview2.exe) in the window of an app. A UWP app: the window found is often of
-    // ApplicationFrameHost.exe (its frame, the top-level window), not of the app: the app of the
-    // frame (Host.appIdOfFrame) is looked up then. It runs in the hook, at a down of a trigger
-    // only: with no program excluded (the default), nothing is looked up; with no app excluded,
-    // only the paths.
-    def isExcludedWindowAt(pt: POINT): Boolean = {
-        if (!ctx.hasExcludedPrograms)
+    // the JVM being per-monitor DPI aware) is of a program in a list (e.g. Context.exclusions), the
+    // one the input goes to. The program of its top-level window too, if it is another: a child
+    // window can be of another process, e.g. the content of WebView2 (msedgewebview2.exe) in the
+    // window of an app. A UWP app: the window found is often of ApplicationFrameHost.exe (its frame,
+    // the top-level window), not of the app: the app of the frame (Host.appIdOfFrame) is looked up
+    // then. It runs in the hook (e.g. at a down of a trigger only): with an empty list (e.g. no
+    // program excluded, the default), nothing is looked up; with no app in it, only the paths.
+    private def isListedWindowAt(list: Context.ProgramList, pt: POINT): Boolean = {
+        if (!list.hasAny)
             false
         else {
             val hWnd = Host.windowFromPoint(pt)
@@ -1330,21 +1330,25 @@ object Windows {
                 false
             else {
                 val pid = Host.processIdOfWindow(hWnd)
-                if (pid != 0 && isExcludedProcess(pid))
+                if (pid != 0 && isListedProcess(list, pid))
                     true
                 else {
                     val found = Host.rootWindow(hWnd)
                     val root = if (found == null) hWnd else found
                     val rootPid = if (root == hWnd) pid else Host.processIdOfWindow(root)
-                    (rootPid != pid && rootPid != 0 && isExcludedProcess(rootPid)) || isExcludedFrame(root)
+                    (rootPid != pid && rootPid != 0 && isListedProcess(list, rootPid)) || isListedFrame(list, root)
                 }
             }
         }
     }
 
+    // The window at pt is of an excluded program (Context.exclusions)
+    def isExcludedWindowAt(pt: POINT): Boolean =
+        isListedWindowAt(ctx.exclusions, pt)
+
     // For the keyboard trigger: the window under the cursor, where it scrolls
     def isExcludedWindowAtCursor: Boolean = {
-        if (!ctx.hasExcludedPrograms)
+        if (!ctx.exclusions.hasAny)
             false
         else {
             val pt = new POINT

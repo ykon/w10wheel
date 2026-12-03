@@ -99,19 +99,49 @@ object Context {
     def isPaused = Pause.mode
     def setPaused(b: Boolean) = Pause.mode = b
 
-    // The programs in whose windows the triggers do nothing (in a file of their own, see
-    // applyExclusions): their entries (Apps: the full paths of their .exe, and the apps by their
-    // AUMID) in the order they were added (as the settings dialog shows them), and the paths and
-    // the AUMIDs looked up without case (as the file system and Windows compare them). All replaced
-    // as a whole, never changed: the hooks read the lookup as it is when they read it.
-    private object Exclusion {
-        final case class Lookup(paths: Set[String], apps: Set[String])
+    // A list of programs (e.g. those in whose windows the triggers do nothing), each in a file of
+    // its own (see ProgramListFile): their entries (Apps: the full paths of their .exe, and the apps
+    // by their AUMID) in the order they were added (as the settings dialog shows them), and the
+    // paths and the AUMIDs looked up without case (as the file system and Windows compare them).
+    // All replaced as a whole, never changed: the hooks read the lookup as it is when they read it.
+    // Set on the hook thread, which looks them up (onHook).
+    final class ProgramList(name: String) {
+        import ProgramList._
 
         @volatile private var __programs = Vector.empty[String]
         @volatile private var __lookup = Lookup(Set.empty, Set.empty)
 
-        def programs = __programs
-        def lookup = __lookup
+        def programs: Vector[String] = __programs
+
+        private[Context] def setPrograms(entries: Seq[String]): Unit = {
+            logger.debug(s"set $name: $entries")
+            val keys = scala.collection.mutable.LinkedHashMap.empty[String, String]
+            entries.map(normalize).filter(_.nonEmpty).foreach(e => keys.getOrElseUpdate(keyOf(e), e))
+            val programs = keys.values.toVector
+            __programs = programs
+            __lookup = Lookup(programs.filter(Apps.appIdOfEntry(_).isEmpty).map(keyOf).toSet,
+                              programs.flatMap(Apps.appIdOfEntry).map(keyOf).toSet)
+        }
+
+        // None (e.g. no program excluded, the default): nothing is looked up
+        def hasAny: Boolean = {
+            val l = __lookup
+            l.paths.nonEmpty || l.apps.nonEmpty
+        }
+
+        // No path (only apps): the paths of the windows are not looked up
+        def hasPaths: Boolean = __lookup.paths.nonEmpty
+
+        def containsPath(path: String): Boolean = __lookup.paths.contains(keyOf(path))
+
+        // No app: the AUMIDs of the windows are not looked up (only the paths)
+        def hasApps: Boolean = __lookup.apps.nonEmpty
+
+        def containsApp(appId: String): Boolean = __lookup.apps.contains(keyOf(appId))
+    }
+
+    object ProgramList {
+        private final case class Lookup(paths: Set[String], apps: Set[String])
 
         // The upper case of the chars as Windows gives it (RtlUpcaseUnicodeChar), asked once for
         // each char not ASCII (0: not asked yet). Read and written by the hook thread and the
@@ -154,42 +184,15 @@ object Context {
                 }
             }
         }
-
-        def setPrograms(entries: Seq[String]): Unit = {
-            val keys = scala.collection.mutable.LinkedHashMap.empty[String, String]
-            entries.map(normalize).filter(_.nonEmpty).foreach(e => keys.getOrElseUpdate(keyOf(e), e))
-            val programs = keys.values.toVector
-            __programs = programs
-            __lookup = Lookup(programs.filter(Apps.appIdOfEntry(_).isEmpty).map(keyOf).toSet,
-                              programs.flatMap(Apps.appIdOfEntry).map(keyOf).toSet)
-        }
     }
 
-    def getExcludedPrograms: Vector[String] = Exclusion.programs
+    // The programs in whose windows the triggers do nothing
+    val exclusions = new ProgramList("exclusions")
 
-    private def setExcludedPrograms(entries: Seq[String]): Unit = {
-        logger.debug(s"setExcludedPrograms: $entries")
-        Exclusion.setPrograms(entries)
-    }
+    def getExcludedPrograms: Vector[String] = exclusions.programs
 
-    // No program excluded (the default): nothing is looked up, the triggers work as before
-    def hasExcludedPrograms: Boolean = {
-        val l = Exclusion.lookup
-        l.paths.nonEmpty || l.apps.nonEmpty
-    }
-
-    // No path excluded (only apps): the paths of the windows are not looked up
-    def hasExcludedPaths: Boolean = Exclusion.lookup.paths.nonEmpty
-
-    def isExcludedProgram(path: String): Boolean = Exclusion.lookup.paths.contains(Exclusion.keyOf(path))
-
-    // No app excluded: the AUMIDs of the windows are not looked up (only the paths)
-    def hasExcludedApps: Boolean = Exclusion.lookup.apps.nonEmpty
-
-    def isExcludedApp(appId: String): Boolean = Exclusion.lookup.apps.contains(Exclusion.keyOf(appId))
-
-    // Two entries of the same program, as the list compares them (the settings dialog)
-    private def isSameProgram(a: String, b: String): Boolean = Exclusion.keyOf(a) == Exclusion.keyOf(b)
+    // Two entries of the same program, as the lists compare them (the settings dialog)
+    private def isSameProgram(a: String, b: String): Boolean = ProgramList.keyOf(a) == ProgramList.keyOf(b)
 
     def setSelectedProperties(name: String) =
         selectedProperties = name
@@ -907,11 +910,11 @@ object Context {
     private def onHook[T](f: => T): T =
         HookThread.call(f)
 
-    // The properties of name, read in p, selected and applied on the hook thread (their excluded
+    // The properties of name, read in p, selected and applied on the hook thread (their lists of
     // programs read here first, as p)
     private def loadRead(name: String, p: Properties.SProperties): Unit = {
-        val exclusions = readExclusions(name)
-        onHook(selectProperties(name, p, exclusions))
+        val lists = readLists(name)
+        onHook(selectProperties(name, p, lists))
     }
 
     // Reload from the settings dialog (the file read on the Swing thread, see onHook): false if it
@@ -972,18 +975,21 @@ object Context {
                                 case _: java.nio.file.FileAlreadyExistsException =>
                                     throw new java.io.IOException(s"${convLang("Properties of this name already exist")}: $name")
                             }
-                        val exclusions = getExcludedPrograms.toArray
+                        val lists = programListFiles.map(_.list.programs.toArray)
                         try {
-                            // The excluded programs running too (none: the file of earlier
+                            // The lists of programs running too (the defaults: the file of earlier
                             // properties of this name, deleted outside W10Wheel, is deleted)
-                            Properties.writeExclusions(Properties.getExclusionsPath(name), exclusions)
+                            programListFiles.zip(lists).foreach { case (f, l) =>
+                                Properties.writeList(f.path(name), f.defaults.toArray, l)
+                            }
                         }
                         catch {
                             case e: Exception =>
-                                // Not left half made (e.g. their excluded programs could not be
-                                // written): the properties file made by this Add is deleted (that
-                                // file, held since: nothing else can be at its path), they can be
-                                // added again
+                                // Not left half made (e.g. a list could not be written): the
+                                // properties file made by this Add is deleted (that file, held
+                                // since: nothing else can be at its path), they can be added again.
+                                // A list written is left: it is replaced if properties of this name
+                                // are added again.
                                 newFile.discard()
                                 throw e
                         }
@@ -995,7 +1001,7 @@ object Context {
                         // the file (e.g. the custom table) applied
                         val p = new Properties.SProperties
                         p.loadLines(text.lines)
-                        onHook(selectProperties(name, p, Right(exclusions)))
+                        onHook(selectProperties(name, p, lists.map(Right(_))))
                         None
                     }
                     catch {
@@ -1020,10 +1026,12 @@ object Context {
                     case Right(p) =>
                         try {
                             Properties.delete(name)
-                            // Not an error if it cannot be: a list left without its properties is
+                            // Not an error if one cannot be: a list left without its properties is
                             // replaced if properties of this name are added again (addProperties)
-                            try java.nio.file.Files.deleteIfExists(Properties.getExclusionsPath(name))
-                            catch { case e: Exception => logger.warn(s"delete exclusions: $e") }
+                            programListFiles.foreach { f =>
+                                try java.nio.file.Files.deleteIfExists(f.path(name))
+                                catch { case e: Exception => logger.warn(s"delete ${f.ext}: $e") }
+                            }
                             loadRead(DEFAULT_DEF, p)
                             None
                         }
@@ -1038,36 +1046,42 @@ object Context {
 
     // The settings of the selected properties back to their default values (defaultProp), except the
     // language: written into prop (the keys that are not settings stay, e.g. the custom accel table),
-    // applied as a load does, and stored. No program is excluded any more.
+    // applied as a load does, and stored. The lists of programs back to their defaults too.
+    private def resetToDefaults(): Unit = {
+        onHook {
+            // prop has the values of the last load: the current settings first, or the language
+            // changed since would be set back
+            setSettings(prop)
+            val keys = Seq(DataID.firstTrigger, DataID.accelMultiplier, DataID.processPriority,
+                           DataID.targetVKCode, DataID.vhAdjusterMethod) ++ BooleanNames ++ NumberNames
+            keys.foreach(k => prop.setProperty(k, defaultProp.getProperty(k)))
+
+            try {
+                applyProperties()
+            }
+            catch {
+                case e: Exception => logger.warn(s"reset: $e")
+            }
+            // All the settings written (not only those changed in W10Wheel: one edited in the file
+            // and not reloaded would stay), the other lines of the file kept
+            storedSettings = new Properties.SProperties
+            // The lists of programs back to their defaults (no program excluded): their files
+            // deleted, also if a list was as its defaults (the file may have been made since it was
+            // read)
+            programListFiles.foreach { f =>
+                f.list.setPrograms(f.defaults)
+                f.rewrite = true
+            }
+        }
+        storeProperties
+        refreshSettingsDialog()
+    }
+
     private def resetSettings(owner: java.awt.Window): Unit = {
         val text = s"${convLang("The language is kept.")}\n${convLang("Properties")}: ${shownPropertiesName(selectedProperties)}"
         if (Dialog.confirm(owner, convLang("Reset all the settings to their defaults?"), text,
-                           convLang("Reset to defaults"))) {
-            onHook {
-                // prop has the values of the last load: the current settings first, or the language
-                // changed since would be set back
-                setSettings(prop)
-                val keys = Seq(DataID.firstTrigger, DataID.accelMultiplier, DataID.processPriority,
-                               DataID.targetVKCode, DataID.vhAdjusterMethod) ++ BooleanNames ++ NumberNames
-                keys.foreach(k => prop.setProperty(k, defaultProp.getProperty(k)))
-
-                try {
-                    applyProperties()
-                }
-                catch {
-                    case e: Exception => logger.warn(s"reset: $e")
-                }
-                // All the settings written (not only those changed in W10Wheel: one edited in the
-                // file and not reloaded would stay), the other lines of the file kept
-                storedSettings = new Properties.SProperties
-                // No program excluded, the default: their file deleted, also if the list was empty
-                // (the file may have been made since it was read)
-                setExcludedPrograms(Seq.empty)
-                exclusionsRewrite = true
-            }
-            storeProperties
-            refreshSettingsDialog()
-        }
+                           convLang("Reset to defaults")))
+            resetToDefaults()
     }
 
     // At startup, before the lock and the load (W10Wheel.main): the file of the selected properties
@@ -1435,7 +1449,7 @@ object Context {
         vhAdjuster.addNote("Used when Horizontal Scroll is enabled")
 
         val excluded = dialog.addPage("Excluded Programs")
-        excluded.addList(() => getExcludedPrograms, items => onHook(setExcludedPrograms(items)),
+        excluded.addList(() => exclusions.programs, items => onHook(exclusions.setPrograms(items)),
                          Seq("Add from Window..." -> (() => askExcludedWindows(owner)),
                              "Browse..." -> (() => askExcludedPrograms(owner))),
                          "Remove", isSameProgram, item => Apps.withCom(Apps.describeEntry(item)),
@@ -1779,17 +1793,17 @@ object Context {
     private def hasUnstoredSettings: Boolean =
         changedSettings(currentSettings).nonEmpty
 
-    // The settings, or the excluded programs
+    // The settings, or the lists of programs
     private def hasUnstoredChanges: Boolean =
-        hasUnstoredSettings || exclusionsUnstored
+        hasUnstoredSettings || listsUnstored
 
     // Why the changes left are not stored: of the settings first if some are left
-    // (settingsUnstored), else of the excluded programs (an error of the properties file may be
+    // (settingsUnstored), else of the lists of programs (an error of the properties file may be
     // older, e.g. a Reload that failed). The store's error of a file, else its load's.
     private def unstoredReason(settingsUnstored: Boolean): Option[Throwable] = {
         val ofSettings = propertiesFile.unstoredReason
-        val ofExclusions = exclusionsFile.unstoredReason
-        if (settingsUnstored) ofSettings.orElse(ofExclusions) else ofExclusions.orElse(ofSettings)
+        val ofLists = listFilesUnstoredFirst.iterator.flatMap(_.file.unstoredReason).nextOption()
+        if (settingsUnstored) ofSettings.orElse(ofLists) else ofLists.orElse(ofSettings)
     }
 
     // unstoredReason as a line, empty if not known
@@ -1800,17 +1814,16 @@ object Context {
     // are stored: the properties could not be read (Reload again), or written (e.g. a read-only
     // file: tried again at the next change). None if all is stored.
     private def storeStatus: Option[String] = {
+        val ofLists = listFilesUnstoredFirst.iterator.flatMap(listStatus).nextOption()
         if (!propertiesFile.loaded)
             Some("The properties file could not be read: changes are not saved")
         // Before a Reload that failed: the changes made after it are not stored
         else if (propertiesFile.storeError.isDefined)
             Some("The changes could not be saved to the properties file")
-        // The file of the excluded programs: also seen from the other pages (e.g. Reset to
+        // The files of the lists of programs: also seen from the other pages (e.g. Reset to
         // defaults). Before a Reload that failed too: their changes are not stored.
-        else if (!exclusionsFile.loaded)
-            Some("The exclusions file could not be read: changes are not saved")
-        else if (exclusionsFile.storeError.isDefined)
-            Some("The changes could not be saved to the exclusions file")
+        else if (ofLists.isDefined)
+            ofLists
         else if (propertiesFile.loadError.isDefined)
             // Reload: the settings are those before, still stored
             Some("The properties file could not be read")
@@ -1818,89 +1831,117 @@ object Context {
             None
     }
 
-    // The excluded programs, in a file of their own (Properties.getExclusionsPath), as they were read
-    // from it, or last stored: written when they differ (storeExclusions). If the file could not be
-    // read (not loaded, e.g. locked by another program): none (kept at a Reload, see
-    // applyExclusions), and their changes are not stored (they would replace the file), which the
-    // settings dialog tells. Under the lock of the stores (storeLock), as the settings.
-    private val exclusionsFile = new FileState
-    @volatile private var storedExclusions = Vector.empty[String]
-    // Set by Reset to defaults: the file is written (deleted) even if the list is as it was read, as
-    // the properties file is: it may have been edited or made outside W10Wheel since. Reset when it
-    // has been, or when other properties are loaded.
-    @volatile private var exclusionsRewrite = false
+    // A list of programs of the properties (ProgramList), in a file of its own (Properties.getListPath
+    // with ext), as it was read from it, or last stored: written when they differ (storeList). Its
+    // file not found: the defaults. If the file could not be read (not loaded, e.g. locked by
+    // another program): none (kept at a Reload, see applyList), and its changes are not stored
+    // (they would replace the file), which the settings dialog tells (notRead, notSaved). Under the
+    // lock of the stores (storeLock), as the settings.
+    private final class ProgramListFile(val list: ProgramList, val ext: String, val defaults: Vector[String],
+                                        val notRead: String, val notSaved: String) {
+        val file = new FileState
+        @volatile var stored = Vector.empty[String]
+        // Set by Reset to defaults: the file is written (deleted) even if the list is as it was
+        // read, as the properties file is: it may have been edited or made outside W10Wheel since.
+        // Reset when it has been, or when other properties are loaded.
+        @volatile var rewrite = false
+        // The properties whose list runs (applyList), None before the first load
+        @volatile var name: Option[String] = None
 
-    // The properties whose excluded programs run (applyExclusions), None before the first load
-    @volatile private var exclusionsName: Option[String] = None
+        def path(name: String): java.nio.file.Path = Properties.getListPath(ext, name)
 
-    // The excluded programs of the properties name read (on the thread that reads their properties
-    // file, see onHook): why if they cannot be
-    private def readExclusions(name: String): Either[Throwable, Array[String]] = {
-        try {
-            Right(Properties.readExclusions(Properties.getExclusionsPath(name)))
-        }
-        catch {
-            case e: Exception =>
-                logger.warn(s"Cannot read the exclusions of $name: $e")
-                Left(e)
-        }
+        // Its changes are not stored yet (or could not be)
+        def unstored: Boolean = rewrite || list.programs != stored
     }
 
-    // With the properties of name (selectProperties: they are loaded), read (readExclusions). If the
-    // file could not be read (e.g. being written by an editor, or scanned), at a Reload (the same
-    // properties): the list running is kept, as Reload keeps the settings when the properties file
-    // cannot be read (they were excluded until then), and its changes are not stored until the file
-    // is read again (as stored: the same). Else none (startup, a switch: those running are of other
-    // properties).
-    private def applyExclusions(name: String, read: Either[Throwable, Array[String]]): Unit = {
-        read match {
-            case Right(paths) =>
-                exclusionsFile.storeError = None
-                exclusionsRewrite = false
-                setExcludedPrograms(paths.toSeq)
-                exclusionsFile.loaded = true
-                exclusionsFile.loadError = None
-                // As they run (setExcludedPrograms drops the duplicates): not written again until
-                // changed
-                storedExclusions = getExcludedPrograms
-            case Left(e) =>
-                exclusionsFile.loaded = false
-                exclusionsFile.loadError = Some(e)
-                if (!exclusionsName.contains(name)) {
-                    exclusionsFile.storeError = None
-                    exclusionsRewrite = false
-                    setExcludedPrograms(Seq.empty)
-                    storedExclusions = Vector.empty
-                }
-        }
-        exclusionsName = Some(name)
-    }
+    // The excluded programs: none by default
+    private val exclusionsFile =
+        new ProgramListFile(exclusions, Properties.EXCLUSIONS_EXT, Vector.empty,
+                            "The exclusions file could not be read: changes are not saved",
+                            "The changes could not be saved to the exclusions file")
 
-    // The changes of the excluded programs are not stored yet (or could not be)
-    private def exclusionsUnstored: Boolean =
-        exclusionsRewrite || getExcludedPrograms != storedExclusions
+    // The lists of the properties, in this order (e.g. the lists read by readLists)
+    private val programListFiles = Seq(exclusionsFile)
 
-    // With the settings (storeProperties), for the properties of name: only if they have been loaded
-    // and have changed. The whole file written, or deleted if there is none.
-    private def storeExclusions(name: String): Unit = {
-        val current = getExcludedPrograms
-        if (exclusionsFile.loaded && exclusionsUnstored) {
+    // The lists of programs of the properties name read (on the thread that reads their properties
+    // file, see onHook), in the order of programListFiles: why if one cannot be
+    private def readLists(name: String): Seq[Either[Throwable, Array[String]]] =
+        programListFiles.map { f =>
             try {
-                Properties.writeExclusions(Properties.getExclusionsPath(name), current.toArray)
-                storedExclusions = current
-                exclusionsRewrite = false
-                exclusionsFile.storeError = None
+                Right(Properties.readList(f.path(name), f.defaults.toArray))
             }
             catch {
                 case e: Exception =>
-                    exclusionsFile.storeError = Some(e)
-                    logger.warn(s"storeExclusions: $e")
+                    logger.warn(s"Cannot read the ${f.ext} of $name: $e")
+                    Left(e)
             }
         }
-        else if (exclusionsFile.loaded)
-            // As stored (e.g. a change that could not be stored, undone): nothing is left not stored
-            exclusionsFile.storeError = None
+
+    // With the properties of name (selectProperties: they are loaded), read (readLists). If the
+    // file could not be read (e.g. being written by an editor, or scanned), at a Reload (the same
+    // properties): the list running is kept, as Reload keeps the settings when the properties file
+    // cannot be read (they were in the list until then), and its changes are not stored until the
+    // file is read again (as stored: the same). Else none (startup, a switch: those running are of
+    // other properties).
+    private def applyList(f: ProgramListFile, name: String, read: Either[Throwable, Array[String]]): Unit = {
+        read match {
+            case Right(paths) =>
+                f.file.storeError = None
+                f.rewrite = false
+                f.list.setPrograms(paths.toSeq)
+                f.file.loaded = true
+                f.file.loadError = None
+                // As they run (setPrograms drops the duplicates): not written again until changed
+                f.stored = f.list.programs
+            case Left(e) =>
+                f.file.loaded = false
+                f.file.loadError = Some(e)
+                if (!f.name.contains(name)) {
+                    f.file.storeError = None
+                    f.rewrite = false
+                    f.list.setPrograms(Seq.empty)
+                    f.stored = Vector.empty
+                }
+        }
+        f.name = Some(name)
     }
+
+    // The changes of a list are not stored yet (or could not be)
+    private def listsUnstored: Boolean =
+        programListFiles.exists(_.unstored)
+
+    // With the settings (storeProperties), for the properties of name: only if they have been loaded
+    // and have changed. The whole file written, or deleted if the list is the defaults.
+    private def storeList(f: ProgramListFile, name: String): Unit = {
+        val current = f.list.programs
+        if (f.file.loaded && f.unstored) {
+            try {
+                Properties.writeList(f.path(name), f.defaults.toArray, current.toArray)
+                f.stored = current
+                f.rewrite = false
+                f.file.storeError = None
+            }
+            catch {
+                case e: Exception =>
+                    f.file.storeError = Some(e)
+                    logger.warn(s"storeList (${f.ext}): $e")
+            }
+        }
+        else if (f.file.loaded)
+            // As stored (e.g. a change that could not be stored, undone): nothing is left not stored
+            f.file.storeError = None
+    }
+
+    // The files of the lists of programs, whose errors are told: those whose changes are left first
+    // (not one only not read, unchanged), each in its order
+    private def listFilesUnstoredFirst: Seq[ProgramListFile] =
+        programListFiles.sortBy(f => !f.unstored)
+
+    // The warning of a list of programs: its file could not be read, or written
+    private def listStatus(f: ProgramListFile): Option[String] =
+        if (!f.file.loaded) Some(f.notRead)
+        else if (f.file.storeError.isDefined) Some(f.notSaved)
+        else None
 
     // Before leaving the selected properties (a switch, the restart as administrator), from the
     // settings dialog: stores the settings, then tells whether some are left not stored. Under one
@@ -1970,7 +2011,7 @@ object Context {
                 refreshSettingsLater()
                 false
             case Some(p) =>
-                selectProperties(name, p, readExclusions(name))
+                selectProperties(name, p, readLists(name))
                 true
         }
     }
@@ -1987,12 +2028,12 @@ object Context {
         }
     }
 
-    // Selects the properties name, read in p (readProperties), and applies them, with their excluded
-    // programs read (readExclusions, see applyExclusions)
+    // Selects the properties name, read in p (readProperties), and applies them, with their lists of
+    // programs read (readLists, in the order of programListFiles, see applyList)
     // Under the lock of the stores: a store on the Swing thread (the settings dialog) does not write
     // the settings of other properties, or a half selected state
     private def selectProperties(name: String, p: Properties.SProperties,
-                                 exclusions: Either[Throwable, Array[String]]): Unit = storeLock.synchronized {
+                                 lists: Seq[Either[Throwable, Array[String]]]): Unit = storeLock.synchronized {
         // (the default values have been kept before p was read: see saveDefaultsOnce)
         selectedProperties = name
 
@@ -2010,7 +2051,7 @@ object Context {
             case e: Exception => logger.warn(s"load: ${e.toString}")
         }
         storedSettings = currentSettings
-        applyExclusions(name, exclusions)
+        programListFiles.zip(lists).foreach { case (f, read) => applyList(f, name, read) }
         // An LR trigger wait in progress for a down over a program excluded now ends (its down
         // resent), as scroll mode has ended (applyProperties): the other button pressed there would
         // start scroll mode over it
@@ -2156,9 +2197,9 @@ object Context {
         // since they were loaded: not written again (they would come back under the old name); if
         // settings have changed, they are not stored, which is told. Not stored if the properties
         // could not be loaded (the settings would be those of other properties, or defaults). The
-        // excluded programs are stored too, in their file (storeExclusions), whether the settings
-        // could be written or not; not for other properties whose file is not found (their list
-        // would remain without them).
+        // lists of programs are stored too, in their files (storeList), whether the settings could
+        // be written or not; not for other properties whose file is not found (their lists would
+        // remain without them).
         try {
             if (!propertiesFile.loaded)
                 logger.debug("Not loaded properties")
@@ -2170,15 +2211,14 @@ object Context {
                 val exists = java.nio.file.Files.exists(path)
 
                 if (exists || name == DEFAULT_DEF)
-                    storeExclusions(name)
+                    programListFiles.foreach(storeList(_, name))
 
                 if (!exists && name != DEFAULT_DEF) {
                     def notFound() =
                         new NoSuchFileException(path.toString, null, s"${convLang("Properties does not exist")}: $name")
-                    // The excluded programs changed are not stored either (not for these
-                    // properties): told as their error, also if only they have changed (none if
-                    // they are as stored)
-                    exclusionsFile.storeError = if (exclusionsUnstored) Some(notFound()) else None
+                    // The lists changed are not stored either (not for these properties): told as
+                    // their error, also if only they have changed (none if they are as stored)
+                    programListFiles.foreach(f => f.file.storeError = if (f.unstored) Some(notFound()) else None)
                     if (changed.nonEmpty)
                         throw notFound()
                     logger.debug("Properties file not found, not changed")
@@ -2296,7 +2336,9 @@ object Context {
         def setNumber(name: String, n: Int): Unit = setNumberOfName(name, n)
         def setSendMiddleClick(b: Boolean): Unit = sendMiddleClick = b
         def setDraggedLock(b: Boolean): Unit = Scroll.draggedLock = b
-        def setExcludedPrograms(entries: Seq[String]): Unit = Context.setExcludedPrograms(entries)
+        def setExcludedPrograms(entries: Seq[String]): Unit = exclusions.setPrograms(entries)
+        // Reset to defaults, without its confirmation
+        def resetToDefaults(): Unit = Context.resetToDefaults()
         // The mouse hook replaced after Windows removed the old one (reinstallHooks)
         def mouseHookLost(): Unit = Context.mouseHookLost()
         // The keyboard hook removed (setKeyboardHookOf), replaced after Windows removed the old
