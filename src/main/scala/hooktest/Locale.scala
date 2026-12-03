@@ -120,8 +120,8 @@ private object LocaleData {
         "Close" -> "閉じる",
         "Reset to defaults" -> "既定値に戻す",
         "Not used while Real Wheel Mode is enabled" -> "リアルホイールモードが有効な場合は使われません",
-        "Used when Horizontal Scroll is enabled" -> "水平スクロールが有効な場合に使われます",
-        "The thresholds are not used while VH Adjuster is enabled" -> "垂直/水平スクロール調整が有効な場合、閾値は使われません",
+        "Used when Horizontal Scroll is enabled" -> "横スクロールが有効な場合に使われます",
+        "The thresholds are not used while VH Adjuster is enabled" -> "縦/横スクロール調整が有効な場合、閾値は使われません",
         "Scrolling is disabled" -> "スクロール機能が無効になっています",
         "Not in the properties file" -> "設定ファイルに存在しません",
         "Not used: the numbers of thresholds and multipliers differ" -> "使われていません: 閾値と倍率の個数が違います",
@@ -146,12 +146,12 @@ private object LocaleData {
             "LR、Left、Right のトリガーで、同時押しのもう一方のボタンを待つ時間です",
         "A trigger released within this time locks scroll mode" -> "この時間内にトリガーを離すと、スクロールモードに固定します",
         "Changes the cursor in scroll mode" -> "スクロールモードのカーソルを変更します",
-        "Scrolls horizontally too\nDisable it if you do not use it" -> "水平にもスクロールします\n使わない場合は無効にしてください",
+        "Scrolls horizontally too\nDisable it if you do not use it" -> "横にもスクロールします\n使わない場合は無効にしてください",
         "Reverses the direction of the scroll" -> "スクロールの方向を逆にします",
-        "Swaps the vertical and the horizontal scroll" -> "垂直スクロールと水平スクロールを入れ替えます",
-        "A vertical move up to this does not scroll" -> "この値以下の垂直の移動ではスクロールしません",
+        "Swaps the vertical and the horizontal scroll" -> "縦スクロールと横スクロールを入れ替えます",
+        "A vertical move up to this does not scroll" -> "この値以下の縦の移動ではスクロールしません",
         "A horizontal move up to this does not scroll\nToo small, the vertical scroll becomes hard to use" ->
-            "この値以下の水平の移動ではスクロールしません\n小さすぎると垂直スクロールが使いづらくなります",
+            "この値以下の横の移動ではスクロールしません\n小さすぎると縦スクロールが使いづらくなります",
         "Accelerates the scroll by the speed of the move, with the multipliers of the table" ->
             "移動の速さに応じて、テーブルの倍率でスクロールを加速します",
         "The multipliers of the table" -> "テーブルの倍率です",
@@ -160,15 +160,15 @@ private object LocaleData {
         "Scrolls as a real wheel does, a notch at a time\nThe accel table is not used" ->
             "実際のホイールのように一回分ずつスクロールします\n加速テーブルは使われません",
         "The wheel value of a notch (a usual mouse sends 120)" -> "一回分のホイール値です (通常のマウスは 120)",
-        "The vertical move made into a notch" -> "一回分の垂直スクロールに変換する移動量です",
-        "The horizontal move made into a notch" -> "一回分の水平スクロールに変換する移動量です",
+        "The vertical move made into a notch" -> "一回分の縦スクロールに変換する移動量です",
+        "The horizontal move made into a notch" -> "一回分の横スクロールに変換する移動量です",
         "Sends the first notch whatever the move (else after half of the move)" ->
             "移動量に関係なく最初の一回分を送ります (無効の場合は半分の移動量)",
         "Sends a notch at once when the move turns back, whatever the move" -> "折り返した場合、移動量に関係なく一回分を送ります",
-        "Scrolls in one direction at a time, vertical or horizontal" -> "垂直か水平の一方向だけにスクロールします",
+        "Scrolls in one direction at a time, vertical or horizontal" -> "縦か横の一方向だけにスクロールします",
         "Fixed: the direction of the larger first move\nSwitching: also switched by a move above the switching threshold" ->
             "固定: 初回の移動量が多い方向に固定します\n切り替え: さらに切り替え閾値を超える移動で方向を切り替えます",
-        "The first direction prefers vertical" -> "初回の方向の判定で垂直を優先します",
+        "The first direction prefers vertical" -> "初回の方向の判定で縦を優先します",
         "The first direction is decided by a move above this (smaller moves are ignored)" ->
             "この値を超える移動で初回の方向を判定します (それ以下は無視)",
         "A move above this switches the direction (Switching)" -> "この値を超える移動で方向を切り替えます (切り替え)",
@@ -206,20 +206,20 @@ private object LocaleData {
 
         "Simultaneous press time" -> "同時押し判定時間",
         "Scroll mode lock time" -> "スクロールモード固定判定時間",
-        "Vertical scroll threshold" -> "垂直スクロール閾値",
-        "Horizontal scroll threshold" -> "水平スクロール閾値",
+        "Vertical scroll threshold" -> "縦スクロール閾値",
+        "Horizontal scroll threshold" -> "横スクロール閾値",
 
         "Real Wheel Mode" -> "リアルホイールモード",
         "Wheel delta" -> "ホイール回転値",
-        "Vertical move per notch" -> "垂直ホイール移動値",
-        "Horizontal move per notch" -> "水平ホイール移動値",
+        "Vertical move per notch" -> "縦ホイール移動値",
+        "Horizontal move per notch" -> "横ホイール移動値",
         "Quick first response" -> "初回の反応を速くする",
         "Quick turn response" -> "折り返しの反応を速くする",
 
-        "VH Adjuster" -> "垂直/水平スクロール調整",
+        "VH Adjuster" -> "縦/横スクロール調整",
         "Fixed" -> "固定",
         "Switching" -> "切り替え",
-        "Prefer vertical first" -> "初回垂直スクロール優先",
+        "Prefer vertical first" -> "初回縦スクロール優先",
         "First direction threshold" -> "初回判定閾値",
         "Switching threshold" -> "切り替え閾値",
 
@@ -260,9 +260,9 @@ private object LocaleData {
         "Default" -> "デフォルト",
 
         "Cursor Change" -> "カーソル変更",
-        "Horizontal Scroll" -> "水平スクロール",
+        "Horizontal Scroll" -> "横スクロール",
         "Reverse Scroll (Flip)" -> "スクロール反転",
-        "Swap Scroll (V.H)" -> "垂直/水平スクロール入れ替え",
+        "Swap Scroll (V.H)" -> "縦/横スクロール入れ替え",
         "Pause" -> "一時停止",
 
         "Language" -> "言語",
