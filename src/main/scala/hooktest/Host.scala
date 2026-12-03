@@ -80,6 +80,60 @@ object Host {
         pid.getValue
     }
 
+    // The windows of H-Scroll Compatibility (Windows.hScrollTargetAt): the style of a window
+    // (GWL_STYLE), whether it is visible (its parents too), its class (the real one: ScrollBar for a
+    // superclass of it, e.g. the HScrollBar of WinForms), its parent (GA_PARENT: the desktop for a
+    // top-level window, null if none), and its children (not theirs). None sends a message to the
+    // window (it could wait for a program that does not answer).
+    @volatile var windowStyle: HWND => Long =
+        hWnd => u32.GetWindowLongPtr(hWnd, WinUser.GWL_STYLE).longValue
+
+    @volatile var isWindowVisible: HWND => Boolean =
+        hWnd => u32.IsWindowVisible(hWnd)
+
+    @volatile var className: HWND => String = hWnd => {
+        val name = new Array[Char](64)
+        if (u32ex.RealGetWindowClassW(hWnd, name, name.length) > 0) Native.toString(name) else ""
+    }
+
+    @volatile var parentWindow: HWND => HWND =
+        hWnd => u32.GetAncestor(hWnd, WinUser.GA_PARENT)
+
+    // The children of a window (not theirs): one after another by FindWindowEx (EnumChildWindows
+    // goes through all the windows in it), each once (the order may change meanwhile)
+    @volatile var childWindows: HWND => List[HWND] = hWnd => {
+        if (hWnd == null)
+            Nil
+        else {
+            val seen = scala.collection.mutable.Set.empty[HWND]
+            @scala.annotation.tailrec
+            def loop(after: HWND, children: List[HWND]): List[HWND] = {
+                val child = u32.FindWindowEx(hWnd, after, null, null)
+                if (child == null || !seen.add(child)) children.reverse else loop(child, child :: children)
+            }
+            loop(null, Nil)
+        }
+    }
+
+    // The rectangle of a window on the screen (left, top, right, bottom: right and bottom out of it;
+    // physical coordinates, the JVM being per-monitor DPI aware), None if it cannot be read
+    @volatile var windowRect: HWND => Option[(Int, Int, Int, Int)] = hWnd => {
+        val r = new RECT
+        if (u32.GetWindowRect(hWnd, r)) Some((r.left, r.top, r.right, r.bottom)) else None
+    }
+
+    // A message posted to a window (WM_HSCROLL), lParam a window's handle (0: none): false if it
+    // could not be (e.g. to a program of an administrator, W10Wheel not being one)
+    @volatile var postMessage: (HWND, Int, Int, Long) => Boolean =
+        (hWnd, msg, wParam, lParam) => u32ex.PostMessageW(hWnd, msg, new WPARAM(wParam), new LPARAM(lParam))
+
+    // The characters scrolled by a notch (120) of the horizontal wheel, as set in Windows
+    // (SPI_GETWHEELSCROLLCHARS; WHEEL_PAGESCROLL: a page): 3, its default, if it cannot be read
+    @volatile var wheelScrollChars: () => Int = () => {
+        val n = new IntByReference
+        if (u32ex.SystemParametersInfoW(User32Ex.SPI_GETWHEELSCROLLCHARS, 0, n.getPointer, 0)) n.getValue else 3
+    }
+
     // The timer of the LR trigger's wait (EventWaiter): started for a time (ms) with what to call when
     // it ticks (once), and stopped. A timer of the message window (SetTimer: WM_TIMER, see
     // waitTimerTicked): it ticks on the hook thread, between the hook's calls, so the wait needs no

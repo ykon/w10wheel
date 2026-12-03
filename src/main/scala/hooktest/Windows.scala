@@ -738,6 +738,68 @@ object Windows {
         InputSender.enqueue(InputSender.Wheel, Array(createInput(pt, data, flags, time, extra)))
     }
 
+    // H-Scroll Compatibility: the horizontal scroll of a program that ignores WM_MOUSEHWHEEL (e.g.
+    // the file list of Explorer), in its list (Context.hScrollPrograms), is sent to a scroll bar as
+    // WM_HSCROLL, posted to the window that has it (hWnd): its own (bar null), or a ScrollBar
+    // control (bar, its parent getting it). Found when scroll mode starts (initHScroll), None to
+    // send WM_MOUSEHWHEEL. On the hook thread, as the scroll.
+    private final case class HScrollTarget(hWnd: HWND, bar: HWND)
+
+    private var hScrollTarget: Option[HScrollTarget] = None
+    // The characters (lines) scrolled by a notch (WHEEL_DELTA), as set in Windows, and the delta
+    // times them not scrolled yet (less than a line): as a window scrolls for WM_MOUSEHWHEEL. A page
+    // a notch instead (hScrollPage) if Windows is set so (WHEEL_PAGESCROLL), and no more than 100
+    // characters (more: many messages posted by a move, on the hook thread)
+    private val HSCROLL_CHARS_MAX = 100
+    private var hScrollChars = 3
+    private var hScrollPage = false
+    private var hScrollRest = 0
+
+    private def handleOf(hWnd: HWND): Long =
+        if (hWnd == null) 0L else Pointer.nativeValue(hWnd.getPointer)
+
+    // The delta of the horizontal wheel (as WM_MOUSEHWHEEL: positive to the right) sent as the lines
+    // it makes, each SB_LINERIGHT or SB_LINELEFT (pages: SB_PAGERIGHT, SB_PAGELEFT), then
+    // SB_ENDSCROLL. The rest of the other direction is dropped. If a message cannot be posted (e.g.
+    // to a program of an administrator, or its queue full), the rest of the scroll is sent as
+    // WM_MOUSEHWHEEL, and so is the delta if none of its lines was posted. Not if some were: the
+    // window would scroll twice (if it takes WM_MOUSEHWHEEL too), its lines not posted are dropped.
+    private def sendHScroll(pt: POINT, target: HScrollTarget, delta: Int): Unit = {
+        ctx.setScrolled()
+        if ((hScrollRest > 0 && delta < 0) || (hScrollRest < 0 && delta > 0))
+            hScrollRest = 0
+        hScrollRest += delta * hScrollChars
+        val lines = hScrollRest / WHEEL_DELTA
+        hScrollRest -= lines * WHEEL_DELTA
+        if (lines != 0) {
+            def post(code: Int) = Host.postMessage(target.hWnd, WM_HSCROLL, code, handleOf(target.bar))
+            val code = (lines > 0, hScrollPage) match {
+                case (true, false) => SB_LINERIGHT
+                case (false, false) => SB_LINELEFT
+                case (true, true) => SB_PAGERIGHT
+                case (false, true) => SB_PAGELEFT
+            }
+            var posted = 0
+            while (posted < Math.abs(lines) && post(code))
+                posted += 1
+            if (posted < Math.abs(lines) || !post(SB_ENDSCROLL)) {
+                hScrollTarget = None
+                if (posted == 0) {
+                    logger.debug("sendHScroll: not posted, WM_MOUSEHWHEEL sent")
+                    sendInput(pt, delta, MOUSEEVENTF_HWHEEL, 0, 0)
+                }
+                else
+                    logger.debug(s"sendHScroll: $posted of ${Math.abs(lines)} lines posted")
+            }
+        }
+    }
+
+    // A delta of the horizontal wheel: to the scroll bar of H-Scroll Compatibility if there is one
+    private def sendHWheelInput(pt: POINT, delta: Int): Unit = hScrollTarget match {
+        case Some(target) => sendHScroll(pt, target, delta)
+        case None => sendInput(pt, delta, MOUSEEVENTF_HWHEEL, 0, 0)
+    }
+
     private var vwCount = 0
     private var hwCount = 0
 
@@ -844,7 +906,7 @@ object Windows {
     }
 
     private def sendRealHWheel(pt: POINT, d: Int): Unit = {
-        def send = sendInput(pt, getHWheelDelta(d), MOUSEEVENTF_HWHEEL, 0, 0)
+        def send = sendHWheelInput(pt, getHWheelDelta(d))
 
         if (isTurnMove(hLastMove, d))
             hwCount = if (quickTurn) hWheelMove else hWheelMove / 2
@@ -862,7 +924,7 @@ object Windows {
     private def sendDirectHWheel(pt: POINT, d: Int): Unit = {
         val delta = reverseIfH(addAccelIf(d))
         if (delta != 0)
-            sendInput(pt, delta, MOUSEEVENTF_HWHEEL, 0, 0)
+            sendHWheelInput(pt, delta)
     }
 
     private var sendVWheel: (POINT, Int) => Unit = sendDirectVWheel
@@ -932,6 +994,8 @@ object Windows {
             initVhAdjusterMode
         else
             initStdMode
+
+        initHScroll()
     }
     
     private def changeCursorVHD(vhd: VHDirection): Unit = vhd match {
@@ -1353,6 +1417,114 @@ object Windows {
         else {
             val pt = new POINT
             Host.getCursorPos(pt) && isExcludedWindowAt(pt)
+        }
+    }
+
+    // A horizontal ScrollBar control (not a size box or grip), enabled and shown, of some size (not
+    // folded to none, shown still)
+    private def isHScrollBar(hWnd: HWND): Boolean = {
+        val style = Host.windowStyle(hWnd)
+        Host.className(hWnd).equalsIgnoreCase("ScrollBar") &&
+        (style & (SBS_VERT | SBS_SIZEBOX | SBS_SIZEGRIP)) == 0 &&
+        (style & WS_DISABLED) == 0 && Host.isWindowVisible(hWnd) &&
+        Host.windowRect(hWnd).exists { case (left, top, right, bottom) => left < right && top < bottom }
+    }
+
+    // The scroll bar that H-Scroll Compatibility scrolls for the window at pt (that it would send
+    // WM_MOUSEHWHEEL to), None if it has none: the window's own horizontal scroll bar (WS_HSCROLL,
+    // e.g. a tree view), or a horizontal ScrollBar control: the window itself (the cursor on it), one
+    // of its children or of theirs (e.g. the file list of Explorer: DirectUIHWND > CtrlNotifySink >
+    // ScrollBar). Not deeper: a window around panes would find the scroll bar of another pane. Else,
+    // in each window around it up to its top-level window: a horizontal ScrollBar control in it
+    // (beside the window or one of its parents, e.g. a content area and its scroll bar in one
+    // window) under pt (pt over it, as the content it scrolls) and at the bottom of the window pt is
+    // in (not the bar of a pane under it), or its own horizontal scroll bar. Only the styles, the
+    // windows and their places are read: no message is sent (on the hook thread, to a program that
+    // may not answer).
+    private def hScrollTargetAt(pt: POINT): Option[HScrollTarget] = {
+        val hWnd = Host.windowFromPoint(pt)
+        def ownBar(w: HWND): Option[HScrollTarget] =
+            if ((Host.windowStyle(w) & WS_HSCROLL) != 0) Some(HScrollTarget(w, null)) else None
+        // Its parent gets the messages: none if it has none (e.g. destroyed: PostMessage to no
+        // window posts to the thread itself, and succeeds), or if it is a top-level window
+        def barControl(bar: HWND): Option[HScrollTarget] = {
+            val parent = Host.parentWindow(bar)
+            if (parent == null || Host.rootWindow(bar) == bar) None else Some(HScrollTarget(parent, bar))
+        }
+        def inChildren(): Option[HScrollTarget] = {
+            val children = Host.childWindows(hWnd)
+            children.find(isHScrollBar)
+                .orElse(children.iterator.flatMap(c => Host.childWindows(c).find(isHScrollBar)).nextOption())
+                .flatMap(barControl)
+        }
+        // In w, the horizontal ScrollBar at the bottom of inner (the window of w that the window
+        // under the cursor is in, or is), the nearest if more: under pt, its top within its height
+        // of inner's bottom, and no other pane between them: a window shown of w over the bar's
+        // columns, ending below inner and above the bar's bottom (e.g. a pane lower than its bar
+        // under inner), at least half as high as the bar (lower: a line between, e.g. a divider of
+        // 1 pixel)
+        def barBeside(w: HWND, inner: HWND): Option[HScrollTarget] = Host.windowRect(inner) match {
+            case Some((_, _, _, innerBottom)) =>
+                val children = Host.childWindows(w)
+                def isBetween(bar: HWND, barRect: (Int, Int, Int, Int))(c: HWND): Boolean = {
+                    val (barLeft, barTop, barRight, barBottom) = barRect
+                    c != bar && c != inner && Host.isWindowVisible(c) &&
+                    Host.windowRect(c).exists { case (left, top, right, bottom) =>
+                        left < barRight && barLeft < right && top < barTop && innerBottom < bottom && bottom < barBottom &&
+                        2 * (bottom - top) >= barBottom - barTop
+                    }
+                }
+                def isBarOfInner(bar: HWND, rect: (Int, Int, Int, Int)): Boolean = {
+                    val (left, top, right, bottom) = rect
+                    left <= pt.x && pt.x < right && pt.y < top && Math.abs(top - innerBottom) <= bottom - top &&
+                    !children.exists(isBetween(bar, rect))
+                }
+                children
+                    .filter(isHScrollBar)
+                    .flatMap(c => Host.windowRect(c).collect { case rect if isBarOfInner(c, rect) => (rect._2, c) })
+                    .sortBy(_._1)
+                    .headOption
+                    .flatMap { case (_, c) => barControl(c) }
+            case None => None
+        }
+        def inParents(): Option[HScrollTarget] = {
+            val root = Host.rootWindow(hWnd)
+            @scala.annotation.tailrec
+            def up(w: HWND, inner: HWND): Option[HScrollTarget] = {
+                if (w == null) None
+                else barBeside(w, inner).orElse(ownBar(w)) match {
+                    case found @ Some(_) => found
+                    case None => if (w == root) None else up(Host.parentWindow(w), w)
+                }
+            }
+            if (hWnd == root) None else up(Host.parentWindow(hWnd), hWnd)
+        }
+        if (hWnd == null)
+            None
+        else if (isHScrollBar(hWnd))
+            barControl(hWnd)
+        else
+            ownBar(hWnd).orElse(inChildren()).orElse(inParents())
+    }
+
+    // When scroll mode starts: the scroll bar of H-Scroll Compatibility at its start point if the
+    // horizontal scroll is used and the window there is of a program in its list (looked up only
+    // then: with an empty list, nothing), else None (WM_MOUSEHWHEEL)
+    private def initHScroll(): Unit = {
+        hScrollRest = 0
+        hScrollTarget =
+            if (ctx.isHorizontalScroll && ctx.hScrollPrograms.hasAny) {
+                val pt = new POINT(scrollStartPoint._1, scrollStartPoint._2)
+                if (isListedWindowAt(ctx.hScrollPrograms, pt)) hScrollTargetAt(pt) else None
+            }
+            else
+                None
+        hScrollTarget.foreach { t =>
+            val chars = Host.wheelScrollChars()
+            hScrollPage = chars == WHEEL_PAGESCROLL
+            // An unsigned number: one above Int.MaxValue (negative here) is more than the maximum
+            hScrollChars = if (hScrollPage) 1 else if (chars < 0) HSCROLL_CHARS_MAX else Math.min(chars, HSCROLL_CHARS_MAX)
+            logger.debug(s"initHScroll: $t, $hScrollChars chars, page: $hScrollPage")
         }
     }
 }
