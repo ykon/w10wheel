@@ -775,13 +775,14 @@ object Windows {
     // each SB_LINERIGHT or SB_LINELEFT (pages: SB_PAGERIGHT, SB_PAGELEFT), no more than
     // HSCROLL_LINES_MAX, then SB_ENDSCROLL. The rest of the other direction is dropped. If a message
     // cannot be posted (e.g. to a program of an administrator, or its queue full), the rest of the
-    // scroll is sent as WM_MOUSEHWHEEL, and so are the deltas (each an input) if none of their lines
-    // was posted. Not if some were: the window would scroll twice (if it takes WM_MOUSEHWHEEL too),
-    // the lines not posted are dropped.
+    // scroll is sent as WM_MOUSEHWHEEL, and so are the deltas (each an input) none of whose lines was
+    // posted. Not a delta some of whose were: the window would scroll twice (if it takes
+    // WM_MOUSEHWHEEL too), its lines not posted are dropped.
     private def sendHScroll(pt: POINT, target: HScrollTarget, delta: Int, count: Int): Unit = {
         ctx.setScrolled()
         if ((hScrollRest > 0 && delta < 0) || (hScrollRest < 0 && delta > 0))
             hScrollRest = 0
+        val restBefore = Math.abs(hScrollRest)
         hScrollRest += delta.toLong * count * hScrollChars
         val allLines = hScrollRest / WHEEL_DELTA
         hScrollRest -= allLines * WHEEL_DELTA
@@ -799,12 +800,19 @@ object Windows {
                 posted += 1
             if (posted < Math.abs(lines) || !post(SB_ENDSCROLL)) {
                 hScrollTarget = None
-                if (posted == 0) {
-                    logger.debug("sendHScroll: not posted, WM_MOUSEHWHEEL sent")
-                    sendHWheels(pt, delta, count)
+                if (posted < Math.abs(lines)) {
+                    // The deltas some of whose lines were posted (each making its lines, in 120ths
+                    // of a line, after the rest before them), none if none was; the others as
+                    // WM_MOUSEHWHEEL
+                    val ofDelta = Math.abs(delta.toLong) * hScrollChars
+                    val started =
+                        if (posted == 0) 0L
+                        else (posted * WHEEL_DELTA - restBefore + ofDelta - 1) / ofDelta
+                    val left = count - started
+                    logger.debug(s"sendHScroll: $posted of ${Math.abs(lines)} lines posted, $left of $count deltas as WM_MOUSEHWHEEL")
+                    if (left > 0)
+                        sendHWheels(pt, delta, left.toInt)
                 }
-                else
-                    logger.debug(s"sendHScroll: $posted of ${Math.abs(lines)} lines posted")
             }
         }
     }

@@ -209,6 +209,25 @@ class HScrollSuite extends munit.FunSuite {
         gone.foreach(n => assertEquals(Math.abs(n), WHEEL_DELTA))
     }
 
+    test("in Real Wheel Mode, the notches of a move none of whose lines was posted are sent each as an input") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 100, LIST_VIEW)
+        Context.ForTests.setBoolean(DataID.realWheelMode, true)
+        Context.ForTests.setNumber(DataID.horizontalThreshold, 0)
+        Context.ForTests.setNumber(DataID.hWheelMove, 10)
+        setPrograms(HSCROLL_PROGRAM)
+        // 4 notches (from half a notch at the start), each 3 lines: posting fails after the first
+        // line (the first notch's), after 4 lines (the second notch's: its others dropped)
+        for ((postable, sent) <- Seq((1, 3), (4, 2))) {
+            postsLeft = postable
+            scroll(100, 100, Seq(35))
+            assertEquals(takePosted().length, postable)
+            val notches = hWheels(takeSent(sent, 500))
+            assertEquals(notches.length, sent, s"postable: $postable")
+            notches.foreach(n => assertEquals(Math.abs(n), WHEEL_DELTA))
+        }
+    }
+
     test("a ScrollBar of no size in the window is not taken before one shown") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 100, ZEROS_VIEW)
