@@ -139,10 +139,22 @@ object Harness {
     val RIGHT_HBAR = 44
     // A window of another program (not HSCROLL_PROGRAM) with its own horizontal scroll bar
     val OTHER_TREE = 45
-    private val hScrollWindows = (LIST_VIEW to RIGHT_HBAR).toSet
+    // A window (SINKS) whose upper and lower panes (y 1500 to 1600, 1620 to 1720) have each their
+    // horizontal ScrollBar under them in a child window of their own: UPPER_SINK_HBAR (1600 to 1620)
+    // in UPPER_SINK, LOWER_SINK_HBAR (1720 to 1740) in LOWER_SINK (found first)
+    val SINKS = 46
+    val UPPER_SINK = 47
+    val LOWER_SINK = 48
+    val UPPER_SINK_HBAR = 49
+    val LOWER_SINK_HBAR = 50
+    // A window (TOP_BAR_VIEW) with one horizontal ScrollBar at its top (TOP_HBAR: 1800 to 1820)
+    val TOP_BAR_VIEW = 51
+    val TOP_HBAR = 52
+    private val hScrollWindows = (LIST_VIEW to RIGHT_HBAR).toSet ++ (SINKS to TOP_HBAR)
     private val scrollBars =
         Set(LIST_HBAR, LIST_VBAR, CONTENT_HBAR, UPPER_HBAR, LOWER_HBAR, BOTTOM_HBAR, THIN_HBAR, DIVIDED_HBAR, GRIP,
-            ORPHAN_BAR, FOLDED_HBAR, ZERO_BAR, LIVE_BAR, LEFT_HBAR, RIGHT_HBAR)
+            ORPHAN_BAR, FOLDED_HBAR, ZERO_BAR, LIVE_BAR, LEFT_HBAR, RIGHT_HBAR, UPPER_SINK_HBAR, LOWER_SINK_HBAR,
+            TOP_HBAR)
     private val windowStyles: Map[Int, Long] =
         Map(LIST_VBAR -> SBS_VERT.toLong, TREE_VIEW -> WinUser.WS_HSCROLL.toLong, GRIP -> SBS_SIZEGRIP.toLong,
             OTHER_TREE -> WinUser.WS_HSCROLL.toLong)
@@ -156,7 +168,9 @@ object Harness {
         DIVIDED_HBAR -> DIVIDED, DIVIDER -> DIVIDED, DIVIDED_PANE -> DIVIDED,
         GRIP -> GRIP_VIEW, FOLDED_PANE -> FOLDED, FOLDED_HBAR -> FOLDED,
         ZERO_BAR -> ZEROS_VIEW, LIVE_BAR -> ZEROS_VIEW,
-        LEFT_HBAR -> SPLIT, RIGHT_HBAR -> SPLIT)
+        LEFT_HBAR -> SPLIT, RIGHT_HBAR -> SPLIT,
+        LOWER_SINK -> SINKS, UPPER_SINK -> SINKS, UPPER_SINK_HBAR -> UPPER_SINK, LOWER_SINK_HBAR -> LOWER_SINK,
+        TOP_HBAR -> TOP_BAR_VIEW)
     private val parentOf = windowParents.toMap
     private val windowRects: Map[Int, (Int, Int, Int, Int)] = Map(
         CONTENT -> (0, 100, 300, 300), CONTENT_HBAR -> (0, 300, 300, 320),
@@ -168,7 +182,9 @@ object Harness {
         FOLDED_PANE -> (0, 1400, 300, 1500), FOLDED_HBAR -> (0, 1500, 300, 1500),
         LIST_HBAR -> (0, 180, 300, 200), ORPHAN_BAR -> (0, 90, 300, 110),
         ZERO_BAR -> (0, 200, 300, 200), LIVE_BAR -> (0, 180, 300, 200),
-        LEFT_HBAR -> (0, 300, 150, 320), RIGHT_HBAR -> (150, 300, 300, 320))
+        LEFT_HBAR -> (0, 300, 150, 320), RIGHT_HBAR -> (150, 300, 300, 320),
+        UPPER_SINK_HBAR -> (0, 1600, 300, 1620), LOWER_SINK_HBAR -> (0, 1720, 300, 1740),
+        TOP_HBAR -> (0, 1800, 300, 1820))
 
     // The messages posted (WM_HSCROLL): the window, the request and the scroll bar (0: none)
     private val posted = new ConcurrentLinkedQueue[(Int, Int, Int)]()

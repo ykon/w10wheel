@@ -1435,8 +1435,9 @@ object Windows {
     // The scroll bar that H-Scroll Compatibility scrolls for hWnd, the window at pt (that it would
     // send WM_MOUSEHWHEEL to), None if it has none: the window's own horizontal scroll bar
     // (WS_HSCROLL, e.g. a tree view), or a horizontal ScrollBar control: the window itself (the
-    // cursor on it), one of its children or of theirs under pt (e.g. the file list of Explorer:
-    // DirectUIHWND > CtrlNotifySink > ScrollBar; not that of another pane drawn by the window).
+    // cursor on it), one of its children or of theirs in the columns of pt, under it first (e.g.
+    // the file list of Explorer: DirectUIHWND > CtrlNotifySink > ScrollBar; not that of another
+    // pane drawn by the window).
     // Not deeper: a window around panes would find the scroll bar of another pane. Else,
     // in each window around it up to its top-level window: a horizontal ScrollBar control in it
     // (beside the window or one of its parents, e.g. a content area and its scroll bar in one
@@ -1453,21 +1454,23 @@ object Windows {
             val parent = Host.parentWindow(bar)
             if (parent == null || Host.rootWindow(bar) == bar) None else Some(HScrollTarget(parent, bar))
         }
-        // The horizontal ScrollBar of ws under pt (pt over it, as the content it scrolls), the
-        // nearest if more: not that of another pane of the window (e.g. left and right panes drawn
-        // by the window itself, each with its scroll bar)
-        def barUnder(ws: List[HWND]): Option[HWND] =
-            ws.filter(isHScrollBar)
-                .flatMap(c => Host.windowRect(c).collect {
-                    case (left, top, right, _) if left <= pt.x && pt.x < right && pt.y < top => (top, c)
-                })
-                .sortBy(_._1)
-                .headOption
-                .map(_._2)
+        // The horizontal ScrollBar of ws in the columns of pt (not that of another pane of the
+        // window, e.g. left and right panes drawn by the window itself, each with its scroll bar):
+        // under pt (pt over it, as the content it scrolls), the nearest if more (that of the pane pt
+        // is in, not of one under it); else above it, the nearest (e.g. a bar at the top of the
+        // window). All those of ws compared (e.g. the windows of one depth, each with its bar).
+        def barAt(ws: List[HWND]): Option[HWND] = {
+            val inColumns = ws.filter(isHScrollBar).flatMap(c => Host.windowRect(c).collect {
+                case (left, top, right, bottom) if left <= pt.x && pt.x < right => (top, bottom, c)
+            })
+            val below = inColumns.collect { case (top, _, c) if pt.y < top => (top - pt.y, c) }
+            val above = inColumns.collect { case (_, bottom, c) if bottom <= pt.y => (pt.y - bottom, c) }
+            (if (below.nonEmpty) below else above).sortBy(_._1).headOption.map(_._2)
+        }
         def inChildren(): Option[HScrollTarget] = {
             val children = Host.childWindows(hWnd)
-            barUnder(children)
-                .orElse(children.iterator.flatMap(c => barUnder(Host.childWindows(c))).nextOption())
+            barAt(children)
+                .orElse(barAt(children.flatMap(Host.childWindows)))
                 .flatMap(barControl)
         }
         // In w, the horizontal ScrollBar at the bottom of inner (the window of w that the window

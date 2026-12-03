@@ -161,8 +161,8 @@ class HScrollSuite extends munit.FunSuite {
         // Over the right pane, the left pane's bar found first among the children
         addHScrollPoint(200, 200, SPLIT)
         addHScrollPoint(50, 200, SPLIT)
-        // Under the scroll bars: none of them is under the cursor
-        addHScrollPoint(100, 400, SPLIT)
+        // Right of the scroll bars: none of them is in the columns of the cursor
+        addHScrollPoint(400, 200, SPLIT)
         setPrograms(HSCROLL_PROGRAM)
         def barsPosted(x: Int, y: Int): List[Int] = {
             scroll(x, y, Seq(100))
@@ -170,7 +170,37 @@ class HScrollSuite extends munit.FunSuite {
         }
         assertEquals(barsPosted(200, 200), List(RIGHT_HBAR))
         assertEquals(barsPosted(50, 200), List(LEFT_HBAR))
-        deltaOfMove(100, 400, 100)
+        deltaOfMove(400, 200, 100)
+    }
+
+    test("of the bars in the children of a window, the nearest under the cursor, not the first found") {
+        reset(DataID.Middle, DataID.None)
+        // In the upper pane, the lower pane's bar found first; in the lower pane
+        addHScrollPoint(100, 1550, SINKS)
+        addHScrollPoint(100, 1670, SINKS)
+        setPrograms(HSCROLL_PROGRAM)
+        scroll(100, 1550, Seq(100))
+        val upper = takePosted()
+        assert(upper.nonEmpty)
+        upper.foreach { case (hWnd, _, bar) =>
+            assertEquals(hWnd, UPPER_SINK)
+            assertEquals(bar, UPPER_SINK_HBAR)
+        }
+        scroll(100, 1670, Seq(100))
+        assertEquals(takePosted().map(_._3).distinct, List(LOWER_SINK_HBAR))
+    }
+
+    test("a window with one bar at its top scrolls it, none under the cursor") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 1900, TOP_BAR_VIEW)
+        setPrograms(HSCROLL_PROGRAM)
+        scroll(100, 1900, Seq(100))
+        val posts = takePosted()
+        assert(posts.nonEmpty)
+        posts.foreach { case (hWnd, _, bar) =>
+            assertEquals(hWnd, TOP_BAR_VIEW)
+            assertEquals(bar, TOP_HBAR)
+        }
     }
 
     test("the window found in the list is the one scrolled, not another found there after it") {
