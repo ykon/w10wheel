@@ -756,23 +756,36 @@ object Windows {
     // In Long: a large delta (e.g. of a large multiplier of the custom table) times the characters
     // is more than an Int (its sign would turn)
     private var hScrollRest = 0L
+    // The lines (pages) posted for a delta (a move: Real Wheel Mode sends its notches as one): no
+    // more than 100, the others dropped (a large delta would post thousands, filling the queue of
+    // the window, SB_ENDSCROLL not posted, on the hook thread)
+    private val HSCROLL_LINES_MAX = 100L
 
     private def handleOf(hWnd: HWND): Long =
         if (hWnd == null) 0L else Pointer.nativeValue(hWnd.getPointer)
 
-    // The delta of the horizontal wheel (as WM_MOUSEHWHEEL: positive to the right) sent as the lines
-    // it makes, each SB_LINERIGHT or SB_LINELEFT (pages: SB_PAGERIGHT, SB_PAGELEFT), then
-    // SB_ENDSCROLL. The rest of the other direction is dropped. If a message cannot be posted (e.g.
-    // to a program of an administrator, or its queue full), the rest of the scroll is sent as
-    // WM_MOUSEHWHEEL, and so is the delta if none of its lines was posted. Not if some were: the
-    // window would scroll twice (if it takes WM_MOUSEHWHEEL too), its lines not posted are dropped.
-    private def sendHScroll(pt: POINT, target: HScrollTarget, delta: Int): Unit = {
+    // Deltas of the horizontal wheel as WM_MOUSEHWHEEL, each an input (as Real Wheel Mode sends a
+    // notch: the delta of a message is 16 bits)
+    private def sendHWheels(pt: POINT, delta: Int, count: Int): Unit =
+        for (_ <- 1 to count)
+            sendInput(pt, delta, MOUSEEVENTF_HWHEEL, 0, 0)
+
+    // The deltas of the horizontal wheel (count of delta, as WM_MOUSEHWHEEL: positive to the right;
+    // more than one: the notches of a move in Real Wheel Mode) sent as the lines they make together,
+    // each SB_LINERIGHT or SB_LINELEFT (pages: SB_PAGERIGHT, SB_PAGELEFT), no more than
+    // HSCROLL_LINES_MAX, then SB_ENDSCROLL. The rest of the other direction is dropped. If a message
+    // cannot be posted (e.g. to a program of an administrator, or its queue full), the rest of the
+    // scroll is sent as WM_MOUSEHWHEEL, and so are the deltas (each an input) if none of their lines
+    // was posted. Not if some were: the window would scroll twice (if it takes WM_MOUSEHWHEEL too),
+    // the lines not posted are dropped.
+    private def sendHScroll(pt: POINT, target: HScrollTarget, delta: Int, count: Int): Unit = {
         ctx.setScrolled()
         if ((hScrollRest > 0 && delta < 0) || (hScrollRest < 0 && delta > 0))
             hScrollRest = 0
-        hScrollRest += delta.toLong * hScrollChars
-        val lines = hScrollRest / WHEEL_DELTA
-        hScrollRest -= lines * WHEEL_DELTA
+        hScrollRest += delta.toLong * count * hScrollChars
+        val allLines = hScrollRest / WHEEL_DELTA
+        hScrollRest -= allLines * WHEEL_DELTA
+        val lines = Math.max(-HSCROLL_LINES_MAX, Math.min(HSCROLL_LINES_MAX, allLines))
         if (lines != 0) {
             def post(code: Int) = Host.postMessage(target.hWnd, WM_HSCROLL, code, handleOf(target.bar))
             val code = (lines > 0, hScrollPage) match {
@@ -788,7 +801,7 @@ object Windows {
                 hScrollTarget = None
                 if (posted == 0) {
                     logger.debug("sendHScroll: not posted, WM_MOUSEHWHEEL sent")
-                    sendInput(pt, delta, MOUSEEVENTF_HWHEEL, 0, 0)
+                    sendHWheels(pt, delta, count)
                 }
                 else
                     logger.debug(s"sendHScroll: $posted of ${Math.abs(lines)} lines posted")
@@ -796,11 +809,23 @@ object Windows {
         }
     }
 
-    // A delta of the horizontal wheel: to the scroll bar of H-Scroll Compatibility if there is one
-    private def sendHWheelInput(pt: POINT, delta: Int): Unit = hScrollTarget match {
-        case Some(target) => sendHScroll(pt, target, delta)
-        case None => sendInput(pt, delta, MOUSEEVENTF_HWHEEL, 0, 0)
+    // A ScrollBar control destroyed (e.g. made again) or moved to another window: its parent still
+    // gets the messages (posted), and does nothing with them
+    private def isBarGone(target: HScrollTarget): Boolean =
+        target.bar != null && Host.parentWindow(target.bar) != target.hWnd
+
+    // Deltas of the horizontal wheel (count of delta): to the scroll bar of H-Scroll Compatibility
+    // if there is one (as WM_MOUSEHWHEEL from then on if it is gone)
+    private def sendHWheelInputs(pt: POINT, delta: Int, count: Int): Unit = hScrollTarget match {
+        case Some(target) if isBarGone(target) =>
+            logger.debug("sendHWheelInputs: the scroll bar is gone, WM_MOUSEHWHEEL sent")
+            hScrollTarget = None
+            sendHWheels(pt, delta, count)
+        case Some(target) => sendHScroll(pt, target, delta, count)
+        case None => sendHWheels(pt, delta, count)
     }
+
+    private def sendHWheelInput(pt: POINT, delta: Int): Unit = sendHWheelInputs(pt, delta, 1)
 
     private var vwCount = 0
     private var hwCount = 0
@@ -907,17 +932,19 @@ object Windows {
             sendInput(pt, delta, MOUSEEVENTF_WHEEL, 0, 0)
     }
 
+    // The notches of a move sent together: each an input of the horizontal wheel, to the scroll bar
+    // of H-Scroll Compatibility as one (its lines no more than HSCROLL_LINES_MAX a move, one
+    // SB_ENDSCROLL)
     private def sendRealHWheel(pt: POINT, d: Int): Unit = {
-        def send = sendHWheelInput(pt, getHWheelDelta(d))
-
         if (isTurnMove(hLastMove, d))
             hwCount = if (quickTurn) hWheelMove else hWheelMove / 2
 
         hwCount += Math.abs(d)
 
-        while (hWheelMove > 0 && hwCount >= hWheelMove) {
-            send
-            hwCount -= hWheelMove
+        if (hWheelMove > 0 && hwCount >= hWheelMove) {
+            val notches = hwCount / hWheelMove
+            hwCount -= notches * hWheelMove
+            sendHWheelInputs(pt, getHWheelDelta(d), notches)
         }
 
         hLastMove = if (d > 0) Plus() else Minus()
@@ -1449,11 +1476,12 @@ object Windows {
             if (parent == null || Host.rootWindow(bar) == bar) None else Some(HScrollTarget(parent, bar))
         }
         // Not out of the windows it is in (ws, up to hWnd: hidden by them, shown still to
-        // IsWindowVisible): its rectangle on the screen cut by theirs, something is left (not only
+        // IsWindowVisible): its rectangle on the screen cut by their client areas (a child is shown
+        // only in its parent's: not in its title bar or frame), something is left (not only
         // overlapping each, e.g. over a parent out of hWnd and hWnd, not where they overlap)
         def isIn(ws: List[HWND])(bar: HWND): Boolean = {
             def cut(rect: Option[(Int, Int, Int, Int)], w: HWND): Option[(Int, Int, Int, Int)] =
-                (rect, Host.windowRect(w)) match {
+                (rect, Host.clientRect(w)) match {
                     case (Some((left, top, right, bottom)), Some((wLeft, wTop, wRight, wBottom))) =>
                         val (l, t, r, b) = (left max wLeft, top max wTop, right min wRight, bottom min wBottom)
                         if (l < r && t < b) Some((l, t, r, b)) else None

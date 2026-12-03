@@ -133,14 +133,19 @@ object Harness {
     val SPAN_VIEW = 49
     val SPAN_SINK = 50
     val SPAN_HBAR = 51
+    // A window (TITLE_VIEW) with two horizontal ScrollBars: one in its title bar (TITLE_HBAR: out
+    // of its client area, hidden), one shown (SHOWN_HBAR)
+    val TITLE_VIEW = 52
+    val TITLE_HBAR = 53
+    val SHOWN_HBAR = 54
     private val hScrollWindows =
         Set(LIST_VIEW, LIST_SINK, LIST_HBAR, LIST_VSINK, LIST_VBAR, TREE_VIEW, NO_BAR_VIEW, PANES, CONTENT, CONTENT_HBAR,
             SPLIT, LEFT_HBAR, RIGHT_HBAR, SINKS, UPPER_SINK, LOWER_SINK, UPPER_SINK_HBAR, LOWER_SINK_HBAR,
             DEEP, DEEP_OUTER, DEEP_INNER, DEEP_HBAR, GRIP_VIEW, GRIP, ORPHAN_BAR, ZEROS_VIEW, ZERO_BAR, LIVE_BAR,
-            OUT_VIEW, OUT_SINK, OUT_HBAR, SPAN_VIEW, SPAN_SINK, SPAN_HBAR)
+            OUT_VIEW, OUT_SINK, OUT_HBAR, SPAN_VIEW, SPAN_SINK, SPAN_HBAR, TITLE_VIEW, TITLE_HBAR, SHOWN_HBAR)
     private val scrollBars =
         Set(LIST_HBAR, LIST_VBAR, CONTENT_HBAR, LEFT_HBAR, RIGHT_HBAR, UPPER_SINK_HBAR, LOWER_SINK_HBAR, DEEP_HBAR, GRIP,
-            ORPHAN_BAR, ZERO_BAR, LIVE_BAR, OUT_HBAR, SPAN_HBAR)
+            ORPHAN_BAR, ZERO_BAR, LIVE_BAR, OUT_HBAR, SPAN_HBAR, TITLE_HBAR, SHOWN_HBAR)
     private val windowStyles: Map[Int, Long] =
         Map(LIST_VBAR -> SBS_VERT.toLong, TREE_VIEW -> WinUser.WS_HSCROLL.toLong, GRIP -> SBS_SIZEGRIP.toLong,
             OTHER_TREE -> WinUser.WS_HSCROLL.toLong)
@@ -154,7 +159,8 @@ object Harness {
         GRIP -> GRIP_VIEW,
         ZERO_BAR -> ZEROS_VIEW, LIVE_BAR -> ZEROS_VIEW,
         OUT_SINK -> OUT_VIEW, OUT_HBAR -> OUT_SINK,
-        SPAN_SINK -> SPAN_VIEW, SPAN_HBAR -> SPAN_SINK)
+        SPAN_SINK -> SPAN_VIEW, SPAN_HBAR -> SPAN_SINK,
+        TITLE_HBAR -> TITLE_VIEW, SHOWN_HBAR -> TITLE_VIEW)
     private val parentOf = windowParents.toMap
     // The rectangles of the windows (a scroll bar of no height: ZERO_BAR; one out of its parent:
     // OUT_HBAR)
@@ -168,13 +174,19 @@ object Harness {
         ORPHAN_BAR -> (0, 90, 300, 110),
         ZEROS_VIEW -> (0, 0, 300, 200), ZERO_BAR -> (0, 200, 300, 200), LIVE_BAR -> (0, 180, 300, 200),
         OUT_VIEW -> (0, 1900, 300, 2100), OUT_SINK -> (0, 1900, 300, 2000), OUT_HBAR -> (0, 2050, 300, 2070),
-        SPAN_VIEW -> (0, 2200, 300, 2300), SPAN_SINK -> (0, 2400, 300, 2500), SPAN_HBAR -> (0, 2290, 300, 2410))
+        SPAN_VIEW -> (0, 2200, 300, 2300), SPAN_SINK -> (0, 2400, 300, 2500), SPAN_HBAR -> (0, 2290, 300, 2410),
+        TITLE_VIEW -> (0, 2600, 300, 2800), TITLE_HBAR -> (0, 2605, 300, 2620), SHOWN_HBAR -> (0, 2780, 300, 2800))
+    // The client areas of the windows (TITLE_VIEW: under its title bar), as their rectangles if not
+    // given
+    private val clientRects: Map[Int, (Int, Int, Int, Int)] = Map(TITLE_VIEW -> (0, 2630, 300, 2800))
 
     // The messages posted (WM_HSCROLL): the window, the request and the scroll bar (0: none)
     private val posted = new ConcurrentLinkedQueue[(Int, Int, Int)]()
     // The messages that can still be posted (then posting fails, e.g. a queue full): all by default
     @volatile var postsLeft = Int.MaxValue
     @volatile var wheelScrollChars = 3
+    // The windows destroyed (destroyWindow): no parent from then on (GetAncestor of no window)
+    private val destroyedWindows = ConcurrentHashMap.newKeySet[Int]()
 
     // The AUMIDs looked up (of a process or a frame), and the paths of the processes, since the
     // last reset
@@ -276,7 +288,11 @@ object Harness {
         Host.isWindowVisible = _ => true
         Host.className = hWnd => if (scrollBars.contains(handleOf(hWnd))) "ScrollBar" else ""
         Host.windowRect = hWnd => windowRects.get(handleOf(hWnd))
-        Host.parentWindow = hWnd => parentOf.get(handleOf(hWnd)).map(windowOf).orNull
+        Host.clientRect = hWnd => clientRects.get(handleOf(hWnd)).orElse(Host.windowRect(hWnd))
+        Host.parentWindow = hWnd => {
+            val h = handleOf(hWnd)
+            if (destroyedWindows.contains(h)) null else parentOf.get(h).map(windowOf).orNull
+        }
         Host.childWindows = hWnd => {
             val h = handleOf(hWnd)
             windowParents.collect { case (c, p) if p == h => windowOf(c) }.toList
@@ -347,6 +363,9 @@ object Harness {
     // meanwhile)
     private val replacedAfterLookup = new ConcurrentHashMap[(Int, Int), Integer]()
     def replaceAfterLookup(x: Int, y: Int, hWnd: Int): Unit = replacedAfterLookup.put((x, y), hWnd)
+
+    // A window destroyed (e.g. a scroll bar made again)
+    def destroyWindow(hWnd: Int): Unit = destroyedWindows.add(hWnd)
 
     // The messages posted since the last call: the window, the request and the scroll bar
     def takePosted(): List[(Int, Int, Int)] = {
@@ -424,6 +443,7 @@ object Harness {
         excludedPoints.clear()
         pointWindows.clear()
         replacedAfterLookup.clear()
+        destroyedWindows.clear()
         appIdLookups.set(0)
         pathLookups.set(0)
         cursor = (500, 400)
@@ -438,6 +458,9 @@ object Harness {
         Context.ForTests.setNumber(DataID.scrollLocktime, 200)
         Context.ForTests.setNumber(DataID.pollTimeout, 200)
         Context.ForTests.setNumber(DataID.horizontalThreshold, 75)
+        Context.ForTests.setBoolean(DataID.realWheelMode, false)
+        Context.ForTests.setNumber(DataID.wheelDelta, 120)
+        Context.ForTests.setNumber(DataID.hWheelMove, 60)
         Context.ForTests.setTrigger(trigger)
         Context.ForTests.setTargetVKCode(targetVK)
         // Nothing kept of the trigger before (changeTrigger), nor of the presses

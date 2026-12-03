@@ -2379,6 +2379,7 @@ object Context {
         def setTrigger(name: String): Unit = Context.setTrigger(name)
         def setTargetVKCode(name: String): Unit = Context.setTargetVKCode(name)
         def setNumber(name: String, n: Int): Unit = setNumberOfName(name, n)
+        def setBoolean(name: String, b: Boolean): Unit = setBooleanOfName(name, b)
         def setSendMiddleClick(b: Boolean): Unit = sendMiddleClick = b
         def setDraggedLock(b: Boolean): Unit = Scroll.draggedLock = b
         def setExcludedPrograms(entries: Seq[String]): Unit = exclusions.setPrograms(entries)

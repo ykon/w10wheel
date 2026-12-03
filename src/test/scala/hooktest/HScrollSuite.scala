@@ -113,6 +113,20 @@ class HScrollSuite extends munit.FunSuite {
         deltaOfMove(100, 2250, 100)
     }
 
+    test("a ScrollBar in the title bar of its parent window (hidden by it) is not counted") {
+        reset(DataID.Middle, DataID.None)
+        // Out of the client area of the window, in its rectangle: the one shown is the only one
+        addHScrollPoint(100, 2700, TITLE_VIEW)
+        setPrograms(HSCROLL_PROGRAM)
+        scroll(100, 2700, Seq(100))
+        val posts = takePosted()
+        assert(posts.nonEmpty)
+        posts.foreach { case (hWnd, _, bar) =>
+            assertEquals(hWnd, TITLE_VIEW)
+            assertEquals(bar, SHOWN_HBAR)
+        }
+    }
+
     test("a ScrollBar beside the window, or deeper in it than its children's children, is not looked for") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 200, CONTENT)
@@ -138,7 +152,7 @@ class HScrollSuite extends munit.FunSuite {
         }
     }
 
-    test("a large delta (e.g. of a large multiplier of the custom table) keeps its direction") {
+    test("a large delta (e.g. of a large multiplier of the custom table) keeps its direction, and posts no more than 100 lines") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 100, LIST_VIEW)
         val d = deltaOfMove(100, 100, 100)
@@ -152,6 +166,47 @@ class HScrollSuite extends munit.FunSuite {
         assertEquals(posts.length, 5)
         val code = if (d > 0) SB_LINERIGHT else SB_LINELEFT
         posts.foreach(p => assertEquals(p._2, code))
+
+        // No more than 100 lines posted for it (not until the queue of the window is full), then
+        // SB_ENDSCROLL
+        postsLeft = Int.MaxValue
+        scroll(100, 100, Seq(2000000000))
+        assertEquals(takePosted(), linesPosted(LIST_SINK, code, 100, LIST_HBAR))
+    }
+
+    test("in Real Wheel Mode, the notches of a move are posted as one delta (no more than 100 lines), else sent each as an input") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 100, LIST_VIEW)
+        Context.ForTests.setBoolean(DataID.realWheelMode, true)
+        Context.ForTests.setNumber(DataID.hWheelMove, 10)
+        setPrograms(HSCROLL_PROGRAM)
+        // 40 notches of a notch (120) each 3 lines: 120 lines
+        scroll(100, 100, Seq(400))
+        val posts = takePosted()
+        assertEquals(posts.count(_._2 != SB_ENDSCROLL), 100)
+        assertEquals(requests(SB_ENDSCROLL, posts), 1)
+        assertEquals(posts.last._2, SB_ENDSCROLL)
+        assertEquals(hWheels(takeSent(Int.MaxValue, 100)), Nil)
+
+        // Not posted: each notch an input of the horizontal wheel (a notch, 120), as out of the list
+        postsLeft = 0
+        scroll(100, 100, Seq(400))
+        val notches = hWheels(takeSent(40, 500))
+        assertEquals(notches.length, 40)
+        notches.foreach(n => assertEquals(Math.abs(n), WHEEL_DELTA))
+
+        // The scroll bar gone: the same
+        postsLeft = Int.MaxValue
+        down(Middle, 100, 100, 100)
+        Windows.sendWheelRaw(400, 0)
+        assert(takePosted().nonEmpty)
+        destroyWindow(LIST_HBAR)
+        Windows.sendWheelRaw(400, 0)
+        up(Middle, 100, 100, 1000)
+        assertEquals(takePosted(), Nil)
+        val gone = hWheels(takeSent(40, 500))
+        assertEquals(gone.length, 40)
+        gone.foreach(n => assertEquals(Math.abs(n), WHEEL_DELTA))
     }
 
     test("a ScrollBar of no size in the window is not taken before one shown") {
@@ -206,6 +261,10 @@ class HScrollSuite extends munit.FunSuite {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 100, LIST_VIEW)
         val d = deltaOfMove(100, 100, 100)
+        // A small move (not under the threshold of the horizontal scroll): its lines not more than
+        // HSCROLL_LINES_MAX at 100 characters
+        Context.ForTests.setNumber(DataID.horizontalThreshold, 0)
+        val small = deltaOfMove(100, 100, 30)
         setPrograms(HSCROLL_PROGRAM)
 
         wheelScrollChars = WHEEL_PAGESCROLL
@@ -215,12 +274,13 @@ class HScrollSuite extends munit.FunSuite {
         val pageCode = if (pages > 0) SB_PAGERIGHT else SB_PAGELEFT
         assertEquals(takePosted(), linesPosted(LIST_SINK, pageCode, Math.abs(pages), LIST_HBAR))
 
-        val lines = d * 100 / WHEEL_DELTA
+        val lines = small * 100 / WHEEL_DELTA
+        assert(Math.abs(lines) >= 1 && Math.abs(lines) <= 99, s"lines: $lines")
         val lineCode = if (lines > 0) SB_LINERIGHT else SB_LINELEFT
         // More than 100, and more than Int.MaxValue (unsigned: negative here, not WHEEL_PAGESCROLL)
         for (chars <- Seq(100000, Int.MinValue, -2)) {
             wheelScrollChars = chars
-            scroll(100, 100, Seq(100))
+            scroll(100, 100, Seq(30))
             assertEquals(takePosted(), linesPosted(LIST_SINK, lineCode, Math.abs(lines), LIST_HBAR), s"chars: $chars")
         }
     }
@@ -265,6 +325,23 @@ class HScrollSuite extends munit.FunSuite {
         scroll(100, 100, Seq(100))
         assertEquals(takePosted().length, lines)
         assertEquals(hWheels(takeSent(Int.MaxValue, 100)), Nil)
+    }
+
+    test("a ScrollBar destroyed while scrolling gets no message, WM_MOUSEHWHEEL is sent") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 100, LIST_VIEW)
+        val d = deltaOfMove(100, 100, 100)
+        setPrograms(HSCROLL_PROGRAM)
+        down(Middle, 100, 100, 100)
+        Windows.sendWheelRaw(100, 0)
+        assert(takePosted().nonEmpty)
+        // Its parent still there (posting to it succeeds), e.g. the bar made again
+        destroyWindow(LIST_HBAR)
+        Windows.sendWheelRaw(100, 0)
+        Windows.sendWheelRaw(100, 0)
+        up(Middle, 100, 100, 1000)
+        assertEquals(takePosted(), Nil)
+        assertEquals(hWheels(takeSent(2, 500)), List(d, d))
     }
 
     test("with an empty list, no program is looked up") {

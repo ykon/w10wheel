@@ -8,7 +8,7 @@ package hooktest
 import com.sun.jna.{ Native, Pointer }
 import com.sun.jna.platform.win32.{ BaseTSD, Guid, Kernel32, User32, WinNT, WinUser }
 import com.sun.jna.platform.win32.WinDef._
-import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT }
+import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT, WINDOWINFO }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 import com.sun.jna.ptr.{ IntByReference, PointerByReference }
@@ -120,6 +120,19 @@ object Host {
     @volatile var windowRect: HWND => Option[(Int, Int, Int, Int)] = hWnd => {
         val r = new RECT
         if (u32.GetWindowRect(hWnd, r)) Some((r.left, r.top, r.right, r.bottom)) else None
+    }
+
+    // The same of its client area (not its title bar and frame: its children are shown only in
+    // it). By GetWindowInfo, not GetClientRect and ClientToScreen: of a right-to-left window
+    // (mirrored), that gives the right edge as its left.
+    @volatile var clientRect: HWND => Option[(Int, Int, Int, Int)] = hWnd => {
+        val wi = new WINDOWINFO
+        if (u32.GetWindowInfo(hWnd, wi)) {
+            val r = wi.rcClient
+            Some((r.left, r.top, r.right, r.bottom))
+        }
+        else
+            None
     }
 
     // A message posted to a window (WM_HSCROLL), lParam a window's handle (0: none): false if it
