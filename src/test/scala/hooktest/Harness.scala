@@ -162,11 +162,17 @@ object Harness {
     val ROWS = 57
     val ROW1_HBAR = 58
     val ROW2_HBAR = 59
-    private val hScrollWindows = (LIST_VIEW to RIGHT_HBAR).toSet ++ (SINKS to ROW2_HBAR)
+    // A window (UPPER_ONLY: its client area from 2600) that draws an upper pane (2600 to 2700) with
+    // its ScrollBar under it (UPPER_ONLY_HBAR: 2700 to 2720) and a lower pane (2720 to 2820) with none
+    val UPPER_ONLY = 60
+    val UPPER_ONLY_HBAR = 61
+    private val hScrollWindows = (LIST_VIEW to RIGHT_HBAR).toSet ++ (SINKS to UPPER_ONLY_HBAR)
     private val scrollBars =
         Set(LIST_HBAR, LIST_VBAR, CONTENT_HBAR, UPPER_HBAR, LOWER_HBAR, BOTTOM_HBAR, THIN_HBAR, DIVIDED_HBAR, GRIP,
             ORPHAN_BAR, FOLDED_HBAR, ZERO_BAR, LIVE_BAR, LEFT_HBAR, RIGHT_HBAR, UPPER_SINK_HBAR, LOWER_SINK_HBAR,
-            TOP_HBAR, MIXED_UPPER_HBAR, MIXED_LOWER_HBAR, ROW1_HBAR, ROW2_HBAR)
+            TOP_HBAR, MIXED_UPPER_HBAR, MIXED_LOWER_HBAR, ROW1_HBAR, ROW2_HBAR, UPPER_ONLY_HBAR)
+    // The tops of the client areas (TOP_BAR_VIEW: its bar at its top)
+    private val clientTops: Map[Int, Int] = Map(TOP_BAR_VIEW -> 1800, UPPER_ONLY -> 2600)
     private val windowStyles: Map[Int, Long] =
         Map(LIST_VBAR -> SBS_VERT.toLong, TREE_VIEW -> WinUser.WS_HSCROLL.toLong, GRIP -> SBS_SIZEGRIP.toLong,
             OTHER_TREE -> WinUser.WS_HSCROLL.toLong)
@@ -184,7 +190,8 @@ object Harness {
         LOWER_SINK -> SINKS, UPPER_SINK -> SINKS, UPPER_SINK_HBAR -> UPPER_SINK, LOWER_SINK_HBAR -> LOWER_SINK,
         TOP_HBAR -> TOP_BAR_VIEW,
         MIXED_UPPER_HBAR -> MIXED, MIXED_SINK -> MIXED, MIXED_LOWER_HBAR -> MIXED_SINK,
-        ROW1_HBAR -> ROWS, ROW2_HBAR -> ROWS)
+        ROW1_HBAR -> ROWS, ROW2_HBAR -> ROWS,
+        UPPER_ONLY_HBAR -> UPPER_ONLY)
     private val parentOf = windowParents.toMap
     private val windowRects: Map[Int, (Int, Int, Int, Int)] = Map(
         CONTENT -> (0, 100, 300, 300), CONTENT_HBAR -> (0, 300, 300, 320),
@@ -200,7 +207,8 @@ object Harness {
         UPPER_SINK_HBAR -> (0, 1600, 300, 1620), LOWER_SINK_HBAR -> (0, 1720, 300, 1740),
         TOP_HBAR -> (0, 1800, 300, 1820),
         MIXED_UPPER_HBAR -> (0, 2000, 300, 2020), MIXED_LOWER_HBAR -> (0, 2120, 300, 2140),
-        ROW1_HBAR -> (0, 2300, 300, 2320), ROW2_HBAR -> (0, 2420, 300, 2440))
+        ROW1_HBAR -> (0, 2300, 300, 2320), ROW2_HBAR -> (0, 2420, 300, 2440),
+        UPPER_ONLY_HBAR -> (0, 2700, 300, 2720))
 
     // The messages posted (WM_HSCROLL): the window, the request and the scroll bar (0: none)
     private val posted = new ConcurrentLinkedQueue[(Int, Int, Int)]()
@@ -308,6 +316,7 @@ object Harness {
         Host.isWindowVisible = _ => true
         Host.className = hWnd => if (scrollBars.contains(handleOf(hWnd))) "ScrollBar" else ""
         Host.windowRect = hWnd => windowRects.get(handleOf(hWnd))
+        Host.clientTop = hWnd => clientTops.get(handleOf(hWnd))
         Host.parentWindow = hWnd => parentOf.get(handleOf(hWnd)).map(windowOf).orNull
         Host.childWindows = hWnd => {
             val h = handleOf(hWnd)

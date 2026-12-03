@@ -177,6 +177,9 @@ trait User32ExTrait extends User32
     // the length of its name, 0 if it failed. Not in User32 of jna-platform.
     def RealGetWindowClassW(hwnd: HWND, ptszClassName: Array[Char], cchClassNameMax: Int): Int
 
+    // A point of the client area of a window to the screen, in place. Not in User32 of jna-platform.
+    def ClientToScreen(hWnd: HWND, lpPoint: POINT): Boolean
+
     // Whether it was posted (that of User32 of jna-platform returns nothing)
     def PostMessageW(hWnd: HWND, msg: Int, wParam: WPARAM, lParam: LPARAM): Boolean
 

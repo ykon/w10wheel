@@ -216,6 +216,18 @@ class HScrollSuite extends munit.FunSuite {
         deltaOfMove(100, 2490, 100)
     }
 
+    test("a pane with no bar under the only bar, that of the pane above it, scrolls none") {
+        reset(DataID.Middle, DataID.None)
+        addHScrollPoint(100, 2650, UPPER_ONLY)
+        addHScrollPoint(100, 2770, UPPER_ONLY)
+        setPrograms(HSCROLL_PROGRAM)
+        // The upper pane: its bar
+        scroll(100, 2650, Seq(100))
+        assertEquals(takePosted().map(_._3).distinct, List(UPPER_ONLY_HBAR))
+        // The lower pane: not the bar of the upper one (not at the top of the window)
+        deltaOfMove(100, 2770, 100)
+    }
+
     test("a window with one bar at its top scrolls it, none under the cursor") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 1900, TOP_BAR_VIEW)

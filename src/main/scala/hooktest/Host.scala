@@ -122,6 +122,13 @@ object Host {
         if (u32.GetWindowRect(hWnd, r)) Some((r.left, r.top, r.right, r.bottom)) else None
     }
 
+    // The top of the client area of a window on the screen (under its title bar, its menu and its
+    // border), None if it cannot be read
+    @volatile var clientTop: HWND => Option[Int] = hWnd => {
+        val p = new POINT(0, 0)
+        if (u32ex.ClientToScreen(hWnd, p)) Some(p.y) else None
+    }
+
     // A message posted to a window (WM_HSCROLL), lParam a window's handle (0: none): false if it
     // could not be (e.g. to a program of an administrator, W10Wheel not being one)
     @volatile var postMessage: (HWND, Int, Int, Long) => Boolean =
