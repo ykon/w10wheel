@@ -231,6 +231,19 @@ trait Shell32ExTrait extends com.sun.jna.win32.StdCallLibrary {
     // by DestroyIcon.
     def SHGetFileInfoW(pidl: Pointer, attributes: Int, info: SHFILEINFO, size: Int, flags: Int): Pointer
     def SHGetFileInfoW(path: WString, attributes: Int, info: SHFILEINFO, size: Int, flags: Int): Pointer
+
+    // 0 if it succeeded (see SHFILEOPSTRUCT)
+    def SHFileOperationW(op: SHFILEOPSTRUCT): Int
+}
+
+object Advapi32Ex {
+    val INSTANCE = Native.load("advapi32", classOf[Advapi32ExTrait])
+}
+
+trait Advapi32ExTrait extends com.sun.jna.win32.StdCallLibrary {
+    // Whether the token (null: of this thread, or of the process if it does not impersonate) has the
+    // SID enabled (e.g. a group, not one for deny only): isMember not 0
+    def CheckTokenMembership(token: Pointer, sid: Pointer, isMember: IntByReference): Boolean
 }
 
 object Ole32Ex {
