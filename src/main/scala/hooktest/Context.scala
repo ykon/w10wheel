@@ -1321,16 +1321,21 @@ object Context {
         AutoStart.inBackground(read())(res => javax.swing.SwingUtilities.invokeLater(() => {
             autoStartBusy = false
             owner.setCursor(java.awt.Cursor.getDefaultCursor)
-            res.foreach((status, _) => {
-                status.failed.foreach(e => logger.warn(s"registerAutoStart: $e"))
-                autoStartStatus = Some(status)
-            })
+            res.foreach((status, _) => autoStartStatus = Some(status))
             Option(settingsDialog).foreach(_.refreshValues())
-            val others = res.toOption.flatMap(_._2.toOption).getOrElse(Nil)
-            res.toOption.flatMap(_._2.failed.toOption).foreach(e => logger.warn(s"findOthers: $e"))
+            // Either not read: what Register would do cannot be told (e.g. replace the task of
+            // another W10Wheel), nor which ones would start W10Wheel twice. Stopped before deleting
+            // or confirming anything; Register stays enabled, to try again.
+            val found = res.flatMap((status, others) => status.flatMap(_ => others))
+            found.failed.foreach(e => logger.warn(s"registerAutoStart: $e"))
             // Closed meanwhile (e.g. Esc after Register): no box after the dialog has gone. Not if
             // it is registered here now (e.g. by another W10Wheel meanwhile): nothing to do.
-            if (owner.isVisible && !isAutoStartHere) confirmRegister(owner, exe, others)
+            if (owner.isVisible) found match {
+                case scala.util.Failure(e) =>
+                    Dialog.showError(owner, convLang("The auto start could not be registered"), new Exception(AutoStart.errorMessage(e)))
+                case scala.util.Success(others) =>
+                    if (!isAutoStartHere) confirmRegister(owner, exe, others)
+            }
         }))
     })
 
