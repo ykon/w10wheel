@@ -271,9 +271,11 @@ class AutoStartSuite extends munit.FunSuite {
         for ((hive, view, root, sam) <- Seq((Hive.CurrentUser, View.Default, WinReg.HKEY_CURRENT_USER, 0),
                                             (Hive.LocalMachine, View.Registry64, WinReg.HKEY_LOCAL_MACHINE, WinNT.KEY_WOW64_64KEY),
                                             (Hive.LocalMachine, View.Registry32, WinReg.HKEY_LOCAL_MACHINE, WinNT.KEY_WOW64_32KEY))) {
-            val read = AutoStart.runValues(hive, view)
+            // The empty ones left out: not a command, and an empty value of 0 bytes is not a String
+            // for registryGetValues (but a char array)
+            val read = AutoStart.runValues(hive, view).filter(_._2.nonEmpty)
             scala.util.Try(Advapi32Util.registryGetValues(root, runKey, sam).asScala.toSeq).foreach(all => {
-                val strings = all.collect { case (name, value: String) => name }
+                val strings = all.collect { case (name, value: String) if value.nonEmpty => name }
                 assertEquals(read.map(_._1).sorted, strings.sorted, s"$hive $view")
                 read.filter(!_._2.contains('%')).foreach { case (name, command) =>
                     assert(all.toMap.get(name).contains(command) ||
