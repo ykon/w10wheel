@@ -1292,6 +1292,9 @@ object Context {
                     None
                 }
                 catch {
+                    // Not what was confirmed: Register again shows it as it is now
+                    case _: AutoStart.ChangedException =>
+                        Some(s"${AutoStart.location(f)}: ${convLang("Changed after it was found: not deleted")}")
                     case e: Exception =>
                         logger.warn(s"deleteExisting: $e")
                         Some(s"${AutoStart.location(f)}: ${Option(e.getMessage).getOrElse(e.toString)}")

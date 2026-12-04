@@ -74,6 +74,7 @@ private object LocaleData {
         "Registry (Run, all users)" -> "レジストリ (Run・全ユーザー)",
         "The auto start could not be registered" -> "自動起動を登録できませんでした",
         "Some auto starts could not be deleted" -> "削除できなかった自動起動があります",
+        "Changed after it was found: not deleted" -> "確認後に変更されたため、削除しませんでした",
         "Unregister the auto start?" -> "自動起動を解除しますか？",
         "The task of W10Wheel is deleted from Task Scheduler: W10Wheel is no longer started at sign-in." ->
             "タスクスケジューラーから W10Wheel のタスクを削除します。サインイン時に起動しなくなります。",
