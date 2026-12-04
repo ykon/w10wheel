@@ -245,10 +245,12 @@ object NotchSound {
     }
 
     // Started at the first sound. Of the normal priority, as the threads of the hooks and of the
-    // sender: never above them.
+    // sender: never above them. Set, not inherited: the first sound may be a preview, on the Swing
+    // thread (of a higher priority).
     private lazy val player: Thread = {
         val t = new Thread(() => playerLoop(), "NotchSound")
         t.setDaemon(true)
+        t.setPriority(Thread.NORM_PRIORITY)
         t.start()
         t
     }
