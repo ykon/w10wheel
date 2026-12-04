@@ -1317,7 +1317,16 @@ object Context {
         autoStartBusy = true
         owner.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR))
         Option(settingsDialog).foreach(_.refreshValues())
-        val read = () => (scala.util.Try(AutoStart.getStatus(exe)), scala.util.Try(AutoStart.findOthers()))
+        // Not searched if it is not needed (a second or so): the state could not be read (the
+        // registration stops), or it is registered here now (nothing to do)
+        val read = () => {
+            val status = scala.util.Try(AutoStart.getStatus(exe))
+            val others = status.flatMap {
+                case AutoStart.Status.Registered => scala.util.Success(Nil)
+                case _ => scala.util.Try(AutoStart.findOthers())
+            }
+            (status, others)
+        }
         AutoStart.inBackground(read())(res => javax.swing.SwingUtilities.invokeLater(() => {
             autoStartBusy = false
             owner.setCursor(java.awt.Cursor.getDefaultCursor)
