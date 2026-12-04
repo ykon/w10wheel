@@ -178,9 +178,9 @@ object NotchSound {
     // (PlaySound reads them while it plays: kept referenced, else the GC would free them)
     private case class Sounds(kind: Kind, volume: Int, images: Array[Memory])
 
-    // Made as they are kept (nothing to make when they are switched to). If anything cannot be made
-    // (e.g. out of memory), the memory of the images made is freed.
-    private def makeSounds(k: Kind, v: Int): Sounds = {
+    // Made as they are kept (Some: nothing to make when they are switched to). If anything cannot be
+    // made (e.g. out of memory), the memory of the images made is freed.
+    private def makeSounds(k: Kind, v: Int): Some[Sounds] = {
         val images = new Array[Memory](MAX_CLICKS)
         try {
             val click = synthesize(k)
@@ -190,7 +190,7 @@ object NotchSound {
                 images(i) = new Memory(image.length)
                 images(i).write(0, image, 0, image.length)
             }
-            Sounds(k, v, images)
+            Some(Sounds(k, v, images))
         }
         catch {
             case e: Throwable =>
@@ -229,9 +229,9 @@ object NotchSound {
                             // freed twice), then the oldest freed
                             val oldest = previous
                             previous = current
-                            current = Some(next)
+                            current = next
                             oldest.foreach(freeSounds)
-                            next
+                            next.value
                     }
                     val flags = WinmmEx.SND_MEMORY | WinmmEx.SND_ASYNC | WinmmEx.SND_NODEFAULT
                     WinmmEx.INSTANCE.PlaySoundW(sounds.images(Math.min(n, MAX_CLICKS) - 1), null, flags)
