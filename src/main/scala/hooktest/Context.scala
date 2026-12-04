@@ -1317,18 +1317,30 @@ object Context {
             Option(settingsDialog).foreach(_.refreshValues())
             res.failed.foreach(e => logger.warn(s"findOthers: $e"))
             val others = res.getOrElse(Nil)
-            val current = autoStartStatus match {
-                case Some(scala.util.Success(AutoStart.Status.OtherProgram(command))) if command.nonEmpty =>
-                    s"\n${convLang("Registered now")}: $command"
-                case _ => ""
+            // Registered for another W10Wheel.exe (e.g. W10Wheel.NET, or a copy in another folder):
+            // the task is the same (taskName), replaced by the registration. Said as a replacement,
+            // with what it runs now before this program (not among the existing ones to be deleted:
+            // nothing is left to start W10Wheel twice).
+            val replaced = autoStartStatus match {
+                case Some(scala.util.Success(AutoStart.Status.OtherProgram(command))) => Some(command)
+                case _ => None
+            }
+            val current = replaced.filter(_.nonEmpty).map(c => s"${convLang("Registered now")}: $c\n").getOrElse("")
+            val intro = replaced match {
+                case Some(_) =>
+                    convLang("The auto start registered for another W10Wheel.exe is replaced with this program.") + "\n"
+                case None => ""
             }
             val text =
-                s"${convLang("W10Wheel starts as administrator when this user signs in (a task of Task Scheduler).")}\n\n" +
-                s"${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}$current\n\n" +
+                s"$intro${convLang("W10Wheel starts as administrator when this user signs in (a task of Task Scheduler).")}\n\n" +
+                s"$current${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}\n\n" +
                 convLang("It starts without the confirmation of User Account Control: a folder that only administrators can change, such as Program Files, is recommended.")
+            val (heading, action) =
+                if (replaced.isDefined) ("Replace the auto start?", "Replace")
+                else ("Register the auto start?", "Register")
             val shield = SettingsUI.shieldIcon(32)
             if ((others.isEmpty || deleteExisting(owner, others)) &&
-                Dialog.confirm(owner, convLang("Register the auto start?"), text, convLang("Register"), shield)) {
+                Dialog.confirm(owner, convLang(heading), text, convLang(action), shield)) {
                 try AutoStart.register(exe)
                 catch {
                     case e: Exception => Dialog.showError(owner, convLang("The auto start could not be registered"), e)
