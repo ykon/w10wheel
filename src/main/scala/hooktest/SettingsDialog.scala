@@ -318,13 +318,18 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     // A check box with the box of its choice on its right, enabled while it is checked (e.g. the
-    // keyboard trigger and its key)
+    // keyboard trigger and its key). enabled: as addCheck, for both.
     def addCheckComboBox(engText: String, get: () => Boolean, set: Boolean => Unit,
                          items: Seq[(String, String)], isCurrent: String => Boolean, setItem: String => Unit,
+                         enabled: Option[() => Boolean] = None,
                          tip: Option[String] = None, key: Option[String] = None): Unit = {
         val check = checkBox(engText, get, set)
         val cb = comboBox(items, isCurrent, setItem)
-        register(Binding(() => cb.setEnabled(check.isSelected), ignore))
+        register(Binding(() => {
+            val b = enabled.forall(f => f())
+            check.setEnabled(b)
+            cb.setEnabled(b && check.isSelected)
+        }, ignore))
         tipOn(Seq(check, cb), tip, key)
         addRow(Seq((check, 1), (cb, 2)))
     }

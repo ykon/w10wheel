@@ -915,7 +915,8 @@ object Windows {
 
     // On a turn, the move left from the other direction does not count: start counting again as
     // at the scroll start (quickTurn sends a notch at once, like quickFirst).
-    // A move larger than wheelMove sends a notch for each wheelMove.
+    // A move larger than wheelMove sends a notch for each wheelMove. The notch sound (an option) plays
+    // the clicks of the notches, of the vertical wheel only (fewer on a fast scroll: see NotchSound).
     private def sendRealVWheel(pt: POINT, d: Int): Unit = {
         def send = sendInput(pt, getVWheelDelta(d), MOUSEEVENTF_WHEEL, 0, 0)
 
@@ -924,10 +925,15 @@ object Windows {
 
         vwCount += Math.abs(d)
 
+        var notches = 0
         while (vWheelMove > 0 && vwCount >= vWheelMove) {
             send
             vwCount -= vWheelMove
+            notches += 1
         }
+
+        if (notches > 0 && NotchSound.isEnabled)
+            Host.playNotches(notches)
 
         vLastMove = if (d > 0) Plus() else Minus()
     }

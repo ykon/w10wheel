@@ -30,6 +30,10 @@ object Host {
     @volatile var sendInput: INPUT => Boolean =
         input => u32.SendInput(new DWORD(1), Array(input), input.size()).intValue() == 1
 
+    // The clicks of the notches sent in Real Wheel Mode, when the notch sound is enabled (NotchSound)
+    @volatile var playNotches: Int => Unit =
+        n => NotchSound.play(n)
+
     // The state of a key now (GetAsyncKeyState)
     @volatile var getAsyncKeyState: Int => Short =
         vk => u32.GetAsyncKeyState(vk)
