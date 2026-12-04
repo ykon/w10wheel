@@ -1317,10 +1317,11 @@ object Context {
             Option(settingsDialog).foreach(_.refreshValues())
             res.failed.foreach(e => logger.warn(s"findOthers: $e"))
             val others = res.getOrElse(Nil)
-            // Registered for another W10Wheel.exe (e.g. W10Wheel.NET, or a copy in another folder):
-            // the task is the same (taskName), replaced by the registration. Said as a replacement,
-            // with what it runs now before this program (not among the existing ones to be deleted:
-            // nothing is left to start W10Wheel twice).
+            // Registered for another program (e.g. W10Wheel.NET, a copy in another folder, or changed
+            // in Task Scheduler to another program or to none): the task is the same (taskName),
+            // replaced by the registration. Said as a replacement, whatever it runs now, with that
+            // before this program (not among the existing ones to be deleted: nothing is left to
+            // start W10Wheel twice).
             val replaced = autoStartStatus match {
                 case Some(scala.util.Success(AutoStart.Status.OtherProgram(command))) => Some(command)
                 case _ => None
@@ -1328,7 +1329,7 @@ object Context {
             val current = replaced.filter(_.nonEmpty).map(c => s"${convLang("Registered now")}: $c\n").getOrElse("")
             val intro = replaced match {
                 case Some(_) =>
-                    convLang("The auto start registered for another W10Wheel.exe is replaced with this program.") + "\n"
+                    convLang("The auto start registered now is replaced with this program.") + "\n"
                 case None => ""
             }
             val text =
