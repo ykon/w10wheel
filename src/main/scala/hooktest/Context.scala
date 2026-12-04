@@ -1197,6 +1197,160 @@ object Context {
         }
     }
 
+    // The auto start (AutoStart) as shown in the General page: read when the settings dialog is
+    // activated (shown, or back from another window: it may have been changed in Task Scheduler)
+    // and after a change, not at each refresh (Task Scheduler is asked, some milliseconds); on the
+    // thread of AutoStart, not to stop the dialog. Not read when W10Wheel is not running as
+    // administrator (nothing can be changed then, and the task may not be readable), nor without
+    // its launcher (e.g. sbt run: no W10Wheel.exe to register). On the Swing thread.
+    private var autoStartStatus: Option[scala.util.Try[AutoStart.Status]] = None
+
+    // The state compared: an error as any error (its exception is new each time)
+    private def autoStartKey(status: Option[scala.util.Try[AutoStart.Status]]): Option[Option[AutoStart.Status]] =
+        status.map(_.toOption)
+
+    // The state as the dialog last showed it (autoStartNote, at each refresh): compared to what is
+    // read, the dialog refreshed only if it does not show it
+    private var autoStartShown: Option[Option[AutoStart.Status]] = None
+
+    // Set while the other auto starts are searched (a second or so): the buttons grayed
+    private var autoStartBusy = false
+
+    private def autoStartExe: Option[String] =
+        Admin.appPath.filter(_ => Admin.isAdmin)
+
+    private def canChangeAutoStart: Boolean =
+        autoStartExe.isDefined && !restarting && !autoStartBusy
+
+    private def refreshIfAutoStartNotShown(): Unit =
+        if (autoStartKey(autoStartStatus) != autoStartShown) Option(settingsDialog).foreach(_.refreshValues())
+
+    // Read again (later), and the dialog refreshed if it does not show it
+    private def readAutoStartStatus(): Unit = {
+        autoStartExe match {
+            case None =>
+                autoStartStatus = None
+                refreshIfAutoStartNotShown()
+            case Some(exe) =>
+                AutoStart.inBackground(AutoStart.getStatus(exe))(res => javax.swing.SwingUtilities.invokeLater(() => {
+                    res.failed.foreach(e => logger.warn(s"readAutoStartStatus: $e"))
+                    autoStartStatus = Some(res)
+                    refreshIfAutoStartNotShown()
+                }))
+        }
+    }
+
+    // Registered for this program and started at sign-in (else Register repairs or updates it)
+    private def isAutoStartHere: Boolean =
+        autoStartStatus.exists(_.toOption.contains(AutoStart.Status.Registered))
+
+    // Registered, maybe for another program, disabled or changed (Unregister deletes it)
+    private def isAutoStartRegistered: Boolean =
+        autoStartStatus.exists(_.toOption.exists(_ != AutoStart.Status.NotRegistered))
+
+    // The note under the buttons, only when needed: the state is told by the buttons (Register
+    // grayed once registered, Unregister while not). Why the buttons are grayed first (not
+    // administrator: the state is not read), else a warning.
+    private def autoStartNote(): Option[(NoteKind, String)] = {
+        // Called at each refresh: what the dialog shows now (refreshIfAutoStartNotShown)
+        autoStartShown = autoStartKey(autoStartStatus)
+        val note = autoStartStatus match {
+            case _ if !Admin.isAdmin => Some((NoteKind.Info, "Available when W10Wheel is running as administrator"))
+            case Some(scala.util.Success(AutoStart.Status.OtherProgram(_))) =>
+                Some((NoteKind.Warning, "Registered for another W10Wheel.exe"))
+            case Some(scala.util.Success(AutoStart.Status.Disabled)) =>
+                Some((NoteKind.Warning, "Disabled in Task Scheduler (Register enables it)"))
+            case Some(scala.util.Success(AutoStart.Status.Changed)) =>
+                Some((NoteKind.Warning, "Changed in Task Scheduler (Register repairs it)"))
+            case Some(scala.util.Failure(_)) => Some((NoteKind.Warning, "The task could not be read"))
+            case _ => None
+        }
+        note.map((kind, text) => (kind, convLang(text)))
+    }
+
+    // The other auto starts of W10Wheel found, before the confirmation of the registration (a box of
+    // its own: a warning, apart from what is registered), deleted as soon as Delete is pressed (the
+    // user has confirmed it). True if they are all deleted. Not registered without deleting them:
+    // W10Wheel would be started twice at sign-in (the second one only fails, as a double launch). If
+    // some cannot be deleted, it is told and nothing is registered (Register again lists those left).
+    private def deleteExisting(owner: java.awt.Window, others: Seq[AutoStart.Found]): Boolean = {
+        def kind(found: AutoStart.Found): String = {
+            val all = AutoStart.isForAllUsers(found)
+            found match {
+                case _: AutoStart.Found.ScheduledTask => if (all) "Task Scheduler (all users)" else "Task Scheduler"
+                case _: AutoStart.Found.Shortcut => if (all) "Startup folder (all users)" else "Startup folder"
+                case _: AutoStart.Found.RunValue => if (all) "Registry (Run, all users)" else "Registry (Run)"
+            }
+        }
+        val lines = others.map(f => s"${convLang(kind(f))}: ${AutoStart.location(f)}\n    ${AutoStart.command(f)}")
+        if (Dialog.confirm(owner, convLang("Existing auto starts were found"),
+                           convLang("W10Wheel cannot run twice: the existing ones are deleted.") + "\n\n" + lines.mkString("\n"),
+                           convLang("Delete"))) {
+            val failed = others.flatMap(f => {
+                try {
+                    AutoStart.delete(f)
+                    None
+                }
+                catch {
+                    case e: Exception =>
+                        logger.warn(s"deleteExisting: $e")
+                        Some(s"${AutoStart.location(f)}: ${Option(e.getMessage).getOrElse(e.toString)}")
+                }
+            })
+            if (failed.nonEmpty)
+                Dialog.showError(owner, convLang("Some auto starts could not be deleted"), new Exception(failed.mkString("\n")))
+            failed.isEmpty
+        }
+        else false
+    }
+
+    // Registered for this program (a task of Task Scheduler) after a confirmation. The other auto
+    // starts of W10Wheel are searched first (a second or so, the buttons grayed meanwhile): if any,
+    // they are deleted before (deleteExisting).
+    private def registerAutoStart(owner: java.awt.Window): Unit = autoStartExe.foreach(exe => {
+        autoStartBusy = true
+        owner.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR))
+        Option(settingsDialog).foreach(_.refreshValues())
+        AutoStart.inBackground(AutoStart.findOthers())(res => javax.swing.SwingUtilities.invokeLater(() => {
+            autoStartBusy = false
+            owner.setCursor(java.awt.Cursor.getDefaultCursor)
+            Option(settingsDialog).foreach(_.refreshValues())
+            res.failed.foreach(e => logger.warn(s"findOthers: $e"))
+            val others = res.getOrElse(Nil)
+            val current = autoStartStatus match {
+                case Some(scala.util.Success(AutoStart.Status.OtherProgram(command))) if command.nonEmpty =>
+                    s"\n${convLang("Registered now")}: $command"
+                case _ => ""
+            }
+            val text =
+                s"${convLang("W10Wheel starts as administrator when this user signs in (a task of Task Scheduler).")}\n\n" +
+                s"${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}$current\n\n" +
+                convLang("It starts without the confirmation of User Account Control: a folder that only administrators can change, such as Program Files, is recommended.")
+            val shield = SettingsUI.shieldIcon(32)
+            if ((others.isEmpty || deleteExisting(owner, others)) &&
+                Dialog.confirm(owner, convLang("Register the auto start?"), text, convLang("Register"), shield)) {
+                try AutoStart.register(exe)
+                catch {
+                    case e: Exception => Dialog.showError(owner, convLang("The auto start could not be registered"), e)
+                }
+            }
+            readAutoStartStatus()
+        }))
+    })
+
+    // The task of W10Wheel deleted after a confirmation (the other auto starts are left as they are)
+    private def unregisterAutoStart(owner: java.awt.Window): Unit = {
+        if (Dialog.confirm(owner, convLang("Unregister the auto start?"),
+                           convLang("The task of W10Wheel is deleted from Task Scheduler: W10Wheel is no longer started at sign-in."),
+                           convLang("Unregister"))) {
+            try AutoStart.unregister()
+            catch {
+                case e: Exception => Dialog.showError(owner, convLang("The auto start could not be unregistered"), e)
+            }
+            readAutoStartStatus()
+        }
+    }
+
     // From the settings dialog (owner). The settings of the selected properties are stored first: if
     // some could not be (e.g. a read-only file, or properties not loaded), switching loses them,
     // which is asked. The properties switched to are loaded only if they can be read: else nothing
@@ -1323,6 +1477,9 @@ object Context {
         dialog.addBottomButton("Reset to defaults", () => resetSettings(owner))
         // Instead of the hint that the changes are stored (storeStatus)
         dialog.status = () => storeStatus.map(text => (NoteKind.Warning, convLang(text)))
+        // The task of the auto start read again: it may have been changed in Task Scheduler while the
+        // dialog was not active (e.g. disabled). Refreshed only if it does not show it.
+        dialog.activated = () => readAutoStartStatus()
 
         val general = dialog.addPage("General")
         general.addComboBox("Language", Seq(DataID.English -> "English", DataID.Japanese -> "Japanese"),
@@ -1342,6 +1499,15 @@ object Context {
         }
         addBool(general, "Ask to restart as administrator at startup", DataID.adminCheck,
                 "Asked when W10Wheel is not running as administrator")
+        // The auto start: registered and unregistered as administrator only (the task runs with the
+        // highest privileges)
+        general.addGap()
+        general.addButtons(
+            Seq(("Register", () => registerAutoStart(owner), () => canChangeAutoStart && !isAutoStartHere),
+                ("Unregister", () => unregisterAutoStart(owner), () => canChangeAutoStart && isAutoStartRegistered)),
+            labelText = Some("Auto start"),
+            tip = Some("A task of Task Scheduler: W10Wheel starts as administrator when you sign in, without the confirmation of User Account Control"))
+        general.addStatus(() => autoStartNote())
 
         val trigger = dialog.addPage("Trigger")
         // A key that starts scroll mode: the hook on and a key (not None, from old properties:
@@ -1600,6 +1766,9 @@ object Context {
             setDialogOwner()
         }
         settingsDialog.show()
+        // Maybe changed outside W10Wheel since it was shown (e.g. in Task Scheduler): also when the
+        // dialog is already active (show does not activate it again)
+        readAutoStartStatus()
     }
 
     // From the tray menu (and after a restart from it), on the Swing thread. Applied: the trigger's
