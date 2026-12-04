@@ -1311,18 +1311,26 @@ object Context {
 
     // Registered for this program (a task of Task Scheduler) after a confirmation. The other auto
     // starts of W10Wheel are searched first (a second or so, the buttons grayed meanwhile): if any,
-    // they are deleted before (deleteExisting).
+    // they are deleted before (deleteExisting). The state is read again with them: the
+    // confirmation says what it does as it is now (e.g. a replacement, after a read that failed).
     private def registerAutoStart(owner: java.awt.Window): Unit = autoStartExe.foreach(exe => {
         autoStartBusy = true
         owner.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR))
         Option(settingsDialog).foreach(_.refreshValues())
-        AutoStart.inBackground(AutoStart.findOthers())(res => javax.swing.SwingUtilities.invokeLater(() => {
+        val read = () => (scala.util.Try(AutoStart.getStatus(exe)), scala.util.Try(AutoStart.findOthers()))
+        AutoStart.inBackground(read())(res => javax.swing.SwingUtilities.invokeLater(() => {
             autoStartBusy = false
             owner.setCursor(java.awt.Cursor.getDefaultCursor)
+            res.foreach((status, _) => {
+                status.failed.foreach(e => logger.warn(s"registerAutoStart: $e"))
+                autoStartStatus = Some(status)
+            })
             Option(settingsDialog).foreach(_.refreshValues())
-            res.failed.foreach(e => logger.warn(s"findOthers: $e"))
-            // Closed meanwhile (e.g. Esc after Register): no box after the dialog has gone
-            if (owner.isVisible) confirmRegister(owner, exe, res.getOrElse(Nil))
+            val others = res.toOption.flatMap(_._2.toOption).getOrElse(Nil)
+            res.toOption.flatMap(_._2.failed.toOption).foreach(e => logger.warn(s"findOthers: $e"))
+            // Closed meanwhile (e.g. Esc after Register): no box after the dialog has gone. Not if
+            // it is registered here now (e.g. by another W10Wheel meanwhile): nothing to do.
+            if (owner.isVisible && !isAutoStartHere) confirmRegister(owner, exe, others)
         }))
     })
 
