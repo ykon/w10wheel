@@ -11,6 +11,7 @@ object DataID {
     val hWheelMove = "hWheelMove"
     val firstMinThreshold = "firstMinThreshold"
     val switchingThreshold = "switchingThreshold"
+    val notchSoundVolume = "notchSoundVolume"
         
     // Boolean
     val realWheelMode = "realWheelMode"
@@ -29,6 +30,7 @@ object DataID {
     val firstPreferVertical = "firstPreferVertical"
     val pause = "pause"
     val adminCheck = "adminCheck"
+    val notchSound = "notchSound"
     
     // String
     val firstTrigger = "firstTrigger"
@@ -37,6 +39,7 @@ object DataID {
     val targetVKCode = "targetVKCode"
     val vhAdjusterMethod = "vhAdjusterMethod"
     val uiLanguage = "uiLanguage"
+    val notchSoundType = "notchSoundType"
     
     // Trigger
     val LR = "LR"
@@ -96,6 +99,11 @@ object DataID {
     val M7 = "M7"
     val M8 = "M8"
     val M9 = "M9"
+    
+    // NotchSound
+    val Ratchet = "Ratchet"
+    val Click = "Click"
+    val Plastic = "Plastic"
     
     // Language
     val English = "en"

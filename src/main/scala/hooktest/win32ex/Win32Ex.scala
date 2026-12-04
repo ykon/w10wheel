@@ -252,3 +252,17 @@ object DwmapiEx {
 trait DwmapiExTrait extends com.sun.jna.win32.StdCallLibrary {
     def DwmGetWindowAttribute(hwnd: HWND, attribute: Int, value: IntByReference, size: Int): Int
 }
+
+object WinmmEx {
+    // A sound in memory (pszSound: a WAV file image, SND_MEMORY), played asynchronously (SND_ASYNC):
+    // its memory must stay valid while it plays. With null, the sound playing is stopped.
+    val SND_ASYNC = 0x0001
+    val SND_NODEFAULT = 0x0002
+    val SND_MEMORY = 0x0004
+
+    val INSTANCE = Native.load("winmm", classOf[WinmmExTrait])
+}
+
+trait WinmmExTrait extends com.sun.jna.win32.StdCallLibrary {
+    def PlaySoundW(pszSound: Pointer, hmod: Pointer, fdwSound: Int): Boolean
+}

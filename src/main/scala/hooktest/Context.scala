@@ -695,6 +695,11 @@ object Context {
         VHAdjuster.method = getVhAdjusterMethod(name)
     }
 
+    private def setNotchSoundType(name: String): Unit = {
+        logger.debug(s"setNotchSoundType: $name")
+        NotchSound.setKind(NotchSound.getKindOfName(name))
+    }
+
     private def setTargetVKCode(name: String): Unit = {
         logger.debug(s"setTargetVKCode: $name")
         val old = targetVKCode
@@ -1066,7 +1071,8 @@ object Context {
         // since would be set back
         setSettings(prop)
         val keys = Seq(DataID.firstTrigger, DataID.accelMultiplier, DataID.processPriority,
-                       DataID.targetVKCode, DataID.vhAdjusterMethod) ++ BooleanNames ++ NumberNames
+                       DataID.targetVKCode, DataID.vhAdjusterMethod, DataID.notchSoundType) ++
+                   BooleanNames ++ NumberNames
         keys.foreach(k => prop.setProperty(k, defaultProp.getProperty(k)))
 
         try {
@@ -1261,6 +1267,7 @@ object Context {
         case DataID.hWheelMove => "Horizontal move per notch"
         case DataID.firstMinThreshold => "First direction threshold"
         case DataID.switchingThreshold => "Switching threshold"
+        case DataID.notchSoundVolume => "Notch sound volume"
         case _ => id
     }
 
@@ -1437,6 +1444,31 @@ object Context {
                   "Sends the first notch whatever the move (else after half of the move)")
         addBoolIf(realWheel, "Quick turn response", DataID.quickTurn, () => isRealWheelMode,
                   "Sends a notch at once when the move turns back, whatever the move")
+        realWheel.addGap()
+        // The vertical wheel only (Windows.sendRealVWheel). Checking it, choosing a sound or changing
+        // the volume plays a click (NotchSound.preview).
+        realWheel.addCheckComboBox("Notch Sound", getBool(DataID.notchSound),
+                                   b => {
+                                       setBool(DataID.notchSound)(b)
+                                       if (b) NotchSound.preview()
+                                   },
+                                   Seq(DataID.Ratchet -> "Ratchet", DataID.Click -> "Click", DataID.Plastic -> "Plastic"),
+                                   id => NotchSound.getKindOfName(id) == NotchSound.getKind,
+                                   id => {
+                                       onHook(setNotchSoundType(id))
+                                       NotchSound.preview()
+                                   },
+                                   enabled = Some(() => isRealWheelMode),
+                                   tip = Some("Plays a click for each notch of the vertical wheel"),
+                                   key = Some(s"${DataID.notchSound}, ${DataID.notchSoundType}"))
+        realWheel.addNumber(numberLabel(DataID.notchSoundVolume), 1, 100, () => getNumberOfName(DataID.notchSoundVolume),
+                            n => {
+                                onHook(setNumberOfName(DataID.notchSoundVolume, n))
+                                NotchSound.preview()
+                            },
+                            enabled = Some(() => isRealWheelMode && NotchSound.isEnabled),
+                            tip = Some("The volume of the notch sound (the volume mixer of Windows also sets it)"),
+                            key = Some(DataID.notchSoundVolume))
 
         // Used with Horizontal Scroll only (isVhAdjusterMode)
         val vhAdjuster = dialog.addPage("VH Adjuster")
@@ -1737,6 +1769,10 @@ object Context {
         setStringOfProperty(DataID.vhAdjusterMethod, setVhAdjusterMethod)
     }
     
+    private def setNotchSoundTypeOfProperty: Unit = {
+        setStringOfProperty(DataID.notchSoundType, setNotchSoundType)
+    }
+
     private def setUILanguageOfProperty: Unit = {
         setStringOfProperty(DataID.uiLanguage, lang => {
             // Only the languages of the Language menu
@@ -1762,6 +1798,7 @@ object Context {
         set(DataID.targetVKCode, Keyboard.getName(targetVKCode))
         set(DataID.vhAdjusterMethod, VHAdjuster.method.name)
         set(DataID.uiLanguage, this.uiLanguage)
+        set(DataID.notchSoundType, NotchSound.getKind.name)
 
         BooleanNames.foreach(n => p.setBoolean(n, getBooleanOfName(n)))
         NumberNames.foreach(n => p.setInt(n, getNumberOfName(n)))
@@ -2115,6 +2152,7 @@ object Context {
         setVKCodeOfProperty
         setVhAdjusterMethodOfProperty
         setUILanguageOfProperty
+        setNotchSoundTypeOfProperty
 
         BooleanNames.foreach(n => setBooleanOfProperty(n))
         setKeyboardHookOf(keyboardHook)
@@ -2132,6 +2170,8 @@ object Context {
         setNum(DataID.firstMinThreshold, 1, 10)
         setNum(DataID.switchingThreshold, 10, 500)
 
+        setNum(DataID.notchSoundVolume, 1, 100)
+
         // The scroll settings are read when scroll mode starts (Windows.initScroll): a scroll in
         // progress (Reload, switching properties) ends once they are set, so that the new ones
         // apply from the next (also one started meanwhile, e.g. during the error dialog of the
@@ -2147,7 +2187,8 @@ object Context {
         Array(DataID.pollTimeout, DataID.scrollLocktime,
               DataID.verticalThreshold, DataID.horizontalThreshold,
               DataID.wheelDelta, DataID.vWheelMove, DataID.hWheelMove,
-              DataID.firstMinThreshold, DataID.switchingThreshold)
+              DataID.firstMinThreshold, DataID.switchingThreshold,
+              DataID.notchSoundVolume)
     }
 
     private val BooleanNames: Array[String] = {
@@ -2158,7 +2199,7 @@ object Context {
               DataID.draggedLock, DataID.swapScroll,
               DataID.sendMiddleClick, DataID.keyboardHook,
               DataID.vhAdjusterMode, DataID.firstPreferVertical,
-              DataID.adminCheck
+              DataID.adminCheck, DataID.notchSound
         )
     }
 
@@ -2175,6 +2216,7 @@ object Context {
             case DataID.hWheelMove => RealWheel.hWheelMove = n
             case DataID.firstMinThreshold => VHAdjuster.firstMinThreshold = n
             case DataID.switchingThreshold => VHAdjuster.switchingThreshold = n
+            case DataID.notchSoundVolume => NotchSound.setVolume(n)
         }
     }
 
@@ -2188,6 +2230,7 @@ object Context {
         case DataID.hWheelMove => RealWheel.hWheelMove
         case DataID.firstMinThreshold => VHAdjuster.firstMinThreshold
         case DataID.switchingThreshold => VHAdjuster.switchingThreshold
+        case DataID.notchSoundVolume => NotchSound.getVolume
     }
 
     private def setBooleanOfName(name: String, b: Boolean) = {
@@ -2208,6 +2251,7 @@ object Context {
             case DataID.vhAdjusterMode => VHAdjuster.mode = b
             case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical = b
             case DataID.adminCheck => adminCheck = b
+            case DataID.notchSound => NotchSound.setEnabled(b)
             case DataID.pause => Pause.mode = b
         }
     }
@@ -2228,6 +2272,7 @@ object Context {
         case DataID.vhAdjusterMode => VHAdjuster.mode
         case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical
         case DataID.adminCheck => adminCheck
+        case DataID.notchSound => NotchSound.isEnabled
         case DataID.pause => Pause.mode
     }
 
