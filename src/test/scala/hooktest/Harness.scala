@@ -198,6 +198,8 @@ object Harness {
     // The messages that can still be posted (then posting fails, e.g. a queue full): all by default
     @volatile var postsLeft = Int.MaxValue
     @volatile var wheelScrollChars = 3
+    // The notches played (Host.playNotches): the count of each call
+    private val notchesPlayed = new ConcurrentLinkedQueue[Integer]()
     // The windows destroyed (destroyWindow): no parent from then on (GetAncestor of no window)
     private val destroyedWindows = ConcurrentHashMap.newKeySet[Int]()
 
@@ -235,6 +237,7 @@ object Harness {
                 true
             }
         }
+        Host.playNotches = n => notchesPlayed.add(n)
         Host.getAsyncKeyState = vk => if (keysDown.contains(vk)) 0x8000.toShort else 0.toShort
         Host.setSystemCursor = (_, _) => cursorSets.incrementAndGet()
         Host.restoreSystemCursors = () => {
@@ -380,6 +383,17 @@ object Harness {
     // A window destroyed (e.g. a scroll bar made again)
     def destroyWindow(hWnd: Int): Unit = destroyedWindows.add(hWnd)
 
+    // The counts of the notches played since the last call (or reset)
+    def takeNotchesPlayed(): List[Int] = {
+        val res = ListBuffer.empty[Int]
+        var n = notchesPlayed.poll()
+        while (n != null) {
+            res += n.intValue
+            n = notchesPlayed.poll()
+        }
+        res.toList
+    }
+
     // The messages posted since the last call: the window, the request and the scroll bar
     def takePosted(): List[(Int, Int, Int)] = {
         val res = ListBuffer.empty[(Int, Int, Int)]
@@ -464,6 +478,7 @@ object Harness {
         Context.ForTests.setExcludedPrograms(Nil)
         Context.ForTests.setHScrollPrograms(Nil)
         posted.clear()
+        notchesPlayed.clear()
         postsLeft = Int.MaxValue
         wheelScrollChars = 3
         Context.ForTests.setSendMiddleClick(false)
@@ -473,7 +488,11 @@ object Harness {
         Context.ForTests.setNumber(DataID.horizontalThreshold, 75)
         Context.ForTests.setBoolean(DataID.realWheelMode, false)
         Context.ForTests.setNumber(DataID.wheelDelta, 120)
+        Context.ForTests.setNumber(DataID.vWheelMove, 60)
         Context.ForTests.setNumber(DataID.hWheelMove, 60)
+        Context.ForTests.setBoolean(DataID.notchSound, false)
+        NotchSound.setKind(NotchSound.Kind.Ratchet)
+        Context.ForTests.setNumber(DataID.notchSoundVolume, 50)
         Context.ForTests.setTrigger(trigger)
         Context.ForTests.setTargetVKCode(targetVK)
         // Nothing kept of the trigger before (changeTrigger), nor of the presses
