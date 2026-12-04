@@ -233,52 +233,6 @@ class AutoStartSuite extends munit.FunSuite {
         AutoStart.delete(Found.RunValue(Hive.CurrentUser, View.Default, folder, "W10Wheel.exe"))
     }
 
-    // A shortcut (in a folder of the test) to target with args, made by WScript.Shell
-    private def makeShortcut(file: File, target: String, args: String): Unit = {
-        import com.sun.jna.platform.win32.Ole32
-        import com.sun.jna.platform.win32.COM.util.{ IDispatch, ObjectFactory }
-        val body: Runnable = () => {
-            Ole32.INSTANCE.CoInitializeEx(null, Ole32.COINIT_APARTMENTTHREADED)
-            val factory = new ObjectFactory()
-            try {
-                val link = factory.createObject(classOf[WshShell]).invokeMethod(classOf[IDispatch], "CreateShortcut", file.getPath)
-                link.setProperty("TargetPath", target)
-                link.setProperty("Arguments", args)
-                link.invokeMethod(classOf[Object], "Save")
-            }
-            finally {
-                factory.disposeAll()
-                Ole32.INSTANCE.CoUninitialize()
-            }
-            ()
-        }
-        val t = new Thread(body)
-        t.start()
-        t.join()
-    }
-
-    // Changed while the confirmation was shown (e.g. by another program): the user confirmed what was
-    // shown, not what is there now. Not deleted (not moved to the Recycle Bin: still there).
-    test("an auto start changed after it was found is not deleted") {
-        val dir = Files.createTempDirectory("W10Wheel Tests ").toFile
-        try {
-            val file = new File(dir, "W10Wheel.lnk")
-            makeShortcut(file, "C:\\Tools\\W10Wheel.exe", "Left")
-            assert(file.isFile)
-            val shown = Found.Shortcut(file.getPath, "C:\\Tools\\W10Wheel.exe Right")
-            intercept[AutoStart.ChangedException](AutoStart.delete(shown))
-            assert(file.isFile)
-            // Another program now
-            makeShortcut(file, "C:\\Tools\\notepad.exe", "")
-            intercept[AutoStart.ChangedException](AutoStart.delete(Found.Shortcut(file.getPath, "C:\\Tools\\W10Wheel.exe Left")))
-            assert(file.isFile)
-        }
-        finally {
-            dir.listFiles.foreach(_.delete())
-            dir.delete()
-        }
-    }
-
     // A shortcut is moved to the Recycle Bin by SHFileOperation (not called here: it would change the
     // Recycle Bin, or show nothing to check): its structure as the 64-bit shellapi.h lays it out
     test("the structure of a file operation of the shell is laid out as Windows reads it") {

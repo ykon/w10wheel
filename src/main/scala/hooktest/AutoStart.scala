@@ -568,25 +568,24 @@ object AutoStart {
         case Found.RunValue(hive, _, _, _) => hive == Hive.LocalMachine
     }
 
-    // A task (its path and its definition), if it is not the task of W10Wheel and starts a
+    // The tasks in all the folders (the hidden ones too) but the task of W10Wheel that start a
     // W10Wheel.exe at the sign-in of this user (enabled or not; not only a command:
-    // isCommandArguments), and runs nothing else: deleting a task deletes all its actions and
+    // isCommandArguments), and run nothing else: deleting a task deletes all its actions and
     // triggers (not a task run at other times, nor one of another user; one for all the users is, as
-    // a Run value of HKLM: signInScope). Also read again before it is deleted (delete).
-    private def taskFound(path: String, definition: IDispatch): Option[Found] = {
-        val programs = actionPrograms(definition)
-        if (path.equalsIgnoreCase("\\" + taskName) || !startsW10WheelOnly(programs)) None
-        else signInScope(definition).map(scope =>
-            Found.ScheduledTask(path, programs.flatten.map(commandLine).mkString(", "), scope == SignInScope.AllUsers))
-    }
-
-    // The tasks in all the folders (the hidden ones too) found by taskFound. A task or a folder that
-    // cannot be read is skipped.
+    // a Run value of HKLM: signInScope). A task or a folder that cannot be read is skipped.
     private def findTasks(factory: ObjectFactory): Seq[Found] = {
+        val own = "\\" + taskName
         def walk(folder: IDispatch): Seq[Found] = {
             val tasks = Try(items(call(folder, classOf[IDispatch], "GetTasks", Int.box(TASK_ENUM_HIDDEN)))).getOrElse(Nil)
             val found = tasks.flatMap(t => {
-                try taskFound(str(t, "Path"), obj(t, "Definition"))
+                try {
+                    val path = str(t, "Path")
+                    val definition = obj(t, "Definition")
+                    val programs = actionPrograms(definition)
+                    if (path.equalsIgnoreCase(own) || !startsW10WheelOnly(programs)) None
+                    else signInScope(definition).map(scope =>
+                        Found.ScheduledTask(path, programs.flatten.map(commandLine).mkString(", "), scope == SignInScope.AllUsers))
+                }
                 catch {
                     case e: Exception =>
                         logger.debug(s"findTasks: $e")
@@ -599,27 +598,20 @@ object AutoStart {
         walk(getFolder(factory, "\\"))
     }
 
-    // A shortcut, if it starts W10Wheel (not a command: isCommandArguments). Also read again before
-    // it is deleted (delete).
-    private def shortcutFound(shell: IDispatch, file: String): Option[Found] = {
-        Try({
-            val link = call(shell, classOf[IDispatch], "CreateShortcut", file)
-            (str(link, "TargetPath"), str(link, "Arguments"))
-        }).toOption.collect {
-            case (program, args) if isW10WheelProgram(program) && !isCommandArguments(args) =>
-                Found.Shortcut(file, commandLine(program, args))
-        }
-    }
-
-    // The shortcuts of the Startup folders (this user's and all users') found by shortcutFound
+    // The shortcuts of the Startup folders (this user's and all users') that start W10Wheel (not a
+    // command: isCommandArguments)
     private def findShortcuts(factory: ObjectFactory): Seq[Found] = {
         lazy val shell = factory.createObject(classOf[WshShell])
         for {
             dir <- Seq(startupFolder, commonStartupFolder).filter(_.nonEmpty)
             file <- Try(Option(new File(dir).listFiles((_, n) => n.toLowerCase.endsWith(".lnk"))).toSeq.flatten)
                         .getOrElse(Nil)
-            found <- shortcutFound(shell, file.getPath)
-        } yield found
+            (program, args) <- Try({
+                val link = call(shell, classOf[IDispatch], "CreateShortcut", file.getPath)
+                (str(link, "TargetPath"), str(link, "Arguments"))
+            }).toOption
+            if isW10WheelProgram(program) && !isCommandArguments(args)
+        } yield Found.Shortcut(file.getPath, commandLine(program, args))
     }
 
     private def rootOf(hive: Hive): WinReg.HKEY =
@@ -631,30 +623,22 @@ object AutoStart {
         case View.Registry32 => WinNT.KEY_WOW64_32KEY
     }
 
-    // The values of a Run key (none if it cannot be read)
-    private def runValues(hive: Hive, view: View): Seq[(String, AnyRef)] = Try({
-        import scala.jdk.CollectionConverters._
-        Advapi32Util.registryGetValues(rootOf(hive), RUN_KEY, samOf(view)).asScala.toSeq
-    }).getOrElse(Nil)
-
-    // A Run value, if it starts W10Wheel (not a command: isCommandArguments). Read expanded (e.g. a
-    // value of REG_EXPAND_SZ). Also read again before it is deleted (delete).
-    private def runValueFound(hive: Hive, view: View, name: String, value: AnyRef): Option[Found] = value match {
-        case c: String if commandParts(expand(c)).exists((program, args) =>
-                              isW10WheelProgram(program) && !isCommandArguments(args)) =>
-            Some(Found.RunValue(hive, view, name, c))
-        case _ => None
-    }
-
-    // The Run values of this user and of all users (also those of the 32-bit programs) found by
-    // runValueFound
+    // The Run values of this user and of all users (also those of the 32-bit programs) that start
+    // W10Wheel (not a command: isCommandArguments). A value of REG_EXPAND_SZ is read expanded.
     private def findRunValues(): Seq[Found] = {
         for {
             (hive, view) <- Seq((Hive.CurrentUser, View.Default), (Hive.LocalMachine, View.Registry64),
                                 (Hive.LocalMachine, View.Registry32))
-            (name, value) <- runValues(hive, view)
-            found <- runValueFound(hive, view, name, value)
-        } yield found
+            (name, value) <- Try({
+                import scala.jdk.CollectionConverters._
+                Advapi32Util.registryGetValues(rootOf(hive), RUN_KEY, samOf(view)).asScala.toSeq
+            }).getOrElse(Nil)
+            c <- value match {
+                case s: String => Some(s)
+                case _ => None
+            }
+            if commandParts(expand(c)).exists((program, args) => isW10WheelProgram(program) && !isCommandArguments(args))
+        } yield Found.RunValue(hive, view, name, c)
     }
 
     // The other auto starts of a W10Wheel.exe (the task of W10Wheel left out: it is replaced). Each
@@ -718,48 +702,27 @@ object AutoStart {
             throw new IOException(s"${win32Message(1223)} (SHFileOperation)")
     }
 
-    // Not deleted: it has been changed since it was found (e.g. a Run value of the same name set to
-    // another command by another program while the confirmation was shown). What the user confirmed
-    // is no longer there: Register again lists it as it is now.
-    final class ChangedException(val found: Found) extends IOException(s"Changed after it was found: ${location(found)}")
-
-    // As it was found, else ChangedException (nothing if it is gone): read again as findOthers reads
-    // it, its place, its command and (a task) whom it is for compared
-    private def checkUnchanged(found: Found, now: Option[Found]): Unit =
-        if (!now.contains(found)) throw new ChangedException(found)
-
     // A shortcut is moved to the Recycle Bin (it can be put back); a task or a Run value is deleted.
-    // Nothing if it is already gone (e.g. deleted by hand after it was found). Not deleted if it has
-    // changed since it was found (ChangedException): the user confirmed what was shown.
+    // Nothing if it is already gone (e.g. deleted by hand after it was found).
     def delete(found: Found): Unit = found match {
         case Found.ScheduledTask(path, _, _) => withFactory(factory => {
             val i = path.lastIndexOf('\\')
             try {
                 val folder = getFolder(factory, if (i <= 0) "\\" else path.substring(0, i))
-                val name = path.substring(i + 1)
-                val task = call(folder, classOf[IDispatch], "GetTask", name)
-                checkUnchanged(found, taskFound(path, obj(task, "Definition")))
-                call(folder, classOf[Object], "DeleteTask", name, Int.box(0))
+                call(folder, classOf[Object], "DeleteTask", path.substring(i + 1), Int.box(0))
             }
             catch {
                 case e: Exception if isNotFound(e) => ()
             }
             ()
         })
-        case Found.Shortcut(file, _) => onCom {
-            if (new File(file).exists) {
-                withFactory(factory => checkUnchanged(found, shortcutFound(factory.createObject(classOf[WshShell]), file)))
-                recycle(file)
-            }
-        }
+        case Found.Shortcut(file, _) =>
+            if (new File(file).exists) onCom(recycle(file))
         case Found.RunValue(hive, view, name, _) =>
-            runValues(hive, view).find(_._1.equalsIgnoreCase(name)).foreach { case (_, value) =>
-                checkUnchanged(found, runValueFound(hive, view, name, value))
-                try Advapi32Util.registryDeleteValue(rootOf(hive), RUN_KEY, name, samOf(view))
-                catch {
-                    // The key or the value
-                    case e: Win32Exception if e.getErrorCode == 2 => ()
-                }
+            try Advapi32Util.registryDeleteValue(rootOf(hive), RUN_KEY, name, samOf(view))
+            catch {
+                // The key or the value
+                case e: Win32Exception if e.getErrorCode == 2 => ()
             }
     }
 }
