@@ -14,10 +14,10 @@ import scala.util.Try
 
 import com.sun.jna.{ Memory, Native }
 import com.sun.jna.platform.win32.{ Advapi32, Advapi32Util, Kernel32, Kernel32Util, KnownFolders, Ole32,
-                                    Shell32Util, Variant, Win32Exception, WinNT, WinReg }
+                                    Shell32Util, Variant, Win32Exception, WinError, WinNT, WinReg }
 import com.sun.jna.platform.win32.COM.COMException
 import com.sun.jna.platform.win32.COM.COMInvokeException
-import com.sun.jna.platform.win32.COM.util.{ IDispatch, ObjectFactory }
+import com.sun.jna.platform.win32.COM.util.{ IDispatch, ObjectFactory, ProxyObject }
 import com.sun.jna.platform.win32.COM.util.annotation.ComObject
 import com.sun.jna.ptr.IntByReference
 
@@ -73,8 +73,25 @@ object AutoStart {
 
     // The COM objects of a call, released at its end
     private def withFactory[A](f: ObjectFactory => A): A = onCom {
-        val factory = new ObjectFactory()
+        val factory = new HeldFactory()
         try f(factory) finally factory.disposeAll()
+    }
+
+    // The proxies of the COM objects kept until the end of the call, then released on the COM thread
+    // (disposeAll): the factory holds them weakly, and one collected meanwhile (e.g. while all the
+    // tasks are read) would be released by the finalizer, on another thread than its apartment's
+    private final class HeldFactory extends ObjectFactory {
+        private val held = scala.collection.mutable.ArrayBuffer.empty[ProxyObject]
+
+        override def register(proxy: ProxyObject): Unit = {
+            super.register(proxy)
+            held += proxy
+        }
+
+        override def disposeAll(): Unit = {
+            super.disposeAll()
+            held.clear()
+        }
     }
 
     private def prop[T](o: IDispatch, cls: Class[T], name: String, args: AnyRef*): T =
@@ -112,10 +129,23 @@ object AutoStart {
 
     // The HRESULTs of an error of COM: of the call, and of the exception the object raised (an
     // error of Task Scheduler comes as DISP_E_EXCEPTION, with its own code in scode)
-    private def hresults(e: Throwable): Seq[Int] = e match {
+    private[hooktest] def hresults(e: Throwable): Seq[Int] = e match {
         case c: COMInvokeException => Option(c.getHresult).map(_.intValue).toSeq ++ Option(c.getScode).map(_.intValue)
         case c: COMException => Option(c.getHresult).map(_.intValue).toSeq
         case _ => Nil
+    }
+
+    // An error as told to the user. One of Task Scheduler comes as DISP_E_EXCEPTION, its own code in
+    // scode, which the message of JNA leaves out (e.g. "Exception occurred. (HRESULT: 80020009)"):
+    // told by its description, else by the message of Windows for its code, with the code.
+    def errorMessage(e: Throwable): String = e match {
+        case c: COMInvokeException if c.getScode != null && c.getScode.intValue != 0 =>
+            val code = c.getScode.intValue
+            Option(c.getDescription).map(_.strip).filter(_.nonEmpty)
+                .orElse(Try(Kernel32Util.formatMessage(new WinNT.HRESULT(code)).strip).toOption.filter(_.nonEmpty))
+                .map(text => f"$text (0x$code%08X)")
+                .getOrElse(f"0x$code%08X")
+        case _ => Option(e.getMessage).getOrElse(e.toString)
     }
 
     // The task (or its folder) does not exist
@@ -396,9 +426,12 @@ object AutoStart {
             try {
                 val sid = Advapi32Util.convertStringSidToSid(sidOf(groupId))
                 val mem = new Memory(sid.length.toLong)
-                mem.write(0, sid, 0, sid.length)
-                val member = new IntByReference()
-                Advapi32Ex.INSTANCE.CheckTokenMembership(null, mem, member) && member.getValue != 0
+                try {
+                    mem.write(0, sid, 0, sid.length)
+                    val member = new IntByReference()
+                    Advapi32Ex.INSTANCE.CheckTokenMembership(null, mem, member) && member.getValue != 0
+                }
+                finally mem.close()
             }
             catch {
                 case _: Exception => false
@@ -623,21 +656,50 @@ object AutoStart {
         case View.Registry32 => WinNT.KEY_WOW64_32KEY
     }
 
+    // The string values of a Run key (its hive and view): their names and commands, a value of
+    // REG_EXPAND_SZ expanded (as Windows runs it, and as it is shown). Read one by one, the values
+    // of other types left out: Advapi32Util.registryGetValues fails on the whole key for a type it
+    // does not read (e.g. REG_NONE). None if the key cannot be read.
+    private[hooktest] def runValues(hive: Hive, view: View): Seq[(String, String)] = {
+        Try(Advapi32Util.registryGetKey(rootOf(hive), RUN_KEY, WinNT.KEY_READ | samOf(view)).getValue).toOption match {
+            case None => Nil
+            case Some(key) =>
+                try {
+                    val values = scala.collection.mutable.ArrayBuffer.empty[(String, String)]
+                    // The longest name of a value: 16383 characters
+                    val name = new Array[Char](16384)
+                    var i = 0
+                    var more = true
+                    while (more) {
+                        val length = new IntByReference(name.length)
+                        val kind = new IntByReference()
+                        val rc = Advapi32.INSTANCE.RegEnumValue(key, i, name, length, null, kind, null: com.sun.jna.Pointer, null)
+                        if (rc != WinError.ERROR_SUCCESS) more = false
+                        else {
+                            val n = new String(name, 0, length.getValue)
+                            val command = kind.getValue match {
+                                case WinNT.REG_SZ => Try(Advapi32Util.registryGetStringValue(key, n)).toOption
+                                case WinNT.REG_EXPAND_SZ => Try(expand(Advapi32Util.registryGetExpandableStringValue(key, n))).toOption
+                                case _ => None
+                            }
+                            command.foreach(c => values += ((n, c)))
+                            i += 1
+                        }
+                    }
+                    values.toSeq
+                }
+                finally Advapi32Util.registryCloseKey(key)
+        }
+    }
+
     // The Run values of this user and of all users (also those of the 32-bit programs) that start
-    // W10Wheel (not a command: isCommandArguments). A value of REG_EXPAND_SZ is read expanded.
+    // W10Wheel (not a command: isCommandArguments)
     private def findRunValues(): Seq[Found] = {
         for {
             (hive, view) <- Seq((Hive.CurrentUser, View.Default), (Hive.LocalMachine, View.Registry64),
                                 (Hive.LocalMachine, View.Registry32))
-            (name, value) <- Try({
-                import scala.jdk.CollectionConverters._
-                Advapi32Util.registryGetValues(rootOf(hive), RUN_KEY, samOf(view)).asScala.toSeq
-            }).getOrElse(Nil)
-            c <- value match {
-                case s: String => Some(s)
-                case _ => None
-            }
-            if commandParts(expand(c)).exists((program, args) => isW10WheelProgram(program) && !isCommandArguments(args))
+            (name, c) <- runValues(hive, view)
+            if commandParts(c).exists((program, args) => isW10WheelProgram(program) && !isCommandArguments(args))
         } yield Found.RunValue(hive, view, name, c)
     }
 
@@ -671,7 +733,9 @@ object AutoStart {
             case c => Some(c)
         }
         win32 match {
-            case Some(w) => f"${win32Message(w)} (0x$code%X)"
+            // Not a code Windows has a message for (e.g. another own code of SHFileOperation): by its
+            // code only
+            case Some(w) => Try(f"${win32Message(w)} (0x$code%X)").getOrElse(f"SHFileOperation (0x$code%X)")
             case None => f"SHFileOperation (0x$code%X)"
         }
     }
@@ -688,13 +752,17 @@ object AutoStart {
         val path = new File(file).getAbsolutePath
         // Ended by a null, the list by another
         val from = new Memory((path.length + 2).toLong * Native.WCHAR_SIZE)
-        from.clear()
-        from.setWideString(0, path)
         val op = new SHFILEOPSTRUCT()
-        op.wFunc = FO_DELETE
-        op.pFrom = from
-        op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).toShort
-        val result = Shell32Ex.INSTANCE.SHFileOperationW(op)
+        val result =
+            try {
+                from.clear()
+                from.setWideString(0, path)
+                op.wFunc = FO_DELETE
+                op.pFrom = from
+                op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).toShort
+                Shell32Ex.INSTANCE.SHFileOperationW(op)
+            }
+            finally from.close()
         if (result != 0)
             throw new IOException(shellErrorMessage(result))
         // Aborted, it may return 0: the shortcut left, W10Wheel would be started twice

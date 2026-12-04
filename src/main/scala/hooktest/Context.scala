@@ -1241,6 +1241,11 @@ object Context {
     }
 
     // Registered for this program and started at sign-in (else Register repairs or updates it)
+    // Not until it is read (e.g. the dialog just shown): Register would be enabled a moment, also
+    // when it is registered
+    private def isAutoStartRead: Boolean =
+        autoStartStatus.isDefined
+
     private def isAutoStartHere: Boolean =
         autoStartStatus.exists(_.toOption.contains(AutoStart.Status.Registered))
 
@@ -1294,7 +1299,7 @@ object Context {
                 catch {
                     case e: Exception =>
                         logger.warn(s"deleteExisting: $e")
-                        Some(s"${AutoStart.location(f)}: ${Option(e.getMessage).getOrElse(e.toString)}")
+                        Some(s"${AutoStart.location(f)}: ${AutoStart.errorMessage(e)}")
                 }
             })
             if (failed.nonEmpty)
@@ -1316,40 +1321,46 @@ object Context {
             owner.setCursor(java.awt.Cursor.getDefaultCursor)
             Option(settingsDialog).foreach(_.refreshValues())
             res.failed.foreach(e => logger.warn(s"findOthers: $e"))
-            val others = res.getOrElse(Nil)
-            // Registered for another program (e.g. W10Wheel.NET, a copy in another folder, or changed
-            // in Task Scheduler to another program or to none): the task is the same (taskName),
-            // replaced by the registration. Said as a replacement, whatever it runs now, with that
-            // before this program (not among the existing ones to be deleted: nothing is left to
-            // start W10Wheel twice).
-            val replaced = autoStartStatus match {
-                case Some(scala.util.Success(AutoStart.Status.OtherProgram(command))) => Some(command)
-                case _ => None
-            }
-            val current = replaced.filter(_.nonEmpty).map(c => s"${convLang("Registered now")}: $c\n").getOrElse("")
-            val intro = replaced match {
-                case Some(_) =>
-                    convLang("The auto start registered now is replaced with this program.") + "\n"
-                case None => ""
-            }
-            val text =
-                s"$intro${convLang("W10Wheel starts as administrator when this user signs in (a task of Task Scheduler).")}\n\n" +
-                s"$current${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}\n\n" +
-                convLang("It starts without the confirmation of User Account Control: a folder that only administrators can change, such as Program Files, is recommended.")
-            val (heading, action) =
-                if (replaced.isDefined) ("Replace the auto start?", "Replace")
-                else ("Register the auto start?", "Register")
-            val shield = SettingsUI.shieldIcon(32)
-            if ((others.isEmpty || deleteExisting(owner, others)) &&
-                Dialog.confirm(owner, convLang(heading), text, convLang(action), shield)) {
-                try AutoStart.register(exe)
-                catch {
-                    case e: Exception => Dialog.showError(owner, convLang("The auto start could not be registered"), e)
-                }
-            }
-            readAutoStartStatus()
+            // Closed meanwhile (e.g. Esc after Register): no box after the dialog has gone
+            if (owner.isVisible) confirmRegister(owner, exe, res.getOrElse(Nil))
         }))
     })
+
+    // The rest of registerAutoStart, once the other auto starts are found (others)
+    private def confirmRegister(owner: java.awt.Window, exe: String, others: Seq[AutoStart.Found]): Unit = {
+        // Registered for another program (e.g. W10Wheel.NET, a copy in another folder, or changed
+        // in Task Scheduler to another program or to none): the task is the same (taskName),
+        // replaced by the registration. Said as a replacement, whatever it runs now, with that
+        // before this program (not among the existing ones to be deleted: nothing is left to
+        // start W10Wheel twice).
+        val replaced = autoStartStatus match {
+            case Some(scala.util.Success(AutoStart.Status.OtherProgram(command))) => Some(command)
+            case _ => None
+        }
+        val current = replaced.filter(_.nonEmpty).map(c => s"${convLang("Registered now")}: $c\n").getOrElse("")
+        val intro = replaced match {
+            case Some(_) =>
+                convLang("The auto start registered now is replaced with this program.") + "\n"
+            case None => ""
+        }
+        val text =
+            s"$intro${convLang("W10Wheel starts as administrator when this user signs in (a task of Task Scheduler).")}\n\n" +
+            s"$current${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}\n\n" +
+            convLang("It starts without the confirmation of User Account Control: a folder that only administrators can change, such as Program Files, is recommended.")
+        val (heading, action) =
+            if (replaced.isDefined) ("Replace the auto start?", "Replace")
+            else ("Register the auto start?", "Register")
+        val shield = SettingsUI.shieldIcon(32)
+        if ((others.isEmpty || deleteExisting(owner, others)) &&
+            Dialog.confirm(owner, convLang(heading), text, convLang(action), shield)) {
+            try AutoStart.register(exe)
+            catch {
+                case e: Exception =>
+                    Dialog.showError(owner, convLang("The auto start could not be registered"), new Exception(AutoStart.errorMessage(e)))
+            }
+        }
+        readAutoStartStatus()
+    }
 
     // The task of W10Wheel deleted after a confirmation (the other auto starts are left as they are)
     private def unregisterAutoStart(owner: java.awt.Window): Unit = {
@@ -1358,7 +1369,8 @@ object Context {
                            convLang("Unregister"))) {
             try AutoStart.unregister()
             catch {
-                case e: Exception => Dialog.showError(owner, convLang("The auto start could not be unregistered"), e)
+                case e: Exception =>
+                    Dialog.showError(owner, convLang("The auto start could not be unregistered"), new Exception(AutoStart.errorMessage(e)))
             }
             readAutoStartStatus()
         }
@@ -1516,7 +1528,7 @@ object Context {
         // highest privileges)
         general.addGap()
         general.addButtons(
-            Seq(("Register", () => registerAutoStart(owner), () => canChangeAutoStart && !isAutoStartHere),
+            Seq(("Register", () => registerAutoStart(owner), () => canChangeAutoStart && isAutoStartRead && !isAutoStartHere),
                 ("Unregister", () => unregisterAutoStart(owner), () => canChangeAutoStart && isAutoStartRegistered)),
             labelText = Some("Auto start"),
             tip = Some("A task of Task Scheduler: W10Wheel starts as administrator when you sign in, without the confirmation of User Account Control"))

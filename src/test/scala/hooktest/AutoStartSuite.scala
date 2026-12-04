@@ -258,6 +258,44 @@ class AutoStartSuite extends munit.FunSuite {
         assertEquals(AutoStart.shellErrorMessage(0x402), "SHFileOperation (0x402)")
         // A Win32 error (e.g. ERROR_SHARING_VIOLATION)
         assertEquals(AutoStart.shellErrorMessage(32), s"${win32(32)} (0x20)")
+        // A code Windows has no message for (e.g. ERRORONDEST): by its code, not the error of FormatMessage
+        assertEquals(AutoStart.shellErrorMessage(0x10000), "SHFileOperation (0x10000)")
+    }
+
+    // Only read: the Run keys of this computer, whatever they hold. Read one by one: as all at once
+    // (when that can read them), their string values, REG_EXPAND_SZ expanded.
+    test("the string values of the Run keys are read one by one") {
+        import scala.jdk.CollectionConverters._
+        import com.sun.jna.platform.win32.{ Advapi32Util, WinNT, WinReg }
+        val runKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        for ((hive, view, root, sam) <- Seq((Hive.CurrentUser, View.Default, WinReg.HKEY_CURRENT_USER, 0),
+                                            (Hive.LocalMachine, View.Registry64, WinReg.HKEY_LOCAL_MACHINE, WinNT.KEY_WOW64_64KEY),
+                                            (Hive.LocalMachine, View.Registry32, WinReg.HKEY_LOCAL_MACHINE, WinNT.KEY_WOW64_32KEY))) {
+            val read = AutoStart.runValues(hive, view)
+            scala.util.Try(Advapi32Util.registryGetValues(root, runKey, sam).asScala.toSeq).foreach(all => {
+                val strings = all.collect { case (name, value: String) => name }
+                assertEquals(read.map(_._1).sorted, strings.sorted, s"$hive $view")
+                read.filter(!_._2.contains('%')).foreach { case (name, command) =>
+                    assert(all.toMap.get(name).contains(command) ||
+                           all.toMap.get(name).exists(v => Kernel32Util.expandEnvironmentStrings(v.toString) == command), name)
+                }
+            })
+        }
+    }
+
+    // An error of Task Scheduler comes as DISP_E_EXCEPTION, its own code in scode
+    test("an error of Task Scheduler is told by its own code") {
+        import com.sun.jna.platform.win32.COM.COMInvokeException
+        import com.sun.jna.platform.win32.WinNT.HRESULT
+        val accessDenied = 0x80070005
+        def invokeError(description: String) =
+            new COMInvokeException("Exception occurred.(HRESULT: 80020009)", new HRESULT(0x80020009), null, description,
+                                   null, null, accessDenied, null, null)
+        assertEquals(AutoStart.errorMessage(invokeError(null)),
+                     s"${Kernel32Util.formatMessage(new HRESULT(accessDenied)).strip} (0x80070005)")
+        assertEquals(AutoStart.errorMessage(invokeError("The task XML is malformed.")), "The task XML is malformed. (0x80070005)")
+        assertEquals(AutoStart.hresults(invokeError(null)), Seq(0x80020009, accessDenied))
+        assertEquals(AutoStart.errorMessage(new java.io.IOException("Gone")), "Gone")
     }
 
     // The other tasks offered to be deleted: definitions made in memory (not registered), from the
@@ -418,8 +456,9 @@ class AutoStartSuite extends munit.FunSuite {
     test("Task Scheduler and the other places can be read") {
         try AutoStart.getStatus("C:\\Tools\\W10Wheel.exe")
         catch {
-            case e: com.sun.jna.platform.win32.COM.COMException if e.getMessage.contains("0x80070005") ||
-                                                                   e.getMessage.toLowerCase.contains("access") => ()
+            // E_ACCESSDENIED, in scode (DISP_E_EXCEPTION): not in the message of JNA, nor its text
+            // in English
+            case e: com.sun.jna.platform.win32.COM.COMException if AutoStart.hresults(e).contains(0x80070005) => ()
         }
         AutoStart.findOthers()
     }
