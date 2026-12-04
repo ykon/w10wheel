@@ -7,6 +7,7 @@ package hooktest
 
 import java.io.{ File, IOException }
 import java.nio.file.Paths
+import java.time.{ Instant, LocalDateTime, OffsetDateTime, ZoneId }
 import java.util.concurrent.{ Callable, ExecutionException, Executors }
 
 import scala.util.Try
@@ -107,6 +108,7 @@ object AutoStart {
     private val TASK_LOGON_INTERACTIVE_TOKEN = 3
     private val TASK_ACTION_EXEC = 0
     private val TASK_TRIGGER_LOGON = 9
+    private val TASK_RUNLEVEL_HIGHEST = 1
 
     // The HRESULTs of an error of COM: of the call, and of the exception the object raised (an
     // error of Task Scheduler comes as DISP_E_EXCEPTION, with its own code in scode)
@@ -360,10 +362,32 @@ object AutoStart {
             userId.isBlank || isCurrentUser(userId)
         }
 
-    // Started when this user signs in: the task enabled, with an enabled logon trigger for this user
-    // or any user (definition: of the task)
-    private def startsAtSignInOf(enabled: Boolean, definition: IDispatch): Boolean =
-        enabled && items(obj(definition, "Triggers")).exists(t => isSignInTrigger(t) && bool(t, "Enabled"))
+    // Run as this user, in the session where the user signs in (InteractiveToken: not as another
+    // user, nor whether the user is signed in or not, without a desktop), with the highest
+    // privileges (as administrator) (definition: of the task)
+    private def runsAsAdminOfThisUser(definition: IDispatch): Boolean = {
+        val principal = obj(definition, "Principal")
+        isCurrentUser(str(principal, "UserId")) &&
+        int(principal, "LogonType") == TASK_LOGON_INTERACTIVE_TOKEN &&
+        int(principal, "RunLevel") == TASK_RUNLEVEL_HIGHEST
+    }
+
+    // A boundary of a trigger (StartBoundary, EndBoundary, as Task Scheduler writes it): with its
+    // offset (or Z), else in the local time. None if none, or if it cannot be read (not told as
+    // passed).
+    private def boundary(text: String): Option[Instant] = {
+        if (text.isBlank) None
+        else Try(OffsetDateTime.parse(text.strip).toInstant)
+            .orElse(Try(LocalDateTime.parse(text.strip).atZone(ZoneId.systemDefault).toInstant))
+            .toOption
+    }
+
+    // A trigger that can start the task now: its start reached, its end not
+    private[hooktest] def isActiveBetween(start: String, end: String, now: Instant): Boolean =
+        boundary(start).forall(!_.isAfter(now)) && boundary(end).forall(_.isAfter(now))
+
+    private def isActive(trigger: IDispatch): Boolean =
+        isActiveBetween(str(trigger, "StartBoundary"), str(trigger, "EndBoundary"), Instant.now)
 
     // Whether this user is in a group of Task Scheduler (a name or a SID), as the token of W10Wheel
     // tells it (e.g. Users, or Administrators: W10Wheel is running as administrator then)
@@ -428,11 +452,15 @@ object AutoStart {
         // The task runs another program (e.g. W10Wheel moved, or a copy in another folder): its
         // command
         case OtherProgram(command: String)
-        // For this program, but not started at sign-in: the task or its logon trigger disabled
+        // For this program, but not started at sign-in: the task or its logon triggers disabled
         // (e.g. in Task Scheduler). Registering again repairs it.
         case Disabled
-        // For this program, but changed to a command (e.g. --sendPause true, in Task Scheduler): it
-        // does not start W10Wheel. Registering again repairs it.
+        // For this program, but changed so that it does not start W10Wheel as administrator when
+        // this user signs in (e.g. in Task Scheduler): to a command (e.g. --sendPause true), not
+        // with the highest privileges, as another user or whether the user is signed in or not, no
+        // logon trigger of this user, or its logon triggers expired (or not active yet). Registering
+        // again repairs it. Other changes (e.g. its delay, or not on battery) are left as they are:
+        // it still does what it is for.
         case Changed
     }
 
@@ -441,9 +469,15 @@ object AutoStart {
     private def statusOf(enabled: Boolean, definition: IDispatch, exePath: String): Status =
         actionPrograms(definition).flatten match {
             case Seq((program, args)) if isSameProgram(program, exePath) =>
-                if (isCommandArguments(args)) Status.Changed
-                else if (startsAtSignInOf(enabled, definition)) Status.Registered
-                else Status.Disabled
+                // The logon triggers of this user or of any user
+                val signIn = items(obj(definition, "Triggers")).filter(isSignInTrigger)
+                if (isCommandArguments(args) || !runsAsAdminOfThisUser(definition) || signIn.isEmpty) Status.Changed
+                else {
+                    val on = signIn.filter(t => bool(t, "Enabled"))
+                    if (!enabled || on.isEmpty) Status.Disabled
+                    else if (on.exists(isActive)) Status.Registered
+                    else Status.Changed
+                }
             // Without quotes, as the program is shown (Program); "" if it runs none
             case actions => Status.OtherProgram(actions.map(a => trimQuotes(a._1.strip)).mkString(", "))
         }

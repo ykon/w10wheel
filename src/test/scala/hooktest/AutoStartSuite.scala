@@ -400,6 +400,57 @@ class AutoStartSuite extends munit.FunSuite {
         assertEquals(statusOf("C:\\Tools\\W10Wheel.exe", withArguments("--restartAdmin")), Status.Registered)
     }
 
+    // Before Enabled, as the schema orders them (StartBoundary, EndBoundary, Enabled)
+    private def withBoundary(name: String, value: String)(doc: Document, root: Element): Unit = {
+        val enabled = child(Seq("Triggers", "LogonTrigger", "Enabled"))(root)
+        enabled.getParentNode.insertBefore(element(doc, name, value), enabled)
+    }
+
+    private def principal(name: String, value: String)(doc: Document, root: Element): Unit =
+        child(Seq("Principals", "Principal", name))(root).setTextContent(value)
+
+    // Changed so that it does not start W10Wheel as administrator when this user signs in (e.g. in
+    // Task Scheduler): Register repairs it
+    test("the task of W10Wheel changed in how it starts W10Wheel is not registered") {
+        val exe = "C:\\Tools\\W10Wheel.exe"
+        // Not as administrator
+        assertEquals(statusOf(exe, principal("RunLevel", "LeastPrivilege")), Status.Changed)
+        // As another user, or without the desktop of the user (whether signed in or not)
+        assertEquals(statusOf(exe, principal("UserId", "S-1-5-18")), Status.Changed)
+        assertEquals(statusOf(exe, principal("LogonType", "S4U")), Status.Changed)
+        // At the sign-in of another user only
+        assertEquals(statusOf(exe, (_, root) => child(Seq("Triggers", "LogonTrigger", "UserId"))(root).setTextContent("S-1-5-18")),
+                     Status.Changed)
+        // Its trigger expired, or not active yet
+        assertEquals(statusOf(exe, withBoundary("EndBoundary", "2000-01-01T00:00:00")), Status.Changed)
+        assertEquals(statusOf(exe, withBoundary("StartBoundary", "2999-01-01T00:00:00")), Status.Changed)
+    }
+
+    // It still starts W10Wheel as administrator at sign-in: the user's choice, kept
+    test("the task of W10Wheel changed otherwise is still registered") {
+        val exe = "C:\\Tools\\W10Wheel.exe"
+        assertEquals(statusOf(exe, withBoundary("EndBoundary", "2999-01-01T00:00:00")), Status.Registered)
+        assertEquals(statusOf(exe, withBoundary("StartBoundary", "2000-01-01T00:00:00")), Status.Registered)
+        assertEquals(statusOf(exe, (_, root) => child(Seq("Triggers", "LogonTrigger", "Delay"))(root).setTextContent("PT1M")),
+                     Status.Registered)
+        assertEquals(statusOf(exe, (_, root) => child(Seq("Settings", "DisallowStartIfOnBatteries"))(root).setTextContent("true")),
+                     Status.Registered)
+    }
+
+    test("the boundaries of a trigger are read with their offset, or in the local time") {
+        val now = java.time.Instant.parse("2026-12-05T00:00:00Z")
+        assert(AutoStart.isActiveBetween("", "", now))
+        assert(AutoStart.isActiveBetween("2026-12-04T23:00:00Z", "2026-12-05T01:00:00Z", now))
+        assert(!AutoStart.isActiveBetween("", "2026-12-05T09:00:00+09:00", now))
+        assert(AutoStart.isActiveBetween("", "2026-12-05T09:00:01+09:00", now))
+        assert(!AutoStart.isActiveBetween("2026-12-05T00:00:01Z", "", now))
+        val local = java.time.LocalDateTime.ofInstant(now, java.time.ZoneId.systemDefault)
+        assert(!AutoStart.isActiveBetween("", local.toString, now))
+        assert(AutoStart.isActiveBetween("", local.plusSeconds(1).toString, now))
+        // Not readable: not told as passed
+        assert(AutoStart.isActiveBetween("soon", "later", now))
+    }
+
     // Disabled: it would start W10Wheel twice once enabled again
     test("a disabled task or logon trigger is offered too") {
         assertEquals(scopeOf((_, root) => child(Seq("Triggers", "LogonTrigger", "Enabled"))(root).setTextContent("false")),
