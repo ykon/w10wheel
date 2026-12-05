@@ -118,13 +118,53 @@ external 'WaitForSingleObject@kernel32.dll stdcall';
 function CloseHandle(Handle: Integer): Integer;
 external 'CloseHandle@kernel32.dll stdcall';
 
-// Every W10Wheel running in this session (the zip too) is asked to exit, and waited for: one
-// running holds its files, and the one started by the last page would find it running
+// The launcher of the process ProcessId, opened (SYNCHRONIZE), if it is a W10Wheel.exe too: the
+// W10Wheel.exe of jpackage starts W10Wheel.exe again, the JVM in this child (its window), and ends
+// once it has ended. It holds W10Wheel.exe until then. 0 if the parent is another program (e.g.
+// Explorer, for W10Wheel.NET), has ended, or could not be read.
+function OpenLauncher(ProcessId: Cardinal): Integer;
+var
+  Locator, Service, Items: Variant;
+  ParentId: Cardinal;
+  Name: String;
+begin
+  Result := 0;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Items := Service.ExecQuery(Format('SELECT ParentProcessId FROM Win32_Process WHERE ProcessId = %d', [ProcessId]));
+    if Items.Count = 0 then
+      Exit;
+    ParentId := Items.ItemIndex(0).ParentProcessId;
+    // Opened before its name is read: not another one given its ID after it has ended
+    Result := OpenProcess(SYNCHRONIZE, 0, ParentId);
+    if Result = 0 then
+      Exit;
+    Items := Service.ExecQuery(Format('SELECT Name FROM Win32_Process WHERE ProcessId = %d', [ParentId]));
+    Name := '';
+    if Items.Count > 0 then
+      Name := Items.ItemIndex(0).Name;
+    if CompareText(Name, 'W10Wheel.exe') <> 0 then
+    begin
+      CloseHandle(Result);
+      Result := 0;
+    end;
+  except
+    Log('The launcher was not read: ' + GetExceptionMessage);
+    if Result <> 0 then
+      CloseHandle(Result);
+    Result := 0;
+  end;
+end;
+
+// Every W10Wheel running in this session (the zip too) is asked to exit, and waited for, with its
+// launcher (OpenLauncher): one running holds its files, and the one started by the last page would
+// find it running
 procedure ExitW10Wheel();
 var
   Msg, ProcessId, MsgResult: Cardinal;
   Windows: array of Integer;
-  Wnd, Process, I, N: Integer;
+  Wnd, Process, Launcher, I, N: Integer;
 begin
   Msg := RegisterWindowMessage('W10Wheel.Command');
   if Msg = 0 then
@@ -141,10 +181,15 @@ begin
   end;
   for I := 0 to N - 1 do
   begin
-    // Its process opened before: not another one given its ID after it has ended
+    // Its process (and launcher) opened before: not another one given its ID after it has ended
     Process := 0;
+    Launcher := 0;
     if GetWindowThreadProcessId(Windows[I], ProcessId) <> 0 then
+    begin
       Process := OpenProcess(SYNCHRONIZE, 0, ProcessId);
+      if Process <> 0 then
+        Launcher := OpenLauncher(ProcessId);
+    end;
     MsgResult := 0;
     if (SendMessageTimeout(Windows[I], Msg, W10_MESSAGE_EXIT, 0, SMTO_ABORTIFHUNG or SMTO_ERRORONEXIT,
                            SEND_TIMEOUT_MS, MsgResult) <> 0) and (MsgResult = 1) then
@@ -154,11 +199,16 @@ begin
       if Process <> 0 then
       begin
         if WaitForSingleObject(Process, EXIT_WAIT_MS) <> WAIT_OBJECT_0 then
-          Log('The W10Wheel asked to exit has not ended in time');
+          Log('The W10Wheel asked to exit has not ended in time')
+        else if Launcher <> 0 then
+          if WaitForSingleObject(Launcher, EXIT_WAIT_MS) <> WAIT_OBJECT_0 then
+            Log('The launcher of the W10Wheel asked to exit has not ended in time');
       end
       else
         Sleep(2000);
     end;
+    if Launcher <> 0 then
+      CloseHandle(Launcher);
     if Process <> 0 then
       CloseHandle(Process);
   end;

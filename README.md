@@ -57,7 +57,7 @@ While scrolling with a trigger held, pressing another trigger (a mouse trigger o
 Keys sent by other software (e.g. the auto-type of a password manager, or macros) are not taken for the keyboard trigger.
 
 Commands for the running W10Wheel: `W10Wheel.exe --sendExit`, `--sendPause [true | false]`, `--sendReloadProp` and `--sendInitState`.  
-See `Readme.ja.txt` in the zip for the details (in Japanese).
+See `Readme.ja.txt` in the zip or the installed folder for the details (in Japanese).
 ## Build
 Requires JDK 25 and sbt 2.1.
 ```
