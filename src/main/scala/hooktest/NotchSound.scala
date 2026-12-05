@@ -9,6 +9,8 @@ import java.nio.{ ByteBuffer, ByteOrder }
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
 
+import scala.util.chaining.scalaUtilChainingOps
+
 import com.sun.jna.Memory
 
 import win32ex.WinmmEx
@@ -114,8 +116,6 @@ object NotchSound {
             v / peak * f
         }
     }
-
-    extension (x: Array[Double]) private def pipe(f: Array[Double] => Array[Double]): Array[Double] = f(x)
 
     // n clicks, CLICK_INTERVAL_MS apart
     def clicks(click: Array[Double], n: Int): Array[Double] = {

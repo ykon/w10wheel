@@ -70,15 +70,13 @@ object InputSender {
     // The latest presses of a button, in their order: the oldest forgotten past MAX_PRESSES (more
     // than a sender held back that long could have queued)
     private final class Presses {
-        private val ids = scala.collection.mutable.LinkedHashSet.empty[Int]
+        private val ids = Latest.set[Int](MAX_PRESSES)
 
         def contains(id: Int): Boolean = ids.contains(id)
 
         def add(id: Int): Unit = {
             ids -= id
             ids += id
-            while (ids.size > MAX_PRESSES)
-                ids -= ids.head
         }
 
         def remove(id: Int): Boolean = ids.remove(id)

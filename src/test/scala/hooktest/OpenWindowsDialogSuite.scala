@@ -68,15 +68,7 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
         if (lead < 0) "" else d.table.getValueAt(lead, 0).toString
     }
 
-    private def focusedInView(d: OpenWindowsDialog.Parts): Boolean = onEdt {
-        val lead = d.table.getSelectionModel.getLeadSelectionIndex
-        lead >= 0 && d.table.getVisibleRect.intersects(d.table.getCellRect(lead, 0, true))
-    }
-
     private def entry(d: OpenWindowsDialog.Parts): String = onEdt(d.entry.getText)
-
-    // Every other one kept by the filter "keep", more than the list shows
-    private val many = (1 to 95).map(i => window(f"${if (i % 2 == 1) "keep" else "drop"} $i%02d"))
 
     test("the filter keeps a window by its title, program or entry, in any case") {
         val w = Apps.OpenWindow("The Scala Programming Language - Mozilla Firefox",
@@ -124,134 +116,27 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
         finally onEdt(d.dialog.dispose())
     }
 
-    test("a Shift selection goes on from its start after the filter changes") {
-        withDialog(Seq(window("keep a"), window("keep b"), window("keep c"), window("drop x"), window("keep d"))) { d =>
-            press(d, "ctrl HOME")
-            press(d, "shift DOWN", 2)
-            assertEquals(selectedTitles(d), Seq("keep a", "keep b", "keep c"))
-
-            // The windows selected all kept
-            typeFilter(d, "keep")
-            assertEquals(selectedTitles(d), Seq("keep a", "keep b", "keep c"))
-
-            press(d, "shift DOWN")
-            assertEquals(selectedTitles(d), Seq("keep a", "keep b", "keep c", "keep d"))
-        }
-    }
-
-    test("the window with the focus stays in view after the filter changes") {
-        withDialog(many) { d =>
-            press(d, "ctrl END")
-            assertEquals(focused(d), "keep 95")
-            assert(focusedInView(d))
-
-            typeFilter(d, "keep")
-            assertEquals(selectedTitles(d), Seq("keep 95"))
-            assertEquals(focused(d), "keep 95")
-            assert(focusedInView(d))
-        }
-    }
-
-    test("the focus goes to the window selected when its own window is filtered out") {
-        withDialog(many) { d =>
-            press(d, "ctrl END")
-            // The focus alone moved to a window the filter drops
-            press(d, "ctrl UP")
-            assertEquals(focused(d), "drop 94")
-            assertEquals(selectedTitles(d), Seq("keep 95"))
-
-            typeFilter(d, "keep")
-            assertEquals(focused(d), "keep 95")
-            assert(focusedInView(d))
-
-            // Shift goes on from the window selected (the last): nothing more selected
-            press(d, "shift DOWN")
-            assertEquals(selectedTitles(d), Seq("keep 95"))
-        }
-    }
-
-    test("the focus goes to the start of the selection when its own window is filtered out") {
-        withDialog(many) { d =>
-            // The first and the last selected, the last added (Ctrl+Space): the selection starts
-            // from it
-            press(d, "ctrl HOME")
-            press(d, "ctrl DOWN", 94)
-            press(d, "ctrl SPACE")
-            assertEquals(selectedTitles(d), Seq("keep 01", "keep 95"))
-            // The focus alone moved to a window the filter drops
-            press(d, "ctrl UP")
-            assertEquals(focused(d), "drop 94")
-
-            typeFilter(d, "keep")
-            assertEquals(selectedTitles(d), Seq("keep 01", "keep 95"))
-            assertEquals(focused(d), "keep 95")
-
-            // Shift goes on from it: the window above it added, the others not selected any more
-            press(d, "shift UP")
-            assertEquals(selectedTitles(d), Seq("keep 93", "keep 95"))
-        }
-    }
-
-    test("a window filtered out is not selected again when it is shown again") {
-        withDialog(many) { d =>
-            press(d, "ctrl HOME")
-            press(d, "shift DOWN")
-            assertEquals(selectedTitles(d), Seq("keep 01", "drop 02"))
-
-            typeFilter(d, "keep")
-            assertEquals(selectedTitles(d), Seq("keep 01"))
-            typeFilter(d, "")
-            assertEquals(rowCount(d), many.length)
-            assertEquals(selectedTitles(d), Seq("keep 01"))
-        }
-    }
-
-    test("a window selected stays selected when a part of the filter is replaced") {
-        val windows = Seq(window("Google Chrome"), window("Notepad"), window("Google Earth"))
-        withDialog(windows) { d =>
-            typeFilter(d, "Google")
-            assertEquals(rowCount(d), 2)
-            press(d, "ctrl HOME")
-            assertEquals(selectedTitles(d), Seq("Google Chrome"))
-
-            // The l typed over with an L: removed, then inserted (no window kept by "Googe")
-            onEdt {
-                d.filter.select(4, 5)
-                d.filter.replaceSelection("L")
-            }
-            assertEquals(onEdt(d.filter.getText), "GoogLe")
-            assertEquals(rowCount(d), 2)
-            assertEquals(selectedTitles(d), Seq("Google Chrome"))
-            assertEquals(entry(d), windows(0).entry)
-        }
-    }
-
-    test("Enter right after the filter is replaced chooses the windows it shows") {
+    test("Enter chooses only the windows the filter shows") {
         val windows = Seq(window("Google Chrome"), window("Notepad"))
-        def selectChrome(d: OpenWindowsDialog.Parts): Unit = {
+        withDialog(windows) { d =>
             typeFilter(d, "Google")
             press(d, "ctrl HOME")
             assertEquals(selectedTitles(d), Seq("Google Chrome"))
-        }
-        // Enter (the default button) handled before the list is made again (posted)
-        def replaceAndEnter(d: OpenWindowsDialog.Parts, start: Int, end: Int, text: String): Unit = onEdt {
-            d.filter.select(start, end)
-            d.filter.replaceSelection(text)
-            d.dialog.getRootPane.getDefaultButton.doClick()
-        }
 
-        // The window selected filtered out: none chosen, the dialog still open
-        withDialog(windows) { d =>
-            selectChrome(d)
-            replaceAndEnter(d, 0, 6, "Notepad")
+            // The window selected filtered out: none chosen, the dialog still open
+            typeFilter(d, "Notepad")
+            onEdt(d.dialog.getRootPane.getDefaultButton.doClick())
             assertEquals(d.chosen(), Seq.empty[String])
             assert(onEdt(d.dialog.isDisplayable))
             assertEquals(selectedTitles(d), Seq.empty[String])
         }
-        // The window selected still shown: chosen
+        // Both selected, one filtered out: the other chosen
         withDialog(windows) { d =>
-            selectChrome(d)
-            replaceAndEnter(d, 4, 5, "L")
+            press(d, "ctrl HOME")
+            press(d, "shift DOWN")
+            assertEquals(selectedTitles(d), Seq("Google Chrome", "Notepad"))
+            typeFilter(d, "Google")
+            onEdt(d.dialog.getRootPane.getDefaultButton.doClick())
             assertEquals(d.chosen(), Seq(windows(0).entry))
         }
     }

@@ -10,18 +10,19 @@ import java.nio.file.Paths
 import java.time.{ Instant, LocalDateTime, OffsetDateTime, ZoneId }
 import java.util.concurrent.{ Callable, ExecutionException, Executors }
 
-import scala.util.Try
+import scala.util.{ Try, Using }
 
-import com.sun.jna.{ Memory, Native }
-import com.sun.jna.platform.win32.{ Advapi32, Advapi32Util, Kernel32, Kernel32Util, KnownFolders, Ole32,
-                                    Shell32Util, Variant, Win32Exception, WinError, WinNT, WinReg }
+import com.sun.jna.Memory
+import com.sun.jna.platform.win32.{ Advapi32, Advapi32Util, Kernel32, Kernel32Util, KnownFolders, Ole32, Shell32,
+                                    Shell32Util, ShellAPI, Variant, Win32Exception, WinError, WinNT, WinReg }
+import com.sun.jna.platform.win32.ShellAPI.SHFILEOPSTRUCT
 import com.sun.jna.platform.win32.COM.COMException
 import com.sun.jna.platform.win32.COM.COMInvokeException
 import com.sun.jna.platform.win32.COM.util.{ IDispatch, ObjectFactory, ProxyObject }
 import com.sun.jna.platform.win32.COM.util.annotation.ComObject
 import com.sun.jna.ptr.IntByReference
 
-import win32ex.{ Advapi32Ex, SHFILEOPSTRUCT, Shell32Ex }
+import win32ex.Advapi32Ex
 
 // Task Scheduler 2.0 and WScript.Shell by late binding (IDispatch, the dynamic calls of JNA)
 @ComObject(progId = "Schedule.Service")
@@ -209,11 +210,14 @@ object AutoStart {
     private def combine(dir: String, name: String): String =
         if (dir.endsWith("\\") || dir.endsWith("/")) dir + name else dir + "\\" + name
 
-    private def windowsDirectory: String =
-        Option(System.getenv("SystemRoot")).getOrElse("C:\\Windows")
+    // The folders of Windows, as Windows gives them (e.g. not C: on some PCs)
+    private lazy val windowsDirectory: String =
+        Try(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_Windows))
+            .getOrElse(Option(System.getenv("SystemRoot")).getOrElse("C:\\Windows"))
 
-    private[hooktest] def systemDirectory: String =
-        combine(windowsDirectory, "System32")
+    private[hooktest] lazy val systemDirectory: String =
+        Try(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_System))
+            .getOrElse(combine(windowsDirectory, "System32"))
 
     // Whether a program (a task's program, a shortcut's target) is a W10Wheel.exe: its file name, in
     // any case, quoted or not (e.g. W10Wheel.NET too, or a copy in another folder)
@@ -425,13 +429,11 @@ object AutoStart {
         groupId != null && !groupId.isBlank && {
             try {
                 val sid = Advapi32Util.convertStringSidToSid(sidOf(groupId))
-                val mem = new Memory(sid.length.toLong)
-                try {
+                Using.resource(new Memory(sid.length.toLong)) { mem =>
                     mem.write(0, sid, 0, sid.length)
                     val member = new IntByReference()
                     Advapi32Ex.INSTANCE.CheckTokenMembership(null, mem, member) && member.getValue != 0
                 }
-                finally mem.close()
             }
             catch {
                 case _: Exception => false
@@ -562,6 +564,21 @@ object AutoStart {
     enum View {
         case Default, Registry64, Registry32
     }
+
+    // Whether this program (exePath) is in Program Files (or in that of the 32-bit programs), where
+    // only the administrators can change it as Windows sets it: the note that recommends such a
+    // folder is not needed then. Told by its path only, not by the permissions (the note is only a
+    // recommendation).
+    def isInProgramFiles(exePath: String): Boolean = Try {
+        val path = Paths.get(exePath).toAbsolutePath.normalize.toString
+        Seq(KnownFolders.FOLDERID_ProgramFiles, KnownFolders.FOLDERID_ProgramFilesX86)
+            .flatMap(id => Try(Shell32Util.getKnownFolderPath(id)).toOption)
+            .filter(_.nonEmpty)
+            .exists(folder => {
+                val prefix = folder.stripSuffix(File.separator) + File.separator
+                path.regionMatches(true, 0, prefix, 0, prefix.length)
+            })
+    }.getOrElse(false)
 
     // Another auto start of a W10Wheel.exe
     enum Found {
@@ -727,10 +744,10 @@ object AutoStart {
     // the others by their code only.
     private[hooktest] def shellErrorMessage(code: Int): String = {
         val win32 = code match {
-            case 0x78 => Some(5) // DE_ACCESSDENIEDSRC: ERROR_ACCESS_DENIED
-            case 0x79 | 0x81 | 0xB7 => Some(206) // DE_PATHTOODEEP, DE_FILENAMETOOLONG, DE_ERROR_MAX: ERROR_FILENAME_EXCED_RANGE
-            case 0x7C => Some(2) // DE_INVALIDFILES: ERROR_FILE_NOT_FOUND
-            case 0x75 => Some(1223) // DE_OPCANCELLED: ERROR_CANCELLED
+            case 0x78 => Some(WinError.ERROR_ACCESS_DENIED) // DE_ACCESSDENIEDSRC
+            case 0x79 | 0x81 | 0xB7 => Some(WinError.ERROR_FILENAME_EXCED_RANGE) // DE_PATHTOODEEP, DE_FILENAMETOOLONG, DE_ERROR_MAX
+            case 0x7C => Some(WinError.ERROR_FILE_NOT_FOUND) // DE_INVALIDFILES
+            case 0x75 => Some(WinError.ERROR_CANCELLED) // DE_OPCANCELLED
             case c if (c >= 0x71 && c <= 0x88) || c == 0x402 => None
             case c => Some(c)
         }
@@ -742,34 +759,20 @@ object AutoStart {
         }
     }
 
-    private val FO_DELETE = 3
-    private val FOF_SILENT = 0x0004
-    private val FOF_NOCONFIRMATION = 0x0010
-    private val FOF_ALLOWUNDO = 0x0040
-    private val FOF_NOERRORUI = 0x0400
-
     // Moved to the Recycle Bin, without the dialogs of the shell, its error dialog too: the error is
     // told by W10Wheel (else told twice)
     private def recycle(file: String): Unit = {
-        val path = new File(file).getAbsolutePath
-        // Ended by a null, the list by another
-        val from = new Memory((path.length + 2).toLong * Native.WCHAR_SIZE)
         val op = new SHFILEOPSTRUCT()
-        val result =
-            try {
-                from.clear()
-                from.setWideString(0, path)
-                op.wFunc = FO_DELETE
-                op.pFrom = from
-                op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).toShort
-                Shell32Ex.INSTANCE.SHFileOperationW(op)
-            }
-            finally from.close()
+        op.wFunc = ShellAPI.FO_DELETE
+        // Ended by a null, the list by another
+        op.pFrom = op.encodePaths(Array(new File(file).getAbsolutePath))
+        op.fFlags = (ShellAPI.FOF_ALLOWUNDO | ShellAPI.FOF_NO_UI).toShort
+        val result = Shell32.INSTANCE.SHFileOperation(op)
         if (result != 0)
             throw new IOException(shellErrorMessage(result))
         // Aborted, it may return 0: the shortcut left, W10Wheel would be started twice
-        else if (op.fAnyOperationsAborted != 0 || new File(file).exists)
-            throw new IOException(s"${win32Message(1223)} (SHFileOperation)")
+        else if (op.fAnyOperationsAborted || new File(file).exists)
+            throw new IOException(s"${win32Message(WinError.ERROR_CANCELLED)} (SHFileOperation)")
     }
 
     // A shortcut is moved to the Recycle Bin (it can be put back); a task or a Run value is deleted.
@@ -792,7 +795,7 @@ object AutoStart {
             try Advapi32Util.registryDeleteValue(rootOf(hive), RUN_KEY, name, samOf(view))
             catch {
                 // The key or the value
-                case e: Win32Exception if e.getErrorCode == 2 => ()
+                case e: Win32Exception if e.getErrorCode == WinError.ERROR_FILE_NOT_FOUND => ()
             }
     }
 }

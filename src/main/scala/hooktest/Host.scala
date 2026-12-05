@@ -5,8 +5,11 @@ package hooktest
  * Licensed under the MIT License.
  */
 
+import scala.util.Using
+
 import com.sun.jna.{ Native, Pointer }
-import com.sun.jna.platform.win32.{ BaseTSD, Guid, Kernel32, User32, WinNT, WinUser }
+import com.sun.jna.platform.win32.{ BaseTSD, Guid, Kernel32, Kernel32Util, User32, Win32Exception, WinNT, WinUser }
+import com.sun.jna.platform.win32.COM.Unknown
 import com.sun.jna.platform.win32.WinDef._
 import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT, WINDOWINFO }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
@@ -119,24 +122,19 @@ object Host {
         }
     }
 
-    // The rectangle of a window on the screen (left, top, right, bottom: right and bottom out of it;
-    // physical coordinates, the JVM being per-monitor DPI aware), None if it cannot be read
-    @volatile var windowRect: HWND => Option[(Int, Int, Int, Int)] = hWnd => {
+    // The rectangle of a window on the screen (physical coordinates, the JVM being per-monitor DPI
+    // aware), None if it cannot be read
+    @volatile var windowRect: HWND => Option[java.awt.Rectangle] = hWnd => {
         val r = new RECT
-        if (u32.GetWindowRect(hWnd, r)) Some((r.left, r.top, r.right, r.bottom)) else None
+        if (u32.GetWindowRect(hWnd, r)) Some(r.toRectangle) else None
     }
 
     // The same of its client area (not its title bar and frame: its children are shown only in
     // it). By GetWindowInfo, not GetClientRect and ClientToScreen: of a right-to-left window
     // (mirrored), that gives the right edge as its left.
-    @volatile var clientRect: HWND => Option[(Int, Int, Int, Int)] = hWnd => {
+    @volatile var clientRect: HWND => Option[java.awt.Rectangle] = hWnd => {
         val wi = new WINDOWINFO
-        if (u32.GetWindowInfo(hWnd, wi)) {
-            val r = wi.rcClient
-            Some((r.left, r.top, r.right, r.bottom))
-        }
-        else
-            None
+        if (u32.GetWindowInfo(hWnd, wi)) Some(wi.rcClient.toRectangle) else None
     }
 
     // A message posted to a window (WM_HSCROLL), lParam a window's handle (0: none): false if it
@@ -213,12 +211,10 @@ object Host {
             None
         else {
             try {
-                val buffer = new Array[Char](1024)
-                val size = new IntByReference(buffer.length)
-                if (k32.QueryFullProcessImageName(hProcess, 0, buffer, size))
-                    Some(new String(buffer, 0, size.getValue))
-                else
-                    None
+                Some(Kernel32Util.QueryFullProcessImageName(hProcess, 0))
+            }
+            catch {
+                case _: Win32Exception => None
             }
             finally {
                 k32.CloseHandle(hProcess)
@@ -274,10 +270,14 @@ object Host {
     // PKEY_AppUserModel_ID: {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5
     private val PKEY_BYTES = guidBytes("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
 
+    // IPropertyStore: GetValue, the 6th of its table (after the 3 of IUnknown and GetCount, GetAt)
+    private class PropertyStore(p: Pointer) extends Unknown(p) {
+        def GetValue(key: Pointer, pv: Pointer): Int = _invokeNativeInt(5, Array[AnyRef](getPointer, key, pv))
+    }
+
     // The AUMID set on a window (PKEY_AppUserModel_ID of SHGetPropertyStoreForWindow):
-    // ApplicationFrameHost sets the one of its app on a frame. IPropertyStore called through its
-    // table (GetValue: the 6th, after the 3 of IUnknown and GetCount, GetAt; Release: the 3rd),
-    // released however GetValue ends. The buffer freed at once (it runs in the hook). Any success
+    // ApplicationFrameHost sets the one of its app on a frame. The IPropertyStore is released
+    // however GetValue ends. The buffer freed at once (it runs in the hook). Any success
     // (an HRESULT not negative) is one: GetValue gives S_FALSE (1) with the AUMID on a thread
     // without COM (the hook thread).
     private def appIdOfWindowProperty(hWnd: HWND): Option[String] = {
@@ -285,20 +285,16 @@ object Host {
         if (Shell32Ex.INSTANCE.SHGetPropertyStoreForWindow(hWnd, IID_IPropertyStore, ref) < 0 || ref.getValue == null)
             None
         else {
-            val store = ref.getValue
-            val table = store.getPointer(0)
-            def method(i: Int) = com.sun.jna.Function.getFunction(table.getPointer(i.toLong * Native.POINTER_SIZE),
-                                                                   com.sun.jna.Function.ALT_CONVENTION)
+            val store = new PropertyStore(ref.getValue)
             try {
                 // The PROPERTYKEY (20 bytes) at 0, the PROPVARIANT (16 or 24 bytes) at 32: zeroed
                 // (VT_EMPTY, cleared also if GetValue fails)
-                val buffer = new com.sun.jna.Memory(64)
-                try {
+                Using.resource(new com.sun.jna.Memory(64)) { buffer =>
                     buffer.clear()
                     buffer.write(0, PKEY_BYTES, 0, 16)
                     buffer.setInt(16, 5)
                     try {
-                        val result = method(5).invokeInt(Array[AnyRef](store, buffer, buffer.share(32)))
+                        val result = store.GetValue(buffer, buffer.share(32))
                         // VT_LPWSTR (31): a string after the type and 3 reserved words (8 bytes)
                         if (result >= 0 && buffer.getShort(32) == 31) {
                             val p = buffer.getPointer(40)
@@ -312,12 +308,9 @@ object Host {
                         Ole32Ex.INSTANCE.PropVariantClear(buffer.share(32))
                     }
                 }
-                finally {
-                    buffer.close()
-                }
             }
             finally {
-                method(2).invokeInt(Array[AnyRef](store))
+                store.Release()
             }
         }
     }

@@ -22,6 +22,15 @@ class CommandSuite extends munit.FunSuite {
         assertEquals(W10Message.W10_MESSAGE_INIT_STATE, 0x0FC8C5BF)
     }
 
+    // The windows of the commands are made and found under it (only found here, none made)
+    test("the parent of the message-only windows is HWND_MESSAGE as Windows reads it, on 64 bits too") {
+        assertEquals(com.sun.jna.Pointer.nativeValue(W10Message.HWND_MESSAGE.getPointer), -3L)
+        val found = com.sun.jna.platform.win32.User32.INSTANCE.FindWindowEx(W10Message.HWND_MESSAGE, null, null, null)
+        // None found (the last error set only then): not for ERROR_INVALID_WINDOW_HANDLE
+        if (found == null)
+            assertNotEquals(com.sun.jna.Native.getLastError(), 1400)
+    }
+
     test("each command is read from its value") {
         assertEquals(decode(0x0FC8C5BCL), Some(Command.Exit))
         assertEquals(decode(0x0FC8C5BDL), Some(Command.Pause(false)))

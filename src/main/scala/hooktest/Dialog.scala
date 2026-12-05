@@ -12,6 +12,8 @@ import java.util.concurrent.{ CountDownLatch, TimeUnit }
 import javax.swing._
 import javax.swing.event.{ DocumentEvent, DocumentListener }
 
+import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
+
 // The message boxes (Swing, JOptionPane), in the language of W10Wheel.
 //
 // The thread: shown at once on the Swing thread. From the hook thread while its loop runs (e.g. an
@@ -139,14 +141,14 @@ object Dialog {
 
         val panel = new JPanel()
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS))
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12))
+        panel.setBorder(new ScaledEmptyBorder(12, 12, 12, 12))
         val promptLabel = new JLabel(prompt)
         Seq[JComponent](promptLabel, box, error).foreach(c => {
             c.setAlignmentX(Component.LEFT_ALIGNMENT)
             panel.add(c)
         })
-        panel.add(Box.createVerticalStrut(4))
-        val buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0))
+        panel.add(Box.createVerticalStrut(UIScale.scale(4)))
+        val buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, UIScale.scale(6), 0))
         buttons.add(ok)
         buttons.add(cancel)
         buttons.setAlignmentX(Component.LEFT_ALIGNMENT)
@@ -197,15 +199,13 @@ object Dialog {
             Seq[JComponent](heading, text, dontAsk).foreach(c => {
                 c.setAlignmentX(Component.LEFT_ALIGNMENT)
                 panel.add(c)
-                panel.add(Box.createVerticalStrut(8))
+                panel.add(Box.createVerticalStrut(UIScale.scale(8)))
             })
 
             val restart = new JButton(convLang("Restart as administrator"))
             restart.setToolTipText(convLang("Windows asks for permission (User Account Control)"))
             val lineHeight = restart.getFontMetrics(restart.getFont).getHeight
-            val shields = Seq(1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0).flatMap(s => Admin.shieldImage(math.round(lineHeight * s).toInt))
-            if (shields.nonEmpty)
-                restart.setIcon(new ImageIcon(new java.awt.image.BaseMultiResolutionImage(shields*)))
+            SettingsUI.shieldIcon(lineHeight).foreach(restart.setIcon)
             val continueWithout = new JButton(convLang("Continue without administrator rights"))
 
             val pane = new JOptionPane(panel, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
@@ -248,7 +248,7 @@ object Dialog {
             s"${convLang("Version")}: ${Context.PROGRAM_VERSION}<br>" +
             s"${convLang("Running as administrator")}: ${convLang(if (Admin.isAdmin) "Yes" else "No")}<br>" +
             s"Java: ${System.getProperty("java.version")} (${System.getProperty("os.arch")})</html>")
-        val panel = new JPanel(new BorderLayout(0, 8))
+        val panel = new JPanel(new BorderLayout(0, UIScale.scale(8)))
         panel.add(text, BorderLayout.CENTER)
         panel.add(link("GitHub", Context.PROJECT_URL), BorderLayout.SOUTH)
 

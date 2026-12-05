@@ -120,40 +120,32 @@ case class MiddleClick (info: HookInfo) extends MouseClick
 case class X1Click (info: HookInfo) extends MouseClick
 case class X2Click (info: HookInfo) extends MouseClick
 
-sealed trait Trigger {
-    def name = getClass.getSimpleName
+enum Trigger {
+    case LRTrigger, LeftTrigger, RightTrigger, MiddleTrigger, X1Trigger, X2Trigger
+    case LeftDragTrigger, RightDragTrigger, MiddleDragTrigger, X1DragTrigger, X2DragTrigger
+    case NoneTrigger
+
+    def name: String = toString
 
     def isSingle = this match {
-        case MiddleTrigger() | X1Trigger() | X2Trigger() => true
+        case MiddleTrigger | X1Trigger | X2Trigger => true
         case _ => false
     }
 
     def isDouble = this match {
-        case LRTrigger() | LeftTrigger() | RightTrigger() => true
+        case LRTrigger | LeftTrigger | RightTrigger => true
         case _ => false
     }
 
     def isDrag = this match {
-        case LeftDragTrigger() | RightDragTrigger() | MiddleDragTrigger() | X1DragTrigger() | X2DragTrigger() => true
+        case LeftDragTrigger | RightDragTrigger | MiddleDragTrigger | X1DragTrigger | X2DragTrigger => true
         case _ => false
     }
 
-    def isNone = (this == NoneTrigger())
+    def isNone = (this == NoneTrigger)
 }
-case class LRTrigger () extends Trigger
-case class LeftTrigger () extends Trigger
-case class RightTrigger () extends Trigger
-case class MiddleTrigger () extends Trigger
-case class X1Trigger () extends Trigger
-case class X2Trigger () extends Trigger
-
-case class LeftDragTrigger () extends Trigger
-case class RightDragTrigger () extends Trigger
-case class MiddleDragTrigger () extends Trigger
-case class X1DragTrigger () extends Trigger
-case class X2DragTrigger () extends Trigger
-
-case class NoneTrigger () extends Trigger
+export Trigger.{ LRTrigger, LeftTrigger, RightTrigger, MiddleTrigger, X1Trigger, X2Trigger, LeftDragTrigger,
+                 RightDragTrigger, MiddleDragTrigger, X1DragTrigger, X2DragTrigger, NoneTrigger }
 
 object Mouse {
     def isXButton1(mouseData: Int) =
@@ -163,27 +155,27 @@ object Mouse {
         !isXButton1(mouseData)
 
     def getTrigger(me: MouseEvent): Trigger = me match {
-        case LeftEvent(_) => LeftTrigger()
-        case RightEvent(_) => RightTrigger()
-        case MiddleEvent(_) => MiddleTrigger()
-        case X1Event(_) => X1Trigger()
-        case X2Event(_) => X2Trigger()
+        case LeftEvent(_) => LeftTrigger
+        case RightEvent(_) => RightTrigger
+        case MiddleEvent(_) => MiddleTrigger
+        case X1Event(_) => X1Trigger
+        case X2Event(_) => X2Trigger
         case _ => throw new IllegalArgumentException(s"Not a button event: ${me.name}")
     }
 
     def getTrigger(s: String): Trigger = s match {
-        case DataID.LR | "LRTrigger" => LRTrigger()
-        case DataID.Left | "LeftTrigger" => LeftTrigger()
-        case DataID.Right | "RightTrigger" => RightTrigger()
-        case DataID.Middle | "MiddleTrigger" => MiddleTrigger()
-        case DataID.X1 | "X1Trigger" => X1Trigger()
-        case DataID.X2 | "X2Trigger" => X2Trigger()
-        case DataID.LeftDrag | "LeftDragTrigger" => LeftDragTrigger()
-        case DataID.RightDrag | "RightDragTrigger" => RightDragTrigger()
-        case DataID.MiddleDrag | "MiddleDragTrigger" => MiddleDragTrigger()
-        case DataID.X1Drag | "X1DragTrigger" => X1DragTrigger()
-        case DataID.X2Drag | "X2DragTrigger" => X2DragTrigger()
-        case DataID.None | "NoneTrigger" => NoneTrigger()
+        case DataID.LR | "LRTrigger" => LRTrigger
+        case DataID.Left | "LeftTrigger" => LeftTrigger
+        case DataID.Right | "RightTrigger" => RightTrigger
+        case DataID.Middle | "MiddleTrigger" => MiddleTrigger
+        case DataID.X1 | "X1Trigger" => X1Trigger
+        case DataID.X2 | "X2Trigger" => X2Trigger
+        case DataID.LeftDrag | "LeftDragTrigger" => LeftDragTrigger
+        case DataID.RightDrag | "RightDragTrigger" => RightDragTrigger
+        case DataID.MiddleDrag | "MiddleDragTrigger" => MiddleDragTrigger
+        case DataID.X1Drag | "X1DragTrigger" => X1DragTrigger
+        case DataID.X2Drag | "X2DragTrigger" => X2DragTrigger
+        case DataID.None | "NoneTrigger" => NoneTrigger
     }
 
     def samePoint(me1: MouseEvent, me2: MouseEvent) =

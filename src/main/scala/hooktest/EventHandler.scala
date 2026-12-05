@@ -5,8 +5,6 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import scala.annotation.tailrec
-
 import com.sun.jna.platform.win32.WinDef.LRESULT
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 
@@ -548,16 +546,9 @@ object EventHandler {
 
     type Checkers = List[MouseEvent => Option[LRESULT]]
 
-    @tailrec
-    private def getResult(cs: Checkers, me: MouseEvent): LRESULT = cs match {
-        case f :: fs => {
-            f(me) match {
-                case Some(res) => res
-                case None => getResult(fs, me)
-            }
-        }
-        case _ => throw new IllegalArgumentException()
-    }
+    // The result of the first checker that decides
+    private def getResult(cs: Checkers, me: MouseEvent): LRESULT =
+        cs.iterator.flatMap(_(me)).next()
 
     private def lrDown(me: MouseEvent): LRESULT = {
         //logger.debug("lrDown")

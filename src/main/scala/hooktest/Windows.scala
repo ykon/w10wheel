@@ -102,7 +102,7 @@ object Windows {
                     Host.waitTimerTicked(wParam.longValue)
                     return new LRESULT(0)
                 // The suspend and resume, the lock and unlock (see SessionEvents.procMessage)
-                case WM_POWERBROADCAST | WM_WTSSESSION_CHANGE =>
+                case WM_POWERBROADCAST | WM_SESSION_CHANGE =>
                     SessionEvents.procMessage(uMsg, wParam.intValue)
                 case _ => {}
             }
@@ -296,10 +296,10 @@ object Windows {
         // The resent ones (not remapped) are cleared if a later physical down passes directly to
         // the application, so a stale resent click cannot break a held press or fire out of order
         // after it.
-        val releasesQueued = scala.collection.mutable.LinkedHashMap.empty[Int, Boolean]
+        val releasesQueued = Latest.map[Int, Boolean](MAX_RELEASES_QUEUED)
         // The downs resent or remapped as another button (press, the button sent) that have passed
         // the hook, and whose up has not yet.
-        val remappedDownsPassed = scala.collection.mutable.LinkedHashMap.empty[Int, Int]
+        val remappedDownsPassed = Latest.map[Int, Int](MAX_RELEASES_QUEUED)
 
         def isReleaseQueued(id: Int): Boolean =
             releasesQueued.contains(id)
@@ -307,8 +307,6 @@ object Windows {
         def queueRelease(id: Int, isRemapped: Boolean): Unit = {
             releasesQueued -= id
             releasesQueued += (id -> isRemapped)
-            while (releasesQueued.size > MAX_RELEASES_QUEUED)
-                releasesQueued -= releasesQueued.head._1
         }
     }
 
@@ -438,8 +436,6 @@ object Windows {
                         if (button != srcButton) {
                             src.remappedDownsPassed -= id
                             src.remappedDownsPassed += (id -> button)
-                            while (src.remappedDownsPassed.size > MAX_RELEASES_QUEUED)
-                                src.remappedDownsPassed -= src.remappedDownsPassed.head._1
                         }
                     case _ if !isInjected(info) =>
                         p.downPassedId = p.id
@@ -786,7 +782,7 @@ object Windows {
         hScrollRest += delta.toLong * count * hScrollChars
         val allLines = hScrollRest / WHEEL_DELTA
         hScrollRest -= allLines * WHEEL_DELTA
-        val lines = Math.max(-HSCROLL_LINES_MAX, Math.min(HSCROLL_LINES_MAX, allLines))
+        val lines = Math.clamp(allLines, -HSCROLL_LINES_MAX, HSCROLL_LINES_MAX)
         if (lines != 0) {
             def post(code: Int) = Host.postMessage(target.hWnd, WM_HSCROLL, code, handleOf(target.bar))
             val code = (lines > 0, hScrollPage) match {
@@ -838,13 +834,13 @@ object Windows {
     private var vwCount = 0
     private var hwCount = 0
 
-    sealed abstract class MoveDirection
-    case class Plus() extends MoveDirection
-    case class Minus() extends MoveDirection
-    case class Zero() extends MoveDirection
+    enum MoveDirection {
+        case Plus, Minus, Zero
+    }
+    import MoveDirection._
 
-    private var vLastMove: MoveDirection = Zero()
-    private var hLastMove: MoveDirection = Zero()
+    private var vLastMove: MoveDirection = Zero
+    private var hLastMove: MoveDirection = Zero
 
     private var vWheelMove = 0
     private var hWheelMove = 0
@@ -854,8 +850,8 @@ object Windows {
         vwCount = if (ctx.isQuickFirst) vWheelMove else vWheelMove / 2
         hwCount = if (ctx.isQuickFirst) hWheelMove else hWheelMove / 2
 
-        vLastMove = Zero()
-        hLastMove = Zero()
+        vLastMove = Zero
+        hLastMove = Zero
     }
 
     import scala.annotation.tailrec
@@ -908,8 +904,8 @@ object Windows {
     }
 
     private def isTurnMove(last: MoveDirection, d: Int) = last match {
-        case Plus() => d < 0
-        case Minus() => d > 0
+        case Plus => d < 0
+        case Minus => d > 0
         case _ => false
     }
 
@@ -935,7 +931,7 @@ object Windows {
         if (notches > 0 && NotchSound.isEnabled)
             Host.playNotches(notches)
 
-        vLastMove = if (d > 0) Plus() else Minus()
+        vLastMove = if (d > 0) Plus else Minus
     }
 
     // Not a delta of 0 (e.g. a multiplier smaller than 1 for a small move): it would not scroll
@@ -961,7 +957,7 @@ object Windows {
             sendHWheelInputs(pt, getHWheelDelta(d), notches)
         }
 
-        hLastMove = if (d > 0) Plus() else Minus()
+        hLastMove = if (d > 0) Plus else Minus
     }
 
     private def sendDirectHWheel(pt: POINT, d: Int): Unit = {
@@ -973,14 +969,14 @@ object Windows {
     private var sendVWheel: (POINT, Int) => Unit = sendDirectVWheel
     private var sendHWheel: (POINT, Int) => Unit = sendDirectHWheel
 
-    sealed abstract class VHDirection
-    case class Vertical() extends VHDirection
-    case class Horizontal() extends VHDirection
-    case class NonDirection() extends VHDirection
+    enum VHDirection {
+        case Vertical, Horizontal, NonDirection
+    }
+    import VHDirection._
 
-    //private var vhDirection: VHDirection = NonDirection()
-    private var fixedVHD: VHDirection = NonDirection()
-    private var latestVHD: VHDirection = NonDirection()
+    //private var vhDirection: VHDirection = NonDirection
+    private var fixedVHD: VHDirection = NonDirection
+    private var latestVHD: VHDirection = NonDirection
 
     private def initFuncs: Unit = {
         addAccelIf = if (ctx.isAccelTable) addAccel else passInt
@@ -1011,9 +1007,9 @@ object Windows {
     }
 
     private def initVhAdjusterMode: Unit = {
-        //vhDirection = NonDirection()
-        fixedVHD = NonDirection()
-        latestVHD = NonDirection()
+        //vhDirection = NonDirection
+        fixedVHD = NonDirection
+        latestVHD = NonDirection
         switchingThreshold = ctx.getSwitchingThreshold
         switchVHDif = if (ctx.isVhAdjusterSwitching) switchVHD else switchVHDifNone
     }
@@ -1042,10 +1038,10 @@ object Windows {
     }
     
     private def changeCursorVHD(vhd: VHDirection): Unit = vhd match {
-        case Vertical() => {
+        case Vertical => {
             if (ctx.isCursorChange) changeCursorV
         }
-        case Horizontal() => {
+        case Horizontal => {
             if (ctx.isCursorChange) changeCursorH
         }
         case _ => ()
@@ -1055,10 +1051,10 @@ object Windows {
         val mthr = ctx.getFirstMinThreshold
         if (adx > mthr || ady > mthr) {
             val y = if (ctx.isFirstPreferVertical) ady * 2 else ady
-            if (y >= adx) Vertical() else Horizontal()
+            if (y >= adx) Vertical else Horizontal
         }
         else
-            NonDirection()
+            NonDirection
     }
 
     private var switchingThreshold = 0
@@ -1066,11 +1062,11 @@ object Windows {
     private def switchVHD(adx: Int, ady: Int): VHDirection = {
         val sthr = switchingThreshold
         if (ady > sthr)
-            Vertical()
+            Vertical
         else if (adx > sthr)
-            Horizontal()
+            Horizontal
         else
-            NonDirection()
+            NonDirection
     }
 
     private def switchVHDifNone(adx: Int, ady: Int): VHDirection = fixedVHD
@@ -1081,21 +1077,21 @@ object Windows {
         val ady = Math.abs(dy)
         
         val curVHD = fixedVHD match {
-            case NonDirection() => {
+            case NonDirection => {
                 fixedVHD = getFirstVHD(adx, ady)
                 fixedVHD
             }
             case _ => switchVHDif(adx, ady)
         }
         
-        if (curVHD != NonDirection() && curVHD != latestVHD) {
+        if (curVHD != NonDirection && curVHD != latestVHD) {
             changeCursorVHD(curVHD)
             latestVHD = curVHD
         }
 
         latestVHD match {
-            case Vertical() => if (dy != 0) sendVWheel(wspt, dy)
-            case Horizontal() => if (dx != 0) sendHWheel(wspt, dx)
+            case Vertical => if (dy != 0) sendVWheel(wspt, dy)
+            case Horizontal => if (dx != 0) sendHWheel(wspt, dx)
             case _ => ()
         }
     }
@@ -1334,33 +1330,34 @@ object Windows {
     def getShiftState = getAsyncKeyState(VK_SHIFT)
     def getCtrlState = getAsyncKeyState(VK_CONTROL)
     def getAltState = getAsyncKeyState(VK_MENU)
-    def getLeftState = getAsyncKeyState(VK_LBUTTON)
-    def getRightState = getAsyncKeyState(VK_RBUTTON)
-    def getEscState = getAsyncKeyState(VK_ESCAPE)
+    def getLeftState = getAsyncKeyState(Win32VK.VK_LBUTTON.code)
+    def getRightState = getAsyncKeyState(Win32VK.VK_RBUTTON.code)
+    def getEscState = getAsyncKeyState(Win32VK.VK_ESCAPE.code)
     // Whether the key is down now (the state of the keyboard, not of the messages taken so far)
     def isKeyDown(vk: Int) = getAsyncKeyState(vk)
 
-    sealed trait Priority {
-        def name = this.getClass.getSimpleName
+    enum Priority {
+        case Normal, AboveNormal, High
+
+        def name: String = toString
     }
-    case class Normal() extends Priority
-    case class AboveNormal() extends Priority
-    case class High() extends Priority
+    import Priority._
 
     def getPriority(name: String) = name match {
-        case DataID.High => High()
-        case DataID.AboveNormal | "Above Normal" => AboveNormal()
-        case DataID.Normal => Normal()
+        case DataID.High => High
+        case DataID.AboveNormal | "Above Normal" => AboveNormal
+        case DataID.Normal => Normal
     }
 
-    def setPriority(p: Priority) = {
-        val process = k32.GetCurrentProcess()
-        def setPriorityClass(pc: DWORD) = k32.SetPriorityClass(process, pc)
-
-        p match {
-            case Normal() => setPriorityClass(Kernel32.NORMAL_PRIORITY_CLASS)
-            case AboveNormal() => setPriorityClass(Kernel32.ABOVE_NORMAL_PRIORITY_CLASS)
-            case High() => setPriorityClass(Kernel32.HIGH_PRIORITY_CLASS)
+    def setPriority(p: Priority): Unit = {
+        val pc = p match {
+            case Normal => Kernel32.NORMAL_PRIORITY_CLASS
+            case AboveNormal => Kernel32.ABOVE_NORMAL_PRIORITY_CLASS
+            case High => Kernel32.HIGH_PRIORITY_CLASS
+        }
+        try Kernel32Util.setCurrentProcessPriority(pc)
+        catch {
+            case e: Win32Exception => logger.warn(s"setPriority: $e")
         }
     }
 
@@ -1470,7 +1467,7 @@ object Windows {
         Host.className(hWnd).equalsIgnoreCase("ScrollBar") &&
         (style & (SBS_VERT | SBS_SIZEBOX | SBS_SIZEGRIP)) == 0 &&
         (style & WS_DISABLED) == 0 && Host.isWindowVisible(hWnd) &&
-        Host.windowRect(hWnd).exists { case (left, top, right, bottom) => left < right && top < bottom }
+        Host.windowRect(hWnd).exists(!_.isEmpty)
     }
 
     // The scroll bar that H-Scroll Compatibility scrolls for hWnd (the window under the cursor,
@@ -1494,13 +1491,8 @@ object Windows {
         // only in its parent's: not in its title bar or frame), something is left (not only
         // overlapping each, e.g. over a parent out of hWnd and hWnd, not where they overlap)
         def isIn(ws: List[HWND])(bar: HWND): Boolean = {
-            def cut(rect: Option[(Int, Int, Int, Int)], w: HWND): Option[(Int, Int, Int, Int)] =
-                (rect, Host.clientRect(w)) match {
-                    case (Some((left, top, right, bottom)), Some((wLeft, wTop, wRight, wBottom))) =>
-                        val (l, t, r, b) = (left max wLeft, top max wTop, right min wRight, bottom min wBottom)
-                        if (l < r && t < b) Some((l, t, r, b)) else None
-                    case _ => None
-                }
+            def cut(rect: Option[java.awt.Rectangle], w: HWND): Option[java.awt.Rectangle] =
+                for (r <- rect; c <- Host.clientRect(w); i = r.intersection(c) if !i.isEmpty) yield i
             ws.foldLeft(Host.windowRect(bar))(cut).isDefined
         }
         // In the children of hWnd, and in theirs if they are shown (in a child hidden, none is).

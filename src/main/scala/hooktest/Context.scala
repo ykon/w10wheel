@@ -11,6 +11,8 @@ import java.io.File
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 
+import com.formdev.flatlaf.util.SystemFileChooser
+
 import java.util.NoSuchElementException
 import java.util.concurrent.atomic.{ AtomicInteger, AtomicReferenceArray }
 
@@ -26,9 +28,9 @@ object Context {
 
     // The default mouse trigger: RightDrag (easy to tell, and the left button is left as it is), as
     // in W10Wheel.NET. LR until 2.8.1: a trigger stored in the properties file is kept.
-    @volatile private var firstTrigger: Trigger = RightDragTrigger() // default
+    @volatile private var firstTrigger: Trigger = RightDragTrigger // default
     @volatile private var pollTimeout = 200 // default
-    @volatile private var processPriority: Windows.Priority = Windows.AboveNormal() //default
+    @volatile private var processPriority: Windows.Priority = Windows.Priority.AboveNormal //default
     @volatile private var sendMiddleClick = false // default
 
     @volatile private var keyboardHook = false // default
@@ -229,15 +231,16 @@ object Context {
         Locale.convLang(getUILanguage, msg)
     }
 
-    sealed trait VHAdjusterMethod {
-        def name = getClass.getSimpleName
+    enum VHAdjusterMethod {
+        case Fixed, Switching
+
+        def name: String = toString
     }
-    case class Fixed() extends VHAdjusterMethod
-    case class Switching() extends VHAdjusterMethod
+    import VHAdjusterMethod._
 
     private object VHAdjuster {
         @volatile var mode = false // default
-        @volatile var method: VHAdjusterMethod = Switching() // default
+        @volatile var method: VHAdjusterMethod = Switching // default
         @volatile var firstPreferVertical = true // default
         @volatile var firstMinThreshold = 5 // default
         @volatile var switchingThreshold = 50 // default
@@ -247,7 +250,7 @@ object Context {
         isHorizontalScroll && VHAdjuster.mode
     }
     
-    def isVhAdjusterSwitching = VHAdjuster.method == Switching()
+    def isVhAdjusterSwitching = VHAdjuster.method == Switching
     def isFirstPreferVertical = VHAdjuster.firstPreferVertical
     def getFirstMinThreshold = VHAdjuster.firstMinThreshold
     def getSwitchingThreshold = VHAdjuster.switchingThreshold
@@ -651,16 +654,16 @@ object Context {
     }
 
     def isTrigger(e: Trigger) = firstTrigger == e
-    def isLRTrigger = isTrigger(LRTrigger())
+    def isLRTrigger = isTrigger(LRTrigger)
 
     def isTriggerEvent(e: MouseEvent): Boolean = isTrigger(Mouse.getTrigger(e))
 
     def isDragTriggerEvent(e: MouseEvent): Boolean = e match {
-        case LeftEvent(_) => isTrigger(LeftDragTrigger())
-        case RightEvent(_) => isTrigger(RightDragTrigger())
-        case MiddleEvent(_) => isTrigger(MiddleDragTrigger())
-        case X1Event(_) => isTrigger(X1DragTrigger())
-        case X2Event(_) => isTrigger(X2DragTrigger())
+        case LeftEvent(_) => isTrigger(LeftDragTrigger)
+        case RightEvent(_) => isTrigger(RightDragTrigger)
+        case MiddleEvent(_) => isTrigger(MiddleDragTrigger)
+        case X1Event(_) => isTrigger(X1DragTrigger)
+        case X2Event(_) => isTrigger(X2DragTrigger)
         case _ => throw new IllegalArgumentException(s"Not a button event: ${e.name}")
     }
 
@@ -686,8 +689,8 @@ object Context {
     }
 
     private def getVhAdjusterMethod(name: String) = name match {
-        case DataID.Fixed => Fixed()
-        case DataID.Switching => Switching()
+        case DataID.Fixed => Fixed
+        case DataID.Switching => Switching
     }
 
     private def setVhAdjusterMethod(name: String) = {
@@ -1365,10 +1368,13 @@ object Context {
                  s"${convLang("Registered now")}: $program\n")
             case None => ("", "")
         }
+        // Not needed if the program is in Program Files already (only the administrators can change it)
+        val folderNote =
+            if (AutoStart.isInProgramFiles(exe)) ""
+            else "\n\n" + convLang("It starts without the confirmation of User Account Control: a folder that only administrators can change, such as Program Files, is recommended.")
         val text =
             s"$intro${convLang("W10Wheel starts as administrator when this user signs in (a task of Task Scheduler).")}\n\n" +
-            s"$current${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}\n\n" +
-            convLang("It starts without the confirmation of User Account Control: a folder that only administrators can change, such as Program Files, is recommended.")
+            s"$current${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}$folderNote"
         val (heading, action) =
             if (replaced.isDefined) ("Replace the auto start?", "Replace")
             else ("Register the auto start?", "Register")
@@ -1634,9 +1640,8 @@ object Context {
             case CustomTableState.Invalid(why) => Some((NoteKind.Warning, convLang(why)))
             case CustomTableState.Loaded(t, m) =>
                 val args = Seq(t.length.toString, t.head.toString, t.last.toString, numberText(m.head), numberText(m.last))
-                val text = args.zipWithIndex.foldLeft(convLang("Loaded: {0} steps (thresholds {1} ... {2}, multipliers {3} ... {4})")) {
-                    case (s, (a, i)) => s.replace(s"{$i}", a)
-                }
+                val text = java.text.MessageFormat.format(
+                    convLang("Loaded: {0} steps (thresholds {1} ... {2}, multipliers {3} ... {4})"), args*)
                 Some((NoteKind.Plain, text))
         }, indent = true)
         accel.addNote("Not used while Real Wheel Mode is enabled")
@@ -1727,8 +1732,9 @@ object Context {
     }
 
     // The program (.exe) of a file chosen: its full path (normalized, as the list keeps it), a
-    // shortcut taken for its target (through a shortcut to a shortcut). None if it is not one
-    // (e.g. a shortcut to a document or to nothing, as a Store app).
+    // shortcut the dialog has not taken for its target taken for it (through a shortcut to a
+    // shortcut). None if it is not one (e.g. a shortcut to a document or to nothing, as a Store
+    // app).
     private def programOf(file: java.io.File): Option[String] = {
         val fsv = javax.swing.filechooser.FileSystemView.getFileSystemView
         def isShortcut(f: java.io.File) = f.getName.toLowerCase(java.util.Locale.ROOT).endsWith(".lnk")
@@ -1765,32 +1771,31 @@ object Context {
         OpenWindowsDialog.ask(owner, convLang, convLang(title), () => Apps.openWindows())
 
     // The programs to add to a list chosen in a file dialog titled title, modal to owner (the
-    // settings dialog): their full paths, none if canceled. The dialog of Windows (FileDialog):
-    // "*.exe" in the name shows only the programs (also in the other folders), but another name
-    // typed (e.g. "*") shows all the files, so the files chosen that are not programs are told and
-    // not added. A shortcut is taken for its target: the dialog does not when more than one is
-    // chosen.
+    // settings dialog): their full paths, none if canceled. The dialog of Windows (SystemFileChooser
+    // of FlatLaf, IFileOpenDialog): only the programs shown (and the shortcuts, as Windows shows
+    // them), the filter not changed. A file chosen that is not a program anyway (e.g. its name
+    // typed, or a shortcut to a document) is told and not added. A shortcut is taken for its target
+    // by the dialog, and by programOf if it is not (e.g. by the dialog of Swing, used if that of
+    // Windows cannot be).
     private def askPrograms(title: String, owner: java.awt.Frame): Seq[String] = {
-        val d = new java.awt.FileDialog(owner, convLang(title), java.awt.FileDialog.LOAD)
-        val chosen = try {
-            d.setMultipleMode(true)
-            d.setFile("*.exe")
-            d.setVisible(true)
-            d.getFiles.toSeq
-        }
-        finally {
-            d.dispose()
-        }
+        val chooser = new SystemFileChooser()
+        chooser.setDialogTitle(convLang(title))
+        chooser.setMultiSelectionEnabled(true)
+        chooser.setAcceptAllFileFilterUsed(false)
+        chooser.setFileFilter(new SystemFileChooser.FileNameExtensionFilter(convLang("Programs (*.exe)"), "exe"))
+        val chosen =
+            if (chooser.showOpenDialog(owner) == SystemFileChooser.APPROVE_OPTION) chooser.getSelectedFiles.toSeq
+            else Seq.empty
 
         val programs = chosen.map(f => f -> programOf(f))
         val others = programs.collect { case (f, None) => f.getAbsolutePath }
-        // The first ones only: the message box would be taller than the screen (e.g. all the
-        // files of a folder chosen, shown by a name typed as "*")
+        // The first ones only: the message box would be taller than the screen (e.g. many
+        // shortcuts to documents chosen)
         val shown = 10
         if (others.nonEmpty) {
             val more = others.size - shown
             val lines = others.take(shown) ++
-                (if (more > 0) Seq(convLang("... and {0} more").replace("{0}", more.toString)) else Seq.empty)
+                (if (more > 0) Seq(java.text.MessageFormat.format(convLang("... and {0} more"), more.toString)) else Seq.empty)
             Dialog.showWarning(owner, convLang("These files are not programs (.exe): they were not added"),
                                lines.mkString("\n"))
         }

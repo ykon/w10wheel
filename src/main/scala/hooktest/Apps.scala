@@ -7,8 +7,10 @@ package hooktest
 
 import java.awt.image.BufferedImage
 
+import scala.util.Using
+
 import com.sun.jna.{ Memory, Native, Pointer, WString }
-import com.sun.jna.platform.win32.{ Kernel32, Ole32, User32, WinUser }
+import com.sun.jna.platform.win32.{ Kernel32, Ole32, User32, WinError, WinUser }
 import com.sun.jna.platform.win32.WinDef.{ DWORD, HICON, HWND }
 import com.sun.jna.ptr.{ IntByReference, PointerByReference }
 
@@ -76,7 +78,7 @@ object Apps {
         }
 
     // A small icon got by SHGetFileInfo, as an image at its own size (the icon destroyed): drawn at
-    // the size of the list (ScaledImageIcon)
+    // the size of the list (ScaledImageIcon of FlatLaf)
     private def imageOfIcon(hIcon: Pointer): Option[BufferedImage] = {
         if (hIcon == null)
             None
@@ -111,20 +113,15 @@ object Apps {
         val count = new IntByReference(0)
         val length = new IntByReference(0)
         // ERROR_INSUFFICIENT_BUFFER with the sizes, as no buffer is given
-        if (k32.GetPackagesByPackageFamily(new WString(family), count, null, length, null) != Kernel32Ex.ERROR_INSUFFICIENT_BUFFER ||
+        if (k32.GetPackagesByPackageFamily(new WString(family), count, null, length, null) != WinError.ERROR_INSUFFICIENT_BUFFER ||
             count.getValue == 0 || length.getValue == 0)
             Seq.empty
         else {
             // The names point into the buffer
-            val names = new Memory(count.getValue.toLong * Native.POINTER_SIZE)
-            val buffer = new Memory(length.getValue.toLong * 2)
-            try {
+            Using.resources(new Memory(count.getValue.toLong * Native.POINTER_SIZE),
+                            new Memory(length.getValue.toLong * 2)) { (names, buffer) =>
                 if (k32.GetPackagesByPackageFamily(new WString(family), count, names, length, buffer) != 0) Seq.empty
                 else (0 until count.getValue).map(i => names.getPointer(i.toLong * Native.POINTER_SIZE).getWideString(0))
-            }
-            finally {
-                names.close()
-                buffer.close()
             }
         }
     }
@@ -134,7 +131,7 @@ object Apps {
         val k32 = Kernel32Ex.INSTANCE
         val length = new IntByReference(0)
         // ERROR_INSUFFICIENT_BUFFER with the length, as no buffer is given: else no path
-        if (k32.GetPackagePathByFullName(new WString(fullName), length, null) != Kernel32Ex.ERROR_INSUFFICIENT_BUFFER ||
+        if (k32.GetPackagePathByFullName(new WString(fullName), length, null) != WinError.ERROR_INSUFFICIENT_BUFFER ||
             length.getValue == 0)
             Seq.empty
         else {

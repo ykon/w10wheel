@@ -7,12 +7,14 @@ package hooktest
 
 import java.awt._
 import java.awt.event.{ WindowAdapter, WindowEvent }
+import java.util.concurrent.{ LinkedBlockingQueue, ThreadPoolExecutor, TimeUnit }
 import javax.swing._
 import javax.swing.event.{ PopupMenuEvent, PopupMenuListener }
 
 import scala.collection.mutable.ArrayBuffer
 
-import com.formdev.flatlaf.util.UIScale
+import com.formdev.flatlaf.FlatClientProperties
+import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
 
 // The settings dialog (Swing), built in code as in W10Wheel.NET (SettingsForm). A control changes
 // its setting at once (then the dialog's changed is called, e.g. to store the properties), and
@@ -65,12 +67,13 @@ private[hooktest] object SettingsUI {
 
     // A note with the icon of its kind before it (getNote: its kind and its text, already converted;
     // None: empty). It keeps the height of a line when empty: the page does not change its size.
+    // indent: in the units of the UI (not scaled).
     def noteRow(getNote: () => Option[(NoteKind, String)], indent: Int): (JComponent, Binding) = {
         val label = new JLabel(" ")
         val icon = new NoteIcon(NoteKind.Plain, () => label.getFontMetrics(label.getFont).getHeight)
         label.setIcon(icon)
         label.setIconTextGap(UIScale.scale(4))
-        label.setBorder(BorderFactory.createEmptyBorder(0, indent, 0, 0))
+        label.setBorder(new ScaledEmptyBorder(0, indent, 0, 0))
 
         val show = () => {
             val note = getNote()
@@ -93,6 +96,37 @@ private[hooktest] object SettingsUI {
         val images = scales.flatMap(s => Admin.shieldImage(math.round(size * s).toInt))
         if (images.isEmpty) None
         else Some(new ImageIcon(new java.awt.image.BaseMultiResolutionImage(images*)))
+    }
+
+    // A window moved into the working area of its display (as far as it fits)
+    def moveIntoWorkingArea(w: Window): Unit = {
+        val gc = w.getGraphicsConfiguration
+        val b = gc.getBounds
+        val in = Toolkit.getDefaultToolkit.getScreenInsets(gc)
+        val (l, t) = (b.x + in.left, b.y + in.top)
+        val (r, btm) = (b.x + b.width - in.right, b.y + b.height - in.bottom)
+        val x = math.max(l, math.min(w.getX, r - w.getWidth))
+        val y = math.max(t, math.min(w.getY, btm - w.getHeight))
+        if (x != w.getX || y != w.getY) w.setLocation(x, y)
+    }
+
+    // A window fitted to its contents (a text may have become wider or narrower, e.g. another
+    // language), and kept on the screen
+    def fit(w: Window): Unit = {
+        if (w.isDisplayable && w.getPreferredSize != w.getSize) {
+            w.pack()
+            if (w.isVisible) moveIntoWorkingArea(w)
+        }
+    }
+
+    // A window at the center of the display of the cursor
+    def centerOnCursorDisplay(w: Window): Unit = {
+        val pt = Option(MouseInfo.getPointerInfo).map(_.getLocation).getOrElse(new Point(0, 0))
+        val gc = GraphicsEnvironment.getLocalGraphicsEnvironment.getScreenDevices
+            .map(_.getDefaultConfiguration).find(_.getBounds.contains(pt))
+            .getOrElse(w.getGraphicsConfiguration)
+        val b = gc.getBounds
+        w.setLocation(b.x + (b.width - w.getWidth) / 2, b.y + (b.height - w.getHeight) / 2)
     }
 
     // A tooltip in HTML: the lines of the text, and the key on a line of its own
@@ -217,7 +251,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     private var row = 0
     private var gap = false
 
-    private def indentWidth = UIScale.scale(20)
+    private val INDENT = 20
+    private def indentWidth = UIScale.scale(INDENT)
 
     private def tipOn(cs: Seq[JComponent], tip: Option[String], key: Option[String]): Unit =
         tip.foreach(t => cs.foreach(c => setTip(c, t, key)))
@@ -282,7 +317,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     private def addNote(getNote: () => Option[(NoteKind, String)], indent: Boolean): Unit = {
-        val (c, binding) = noteRow(getNote, if (indent) indentWidth else 0)
+        val (c, binding) = noteRow(getNote, if (indent) INDENT else 0)
         register(binding)
         addRow(Seq((c, 3)))
     }
@@ -291,17 +326,12 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         gap = true
 
     // A heading at the top of the page, larger and bold (e.g. what a list of programs is for, to
-    // tell the pages of the lists apart). Its font made from that of the theme each time the theme
-    // is set (updateUI), not from its own (it would grow each time). tip: as addCheck.
+    // tell the pages of the lists apart): a style of FlatLaf, its font made from that of the theme
+    // each time the theme is set. tip: as addCheck.
     def addHeading(engText: String, tip: Option[String] = None): Unit = {
-        val l = new JLabel() {
-            override def updateUI(): Unit = {
-                setFont(null)
-                super.updateUI()
-                Option(getFont).foreach(f => setFont(f.deriveFont(Font.BOLD, f.getSize2D * 1.3f)))
-            }
-        }
-        l.setBorder(BorderFactory.createEmptyBorder(0, 0, UIScale.scale(3), 0))
+        val l = new JLabel()
+        l.putClientProperty(FlatClientProperties.STYLE, "font: bold 130%")
+        l.setBorder(new ScaledEmptyBorder(0, 0, 3, 0))
         register(Binding(ignore, () => l.setText(conv(engText))))
         tipOn(Seq(l), tip, None)
         addRow(Seq((l, 3)))
@@ -419,7 +449,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         })
         register(Binding(
             () => {
-                val v = math.max(low, math.min(up, get()))
+                val v = Math.clamp(get().toLong, low, up)
                 // Only if the setting has changed, or the settings have been loaded (Reload,
                 // --sendReloadProp: the file is taken, even if its number is the same): a number
                 // being typed is dropped. Otherwise it is left as typed, set when it is entered.
@@ -518,13 +548,21 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             }
         })
 
-        // The items being looked up or waiting for it, those waiting, and how many threads look up
-        // (only read and changed on the Swing thread): a thread for each item (one that does not
-        // return keeps its own), at most MAX_LOOKUPS at a time
+        // The items being looked up or waiting for it (only read and changed on the Swing thread),
+        // looked up by MAX_LOOKUPS threads at most (one that does not return keeps its own). The
+        // threads end when they are idle.
         val MAX_LOOKUPS = 4
+        val lookups = new ThreadPoolExecutor(MAX_LOOKUPS, MAX_LOOKUPS, 1, TimeUnit.SECONDS,
+                                             new LinkedBlockingQueue[Runnable](), r => {
+            val t = new Thread(r, "Describe item")
+            t.setDaemon(true)
+            t
+        })
+        lookups.allowCoreThreadTimeOut(true)
         val lookingUp = scala.collection.mutable.Set.empty[String]
-        val waiting = scala.collection.mutable.Queue.empty[String]
-        var running = 0
+        // The items shown, read by the lookups: one removed while it waits is not looked up (a
+        // lookup that takes long, e.g. of a network path, would keep a thread from the others)
+        @volatile var showing = Set.empty[String]
 
         def rows = (0 until model.size).map(model.get)
         def updateRemove(): Unit = remove.setEnabled(!list.isSelectionEmpty)
@@ -534,6 +572,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             model.clear()
             items.foreach(item => model.addElement(known.getOrElse(item, ListRow(item, item, found = true))))
             shown = items
+            showing = items.toSet
             someNotFound = rows.exists(!_.found)
             updateRemove()
             describeLater()
@@ -551,38 +590,28 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             }
         }
 
-        def startLookups(): Unit = {
-            while (running < MAX_LOOKUPS && waiting.nonEmpty) {
-                val item = waiting.dequeue()
-                // Removed meanwhile: not looked up
-                if (!shown.contains(item))
+        // An item looked up, unless it is being looked up or waiting for it
+        def lookUp(item: String): Unit =
+            if (lookingUp.add(item)) lookups.execute(() => {
+                val skipped = !showing.contains(item)
+                val text =
+                    if (skipped) None
+                    else
+                        try Some(describe(item))
+                        catch {
+                            case e: Exception =>
+                                Logger.getLogger().warn(s"describe: $item: $e")
+                                None
+                        }
+                SwingUtilities.invokeLater(() => {
                     lookingUp -= item
-                else {
-                    running += 1
-                    val t = new Thread(() => {
-                        val text =
-                            try Some(describe(item))
-                            catch {
-                                case e: Exception =>
-                                    Logger.getLogger().warn(s"describe: $item: $e")
-                                    None
-                            }
-                        SwingUtilities.invokeLater(() => {
-                            running -= 1
-                            lookingUp -= item
-                            text.foreach { case (t, found) => showLookedUp(item, t, found) }
-                            startLookups()
-                        })
-                    }, "Describe item")
-                    t.setDaemon(true)
-                    t.start()
-                }
-            }
-        }
-        def describeLater(): Unit = {
-            shown.distinct.foreach(item => if (lookingUp.add(item)) waiting.enqueue(item))
-            startLookups()
-        }
+                    text.foreach { case (t, found) => showLookedUp(item, t, found) }
+                    // Added again since it was skipped: looked up now (it alone)
+                    if (skipped && shown.contains(item)) lookUp(item)
+                })
+            })
+        def describeLater(): Unit =
+            shown.distinct.foreach(lookUp)
         // Looked up again when the list is shown (its page, or the dialog shown again)
         list.addHierarchyListener(e => {
             if ((e.getChangeFlags & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && list.isShowing)
@@ -741,30 +770,9 @@ final class SettingsDialog(conv: String => String) {
         try f() finally refreshing = false
     }
 
-    // The dialog moved into the working area of its display (as far as it fits)
-    private def moveIntoWorkingArea(): Unit = {
-        val gc = frame.getGraphicsConfiguration
-        val b = gc.getBounds
-        val in = Toolkit.getDefaultToolkit.getScreenInsets(gc)
-        val (l, t) = (b.x + in.left, b.y + in.top)
-        val (r, btm) = (b.x + b.width - in.right, b.y + b.height - in.bottom)
-        val x = math.max(l, math.min(frame.getX, r - frame.getWidth))
-        val y = math.max(t, math.min(frame.getY, btm - frame.getHeight))
-        if (x != frame.getX || y != frame.getY) frame.setLocation(x, y)
-    }
-
-    // Fitted to its contents (a text may have become wider or narrower, e.g. another language), and
-    // kept on the screen
-    private def fit(): Unit = {
-        if (frame.isDisplayable && frame.getPreferredSize != frame.getSize) {
-            frame.pack()
-            if (frame.isVisible) moveIntoWorkingArea()
-        }
-    }
-
     private def refresh(): Unit = {
         withRefreshing(() => bindings.foreach(_.refresh()))
-        fit()
+        fit(frame)
     }
 
     private def retext(): Unit = {
@@ -777,7 +785,7 @@ final class SettingsDialog(conv: String => String) {
             bindings.foreach(_.retext())
             bindings.foreach(_.refresh())
         })
-        fit()
+        fit(frame)
     }
 
     // The numbers being typed are set (as leaving their box would)
@@ -829,12 +837,13 @@ final class SettingsDialog(conv: String => String) {
         register(Binding(ignore, () => closeButton.setText(conv("Close"))))
         closeButton.addActionListener(_ => close())
 
-        val gap = UIScale.scale(8)
+        // In the units of the UI (not scaled)
+        val gap = 8
         val bottom = new JPanel(new BorderLayout(UIScale.scale(12), 0))
         bottom.add(bottomLeft, BorderLayout.WEST)
         bottom.add(hint, BorderLayout.CENTER)
         bottom.add(closeButton, BorderLayout.EAST)
-        bottom.setBorder(BorderFactory.createEmptyBorder(gap, 0, 0, 0))
+        bottom.setBorder(new ScaledEmptyBorder(gap, 0, 0, 0))
 
         // The pages are chosen in a list on the left (as in the settings of the browsers), and shown
         // on the right, one at a time
@@ -842,11 +851,13 @@ final class SettingsDialog(conv: String => String) {
         nav.setOpaque(false)
         nav.setFixedCellHeight(-1)
         nav.setCellRenderer(new DefaultListCellRenderer {
+            // Set again for each cell: the renderer sets its own border (of the focus) each time
+            private val cellBorder = new ScaledEmptyBorder(5, 8, 5, 16)
+
             override def getListCellRendererComponent(list: JList[?], value: Any, index: Int,
                                                       isSelected: Boolean, cellHasFocus: Boolean): Component = {
                 val c = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus)
-                setBorder(BorderFactory.createEmptyBorder(UIScale.scale(5), UIScale.scale(8),
-                                                          UIScale.scale(5), UIScale.scale(16)))
+                setBorder(cellBorder)
                 c
             }
         })
@@ -857,18 +868,18 @@ final class SettingsDialog(conv: String => String) {
 
         content.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(Theme.color("Component.borderColor", Color.LIGHT_GRAY)),
-            BorderFactory.createEmptyBorder(UIScale.scale(12), UIScale.scale(12), UIScale.scale(12), UIScale.scale(12))))
+            new ScaledEmptyBorder(12, 12, 12, 12)))
 
-        val middle = new JPanel(new BorderLayout(gap, 0))
+        val middle = new JPanel(new BorderLayout(UIScale.scale(gap), 0))
         val navPanel = new JPanel(new BorderLayout())
         navPanel.add(nav, BorderLayout.NORTH)
         middle.add(navPanel, BorderLayout.WEST)
         middle.add(content, BorderLayout.CENTER)
 
-        top.setBorder(BorderFactory.createEmptyBorder(0, 0, gap, 0))
+        top.setBorder(new ScaledEmptyBorder(0, 0, gap, 0))
 
         val root = new JPanel(new BorderLayout())
-        root.setBorder(BorderFactory.createEmptyBorder(gap, gap + UIScale.scale(2), gap, gap + UIScale.scale(2)))
+        root.setBorder(new ScaledEmptyBorder(gap, gap + 2, gap, gap + 2))
         root.add(top, BorderLayout.NORTH)
         root.add(middle, BorderLayout.CENTER)
         root.add(bottom, BorderLayout.SOUTH)
@@ -936,7 +947,7 @@ final class SettingsDialog(conv: String => String) {
             // dialog
             def popupMenuWillBecomeVisible(e: PopupMenuEvent): Unit = {
                 withRefreshing(() => reload())
-                fit()
+                fit(frame)
             }
             def popupMenuWillBecomeInvisible(e: PopupMenuEvent): Unit = ()
             def popupMenuCanceled(e: PopupMenuEvent): Unit = ()
@@ -1032,16 +1043,8 @@ final class SettingsDialog(conv: String => String) {
             // The settings may have been changed (e.g. Reload) or the language since it was shown
             retext()
             frame.pack()
-            if (first) {
-                // On the display of the cursor
-                val pt = Option(MouseInfo.getPointerInfo).map(_.getLocation).getOrElse(new Point(0, 0))
-                val gc = GraphicsEnvironment.getLocalGraphicsEnvironment.getScreenDevices
-                    .map(_.getDefaultConfiguration).find(_.getBounds.contains(pt))
-                    .getOrElse(frame.getGraphicsConfiguration)
-                val b = gc.getBounds
-                frame.setLocation(b.x + (b.width - frame.getWidth) / 2, b.y + (b.height - frame.getHeight) / 2)
-            }
-            moveIntoWorkingArea()
+            if (first) centerOnCursorDisplay(frame)
+            moveIntoWorkingArea(frame)
             frame.setVisible(true)
             // The focus on the list of the pages, not on the properties (the first control)
             nav.requestFocusInWindow()

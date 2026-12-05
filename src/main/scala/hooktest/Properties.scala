@@ -12,7 +12,7 @@ import java.nio.file._
 import scala.jdk.CollectionConverters._
 
 import com.sun.jna.{ Memory, Native }
-import com.sun.jna.platform.win32.{ Kernel32, Kernel32Util, WinBase, WinNT }
+import com.sun.jna.platform.win32.{ Kernel32, Kernel32Util, WinBase, WinError, WinNT }
 import com.sun.jna.platform.win32.WinDef.DWORD
 import com.sun.jna.ptr.IntByReference
 
@@ -197,8 +197,7 @@ object Properties {
                 else if (text.contains("\r")) "\r"
                 else System.lineSeparator
             // The line break at the end does not start another line
-            val lines = text.split("\r\n|\n|\r", -1).toList
-            TextFile(if (lines.lastOption.contains("")) lines.init else lines, newline, bom, charset)
+            TextFile(text.lines.iterator.asScala.toList, newline, bom, charset)
         }
 
         // The bytes of the file as written: its lines, each with its line break, in its encoding
@@ -383,12 +382,6 @@ object Properties {
 
     object NewFile {
         private val k32 = Kernel32.INSTANCE
-        private val GENERIC_WRITE = 0x40000000
-        private val DELETE = 0x00010000
-        private val CREATE_NEW = 1
-        private val FILE_ATTRIBUTE_NORMAL = 0x80
-        private val ERROR_FILE_EXISTS = 80
-        private val ERROR_ALREADY_EXISTS = 183
         // FILE_INFO_BY_HANDLE_CLASS: FileDispositionInfo (FILE_DISPOSITION_INFO, a BOOLEAN DeleteFile)
         private val FileDispositionInfo = 4
 
@@ -407,11 +400,11 @@ object Properties {
         }
 
         def create(path: Path, text: NewText): NewFile = {
-            val handle = k32.CreateFile(win32Path(path), GENERIC_WRITE | DELETE, 0, null, CREATE_NEW,
-                                        FILE_ATTRIBUTE_NORMAL, null)
+            val handle = k32.CreateFile(win32Path(path), WinNT.GENERIC_WRITE | WinNT.DELETE, 0, null,
+                                        WinNT.CREATE_NEW, WinNT.FILE_ATTRIBUTE_NORMAL, null)
             if (handle == null || WinBase.INVALID_HANDLE_VALUE.equals(handle)) {
                 val err = Native.getLastError()
-                if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS)
+                if (err == WinError.ERROR_FILE_EXISTS || err == WinError.ERROR_ALREADY_EXISTS)
                     throw new FileAlreadyExistsException(path.toString)
                 else
                     throw new IOException(s"${Kernel32Util.formatMessage(err).strip}: $path")
