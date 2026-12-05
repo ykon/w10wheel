@@ -146,7 +146,6 @@ URL:
          https://github.com/ykon/w10wheel/releases
         W10Wheel-<バージョン>-x64-setup.exe: インストーラー版
         W10Wheel-<バージョン>-x64.zip: zip 版
-        (それぞれの .sha256 ファイルに SHA-256 ハッシュがあります)
 
         インストーラー版:
                 setup.exe を実行すると Program Files にインストールされ、

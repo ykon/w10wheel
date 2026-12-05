@@ -143,13 +143,8 @@ if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 
 Compress-Archive -Path $packageRoot -DestinationPath $zipPath -CompressionLevel Optimal
 
-$hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$shaPath = "$zipPath.sha256"
-[System.IO.File]::WriteAllText($shaPath, "$hash  $zipName`n", [System.Text.UTF8Encoding]::new($false))
-
 $zipSize = (Get-Item $zipPath).Length
 Write-Output "Created portable zip: $zipPath ($zipSize bytes)"
-Write-Output "Created sha256 file:  $shaPath ($hash)"
 
 # ISCC.exe of Inno Setup 6: on the PATH, or where its installer puts it (for all users, or for the
 # user only, as winget may install it)
@@ -178,13 +173,8 @@ if ($iscc) {
         throw "ISCC failed with exit code $LASTEXITCODE"
     }
 
-    $setupHash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    $setupShaPath = "$setupPath.sha256"
-    [System.IO.File]::WriteAllText($setupShaPath, "$setupHash  $setupName`n", [System.Text.UTF8Encoding]::new($false))
-
     $setupSize = (Get-Item $setupPath).Length
     Write-Output "Created installer:    $setupPath ($setupSize bytes)"
-    Write-Output "Created sha256 file:  $setupShaPath ($setupHash)"
 }
 elseif ($env:GITHUB_ACTIONS) {
     throw "ISCC.exe (Inno Setup 6) not found"

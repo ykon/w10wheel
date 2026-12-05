@@ -53,6 +53,4 @@ jobs:
           name: W10Wheel-win-x64
           path: |
             target/jpackage/W10Wheel-*-x64.zip
-            target/jpackage/W10Wheel-*-x64.zip.sha256
             target/jpackage/W10Wheel-*-x64-setup.exe
-            target/jpackage/W10Wheel-*-x64-setup.exe.sha256

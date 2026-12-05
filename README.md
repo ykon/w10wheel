@@ -10,7 +10,7 @@ Enable the Windows option to scroll inactive windows when hovering over them.
 - Windows 11: Settings > Bluetooth & devices > Mouse > "Scroll inactive windows when hovering over them"
 - Windows 10: Settings > Devices > Mouse > "Scroll inactive windows when I hover over them"
 ## Download
-Download one of these from [Releases](https://github.com/ykon/w10wheel/releases) (each `.sha256` file has the SHA-256 hash of its file):
+Download one of these from [Releases](https://github.com/ykon/w10wheel/releases):
 - `W10Wheel-<version>-x64-setup.exe`: the installer
 - `W10Wheel-<version>-x64.zip`: the zip
 
@@ -67,7 +67,7 @@ The tests (`src/test`) call the hook procedures with the calls to Windows replac
 ```
 sbt test
 ```
-To build the distribution zip (`target/jpackage/W10Wheel-<version>-x64.zip`) and the installer (`target/jpackage/W10Wheel-<version>-x64-setup.exe`), each with its `.sha256`, with `JAVA_HOME` set to a JDK 25:
+To build the distribution zip (`target/jpackage/W10Wheel-<version>-x64.zip`) and the installer (`target/jpackage/W10Wheel-<version>-x64-setup.exe`), with `JAVA_HOME` set to a JDK 25:
 ```
 pwsh dist/build-portable-zip.ps1
 ```
