@@ -5,6 +5,7 @@ package hooktest
  * Licensed under the MIT License.
  */
 
+import com.sun.jna.Pointer
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.platform.win32.{ BaseTSD, Kernel32, User32, WinBase, WinNT, WinUser }
 import com.sun.jna.platform.win32.WinNT.HANDLE
@@ -67,6 +68,9 @@ object W10Message {
     private val CLASS_NAME = "W10Wheel.Command"
     private val MESSAGE_NAME = "W10Wheel.Command"
 
+    // (HWND)-3, sign-extended: not WinUser.HWND_MESSAGE of jna-platform (Pointer.createConstant(-3)
+    // of an int, 0xFFFFFFFD on 64-bit: no window, ERROR_INVALID_WINDOW_HANDLE)
+    private[hooktest] val HWND_MESSAGE = new HWND(Pointer.createConstant(-3L))
     private val MSGFLT_ALLOW = 1
     private val SEND_TIMEOUT_MS = 5000
     private val EXIT_WAIT_MS = 5000
@@ -95,7 +99,7 @@ object W10Message {
     private def findWindows(): List[HWND] = {
         @annotation.tailrec
         def loop(after: HWND, found: List[HWND]): List[HWND] = {
-            val hwnd = u32.FindWindowEx(WinUser.HWND_MESSAGE, after, CLASS_NAME, null)
+            val hwnd = u32.FindWindowEx(HWND_MESSAGE, after, CLASS_NAME, null)
             if (hwnd == null) found.reverse else loop(hwnd, hwnd :: found)
         }
         loop(null, Nil)
@@ -287,7 +291,7 @@ object W10Message {
             if (u32.RegisterClassEx(wx).intValue() == 0)
                 Some(s"RegisterClassEx: ${Windows.getLastErrorMessage}")
             else {
-                val hwnd = u32.CreateWindowEx(0, CLASS_NAME, null, 0, 0, 0, 0, 0, WinUser.HWND_MESSAGE, null, null, null)
+                val hwnd = u32.CreateWindowEx(0, CLASS_NAME, null, 0, 0, 0, 0, 0, HWND_MESSAGE, null, null, null)
                 if (hwnd == null)
                     Some(s"CreateWindowEx: ${Windows.getLastErrorMessage}")
                 else {

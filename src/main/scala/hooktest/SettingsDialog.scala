@@ -560,6 +560,9 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         })
         lookups.allowCoreThreadTimeOut(true)
         val lookingUp = scala.collection.mutable.Set.empty[String]
+        // The items shown, read by the lookups: one removed while it waits is not looked up (a
+        // lookup that takes long, e.g. of a network path, would keep a thread from the others)
+        @volatile var showing = Set.empty[String]
 
         def rows = (0 until model.size).map(model.get)
         def updateRemove(): Unit = remove.setEnabled(!list.isSelectionEmpty)
@@ -569,6 +572,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             model.clear()
             items.foreach(item => model.addElement(known.getOrElse(item, ListRow(item, item, found = true))))
             shown = items
+            showing = items.toSet
             someNotFound = rows.exists(!_.found)
             updateRemove()
             describeLater()
@@ -588,16 +592,21 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
         def describeLater(): Unit =
             shown.distinct.foreach(item => if (lookingUp.add(item)) lookups.execute(() => {
+                val skipped = !showing.contains(item)
                 val text =
-                    try Some(describe(item))
-                    catch {
-                        case e: Exception =>
-                            Logger.getLogger().warn(s"describe: $item: $e")
-                            None
-                    }
+                    if (skipped) None
+                    else
+                        try Some(describe(item))
+                        catch {
+                            case e: Exception =>
+                                Logger.getLogger().warn(s"describe: $item: $e")
+                                None
+                        }
                 SwingUtilities.invokeLater(() => {
                     lookingUp -= item
                     text.foreach { case (t, found) => showLookedUp(item, t, found) }
+                    // Added again since it was skipped: looked up now
+                    if (skipped && shown.contains(item)) describeLater()
                 })
             }))
         // Looked up again when the list is shown (its page, or the dialog shown again)
