@@ -482,26 +482,27 @@ object AutoStart {
     enum Status {
         case NotRegistered
         case Registered
-        // The task runs another program (e.g. W10Wheel moved, or a copy in another folder): its
-        // command
-        case OtherProgram(command: String)
+        // The task runs another W10Wheel.exe alone (e.g. W10Wheel.NET, a copy in another folder, or
+        // W10Wheel moved): its program. Registering replaces it.
+        case OtherW10Wheel(program: String)
         // For this program, but not started at sign-in: the task or its logon triggers disabled
         // (e.g. in Task Scheduler). Registering again repairs it.
         case Disabled
-        // For this program, but changed so that it does not start W10Wheel as administrator when
-        // this user signs in (e.g. in Task Scheduler): to a command (e.g. --sendPause true), not
-        // with the highest privileges, as another user or whether the user is signed in or not, no
-        // logon trigger of this user, or its logon triggers expired (or not active yet). Registering
-        // again repairs it. Other changes (e.g. its delay, or not on battery) are left as they are:
-        // it still does what it is for.
+        // Changed so that it does not start W10Wheel as administrator when this user signs in (e.g.
+        // in Task Scheduler): to run another program than W10Wheel.exe, none or more than one (who
+        // registered it cannot be told: maybe this program), or, for this program, to a command
+        // (e.g. --sendPause true), not with the highest privileges, as another user or whether the
+        // user is signed in or not, no logon trigger of this user, or its logon triggers expired (or
+        // not active yet). Registering again repairs it. Other changes (e.g. its delay, or not on
+        // battery) are left as they are: it still does what it is for.
         case Changed
     }
 
     // The state of a task of W10Wheel registered (enabled: the task; definition: its definition) for
     // this program (exePath)
     private def statusOf(enabled: Boolean, definition: IDispatch, exePath: String): Status =
-        actionPrograms(definition).flatten match {
-            case Seq((program, args)) if isSameProgram(program, exePath) =>
+        actionPrograms(definition) match {
+            case Seq(Some((program, args))) if isSameProgram(program, exePath) =>
                 // The logon triggers of this user or of any user
                 val signIn = items(obj(definition, "Triggers")).filter(isSignInTrigger)
                 if (isCommandArguments(args) || !runsAsAdminOfThisUser(definition) || signIn.isEmpty) Status.Changed
@@ -511,8 +512,9 @@ object AutoStart {
                     else if (on.exists(isActive)) Status.Registered
                     else Status.Changed
                 }
-            // Without quotes, as the program is shown (Program); "" if it runs none
-            case actions => Status.OtherProgram(actions.map(a => trimQuotes(a._1.strip)).mkString(", "))
+            // Without quotes, as the program is shown (Program)
+            case Seq(Some((program, _))) if isW10WheelProgram(program) => Status.OtherW10Wheel(trimQuotes(program.strip))
+            case _ => Status.Changed
         }
 
     // The state of a task defined by xml, not registered (for the tests)

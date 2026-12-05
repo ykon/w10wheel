@@ -1261,7 +1261,7 @@ object Context {
         autoStartShown = autoStartKey(autoStartStatus)
         val note = autoStartStatus match {
             case _ if !Admin.isAdmin => Some((NoteKind.Info, "Available when W10Wheel is running as administrator"))
-            case Some(scala.util.Success(AutoStart.Status.OtherProgram(_))) =>
+            case Some(scala.util.Success(AutoStart.Status.OtherW10Wheel(_))) =>
                 Some((NoteKind.Warning, "Registered for another W10Wheel.exe"))
             case Some(scala.util.Success(AutoStart.Status.Disabled)) =>
                 Some((NoteKind.Warning, "Disabled in Task Scheduler (Register enables it)"))
@@ -1350,20 +1350,20 @@ object Context {
 
     // The rest of registerAutoStart, once the other auto starts are found (others)
     private def confirmRegister(owner: java.awt.Window, exe: String, others: Seq[AutoStart.Found]): Unit = {
-        // Registered for another program (e.g. W10Wheel.NET, a copy in another folder, or changed
-        // in Task Scheduler to another program or to none): the task is the same (taskName),
-        // replaced by the registration. Said as a replacement, whatever it runs now, with that
-        // before this program (not among the existing ones to be deleted: nothing is left to
-        // start W10Wheel twice).
+        // Registered for another W10Wheel.exe (e.g. W10Wheel.NET, or a copy in another folder): the
+        // task is the same (taskName), replaced by the registration. Said as a replacement, with
+        // what it runs now before this program (not among the existing ones to be deleted: nothing
+        // is left to start W10Wheel twice). A task changed to run another program is Changed:
+        // repaired, as a registration.
         val replaced = autoStartStatus match {
-            case Some(scala.util.Success(AutoStart.Status.OtherProgram(command))) => Some(command)
+            case Some(scala.util.Success(AutoStart.Status.OtherW10Wheel(program))) => Some(program)
             case _ => None
         }
-        val current = replaced.filter(_.nonEmpty).map(c => s"${convLang("Registered now")}: $c\n").getOrElse("")
-        val intro = replaced match {
-            case Some(_) =>
-                convLang("The auto start registered now is replaced with this program.") + "\n"
-            case None => ""
+        val (intro, current) = replaced match {
+            case Some(program) =>
+                (convLang("The auto start registered for another W10Wheel.exe is replaced with this program.") + "\n",
+                 s"${convLang("Registered now")}: $program\n")
+            case None => ("", "")
         }
         val text =
             s"$intro${convLang("W10Wheel starts as administrator when this user signs in (a task of Task Scheduler).")}\n\n" +

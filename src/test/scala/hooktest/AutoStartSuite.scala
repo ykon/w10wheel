@@ -385,7 +385,38 @@ class AutoStartSuite extends munit.FunSuite {
         assertEquals(statusOf("C:\\Tools\\W10Wheel.exe",
                               (_, root) => child(Seq("Triggers", "LogonTrigger", "Enabled"))(root).setTextContent("false")),
                      Status.Disabled)
-        assertEquals(statusOf("C:\\Other\\W10Wheel.exe", none), Status.OtherProgram("C:\\Tools\\W10Wheel.exe"))
+        assertEquals(statusOf("C:\\Other\\W10Wheel.exe", none), Status.OtherW10Wheel("C:\\Tools\\W10Wheel.exe"))
+    }
+
+    // Registered for another W10Wheel.exe (e.g. W10Wheel.NET): replaced by Register. Changed to run
+    // another program, none or more than one (e.g. in Task Scheduler): repaired by Register, not said
+    // to be of another W10Wheel.exe (who registered it cannot be told)
+    test("only a task running another W10Wheel.exe alone is for another W10Wheel") {
+        val exe = "C:\\Tools\\W10Wheel.exe"
+        def command(path: String)(doc: Document, root: Element): Unit =
+            child(Seq("Actions", "Exec", "Command"))(root).setTextContent(path)
+        assertEquals(statusOf(exe, command("\"C:\\Other\\W10Wheel.exe\"")), Status.OtherW10Wheel("C:\\Other\\W10Wheel.exe"))
+        assertEquals(statusOf(exe, (doc, root) => {
+            command("C:\\Other\\W10Wheel.exe")(doc, root)
+            withArguments("--sendPause true")(doc, root)
+        }), Status.OtherW10Wheel("C:\\Other\\W10Wheel.exe"))
+        assertEquals(statusOf(exe, command("C:\\Windows\\notepad.exe")), Status.Changed)
+        // No program: a message instead (a task cannot be without an action)
+        assertEquals(statusOf(exe, (doc, root) => {
+            val exec = child(Seq("Actions", "Exec"))(root)
+            val message = doc.createElementNS(TASK_NS, "ShowMessage")
+            message.appendChild(element(doc, "Title", "W10Wheel"))
+            message.appendChild(element(doc, "Body", "Hello"))
+            exec.getParentNode.replaceChild(message, exec)
+        }), Status.Changed)
+        def twice(path: String)(doc: Document, root: Element): Unit = {
+            val exec = child(Seq("Actions", "Exec"))(root)
+            val second = doc.createElementNS(TASK_NS, "Exec")
+            second.appendChild(element(doc, "Command", path))
+            exec.getParentNode.insertBefore(second, exec.getNextSibling)
+        }
+        assertEquals(statusOf(exe, twice("C:\\Windows\\notepad.exe")), Status.Changed)
+        assertEquals(statusOf(exe, twice("C:\\Other\\W10Wheel.exe")), Status.Changed)
     }
 
     // Changed to a command (e.g. in Task Scheduler): W10Wheel is not started, Register repairs it
