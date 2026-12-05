@@ -31,7 +31,7 @@ enum NoteKind {
 // in the current language)
 private final case class Binding(refresh: () => Unit, retext: () => Unit)
 
-private object SettingsUI {
+private[hooktest] object SettingsUI {
     def ignore(): Unit = ()
 
     // The icon of the message boxes of the look and feel, as high as a line of text
@@ -355,6 +355,36 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         addRow(Seq((b, 3)))
     }
 
+    // Buttons of actions side by side (e.g. Register and Unregister), each as addButton without the
+    // shield: its text, its action and whether it is enabled. labelText: before them, as the label
+    // of a combo box (e.g. Auto start); tip: on all of them.
+    def addButtons(buttons: Seq[(String, () => Unit, () => Boolean)], labelText: Option[String] = None,
+                   tip: Option[String] = None): Unit = {
+        val panel = new JPanel()
+        panel.setLayout(new BoxLayout(panel, BoxLayout.X_AXIS))
+        panel.setOpaque(false)
+        val made = buttons.zipWithIndex.map { case ((engText, onClick, enabled), i) =>
+            val b = new JButton()
+            b.addActionListener(_ => {
+                beforeAction()
+                onClick()
+            })
+            register(Binding(() => b.setEnabled(enabled()), () => b.setText(conv(engText))))
+            if (i > 0) panel.add(Box.createHorizontalStrut(UIScale.scale(6)))
+            panel.add(b)
+            b
+        }
+        labelText match {
+            case Some(engText) =>
+                val l = label(engText)
+                tipOn(l +: made, tip, None)
+                addRow(Seq((l, 1), (panel, 2)))
+            case None =>
+                tipOn(made, tip, None)
+                addRow(Seq((panel, 3)))
+        }
+    }
+
     // A short note (e.g. what a setting of the page depends on)
     def addNote(engText: String, kind: NoteKind = NoteKind.Info): Unit =
         addNote(() => Some((kind, conv(engText))), false)
@@ -659,6 +689,9 @@ final class SettingsDialog(conv: String => String) {
     // Why the changes are not stored (its kind and its text, converted), None if they are: shown at
     // the bottom instead of the hint that they are
     var status: () => Option[(NoteKind, String)] = () => None
+    // Called when the dialog is activated (shown, or back from another window or a message box): to
+    // read again what may have changed outside W10Wheel (e.g. the task of the auto start)
+    var activated: () => Unit = () => ()
 
     // A change of a number calls changed 300 ms after the last one (changedLater): changed stores
     // the properties, which a button held on a number box would do many times. Called at once
@@ -781,6 +814,7 @@ final class SettingsDialog(conv: String => String) {
         frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE)
         frame.addWindowListener(new WindowAdapter {
             override def windowClosing(e: WindowEvent): Unit = close()
+            override def windowActivated(e: WindowEvent): Unit = activated()
         })
         frame.setResizable(false)
         frame.setIconImages(Tray.appIcons)

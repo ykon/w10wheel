@@ -53,6 +53,19 @@ object Dialog {
         dialog.dispose()
     }
 
+    // A message as it is, or folded if a line is too wide for a box (JOptionPane does not fold the
+    // lines): in HTML of a fixed width, its spaces kept (e.g. the indent of a line)
+    private def wrapped(msg: String): Any = {
+        val font = UIManager.getFont("Label.font")
+        val metrics = new JLabel().getFontMetrics(if (font != null) font else new java.awt.Font("Dialog", java.awt.Font.PLAIN, 12))
+        if (msg.linesIterator.forall(l => metrics.stringWidth(l) <= 480)) msg
+        else {
+            val html = msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("  ", "&nbsp; ").replace("\n", "<br>")
+            s"<html><div style='width: 420px'>$html</div></html>"
+        }
+    }
+
     private def messagePane(msg: Any, kind: Int) = {
         val pane = new JOptionPane(msg, kind)
         pane.setOptions(Array[AnyRef](convLang("OK")))
@@ -85,12 +98,13 @@ object Dialog {
 
     // The confirmation of an action that cannot be undone, modal to owner (the settings dialog): its
     // button says what it does, and Cancel is the default (Enter does not do it by mistake). On the
-    // Swing thread.
-    def confirm(owner: Window, heading: String, text: String, actionText: String): Boolean = {
+    // Swing thread. icon: instead of the warning (e.g. the shield of UAC for an action that runs
+    // W10Wheel as administrator).
+    def confirm(owner: Window, heading: String, text: String, actionText: String, icon: Option[Icon] = None): Boolean = {
         val cancel = convLang("Cancel")
         val options = Array[AnyRef](actionText, cancel)
-        val pane = new JOptionPane(s"$heading\n\n$text", JOptionPane.WARNING_MESSAGE,
-                                   JOptionPane.DEFAULT_OPTION, null, options, cancel)
+        val pane = new JOptionPane(wrapped(s"$heading\n\n$text"), JOptionPane.WARNING_MESSAGE,
+                                   JOptionPane.DEFAULT_OPTION, icon.orNull, options, cancel)
         show(Some(owner), pane, Context.PROGRAM_NAME)
         pane.getValue == actionText
     }
