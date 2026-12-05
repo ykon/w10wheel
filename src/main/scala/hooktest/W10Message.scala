@@ -5,9 +5,8 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import com.sun.jna.Pointer
 import com.sun.jna.ptr.IntByReference
-import com.sun.jna.platform.win32.{ BaseTSD, Kernel32, User32, WinBase }
+import com.sun.jna.platform.win32.{ BaseTSD, Kernel32, User32, WinBase, WinNT, WinUser }
 import com.sun.jna.platform.win32.WinNT.HANDLE
 import com.sun.jna.platform.win32.WinDef.{ HWND, LPARAM, LRESULT, WPARAM }
 import com.sun.jna.platform.win32.WinUser.{ WNDCLASSEX, WindowProc }
@@ -68,12 +67,8 @@ object W10Message {
     private val CLASS_NAME = "W10Wheel.Command"
     private val MESSAGE_NAME = "W10Wheel.Command"
 
-    private val HWND_MESSAGE = new HWND(Pointer.createConstant(-3L))
     private val MSGFLT_ALLOW = 1
-    private val SMTO_ABORTIFHUNG = 0x0002
-    private val SMTO_ERRORONEXIT = 0x0020
     private val SEND_TIMEOUT_MS = 5000
-    private val SYNCHRONIZE = 0x00100000
     private val EXIT_WAIT_MS = 5000
     private val EXIT_WAIT_UNOPENED_MS = 1000L
 
@@ -100,7 +95,7 @@ object W10Message {
     private def findWindows(): List[HWND] = {
         @annotation.tailrec
         def loop(after: HWND, found: List[HWND]): List[HWND] = {
-            val hwnd = u32.FindWindowEx(HWND_MESSAGE, after, CLASS_NAME, null)
+            val hwnd = u32.FindWindowEx(WinUser.HWND_MESSAGE, after, CLASS_NAME, null)
             if (hwnd == null) found.reverse else loop(hwnd, hwnd :: found)
         }
         loop(null, Nil)
@@ -110,7 +105,7 @@ object W10Message {
     private def sendTo(hwnd: HWND, id: Int, msg: Int): Boolean = {
         val result = new BaseTSD.ULONG_PTRByReference()
         val sent = u32ex.SendMessageTimeoutW(hwnd, id, new WPARAM(msg.toLong & 0xFFFFFFFFL), new LPARAM(0),
-                                             SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, SEND_TIMEOUT_MS, result)
+                                             WinUser.SMTO_ABORTIFHUNG | WinUser.SMTO_ERRORONEXIT, SEND_TIMEOUT_MS, result)
         val res = result.getValue.longValue
         val ok = sent.longValue != 0
         logger.debug(s"SendMessageTimeout: $ok, $res")
@@ -123,7 +118,7 @@ object W10Message {
         if (u32.GetWindowThreadProcessId(hwnd, pid) == 0)
             None
         else
-            Option(k32.OpenProcess(SYNCHRONIZE, false, pid.getValue))
+            Option(k32.OpenProcess(WinNT.SYNCHRONIZE, false, pid.getValue))
     }
 
     // To each W10Wheel running (see the protocol above): true if one has taken it. waitExit (EXIT):
@@ -292,7 +287,7 @@ object W10Message {
             if (u32.RegisterClassEx(wx).intValue() == 0)
                 Some(s"RegisterClassEx: ${Windows.getLastErrorMessage}")
             else {
-                val hwnd = u32.CreateWindowEx(0, CLASS_NAME, null, 0, 0, 0, 0, 0, HWND_MESSAGE, null, null, null)
+                val hwnd = u32.CreateWindowEx(0, CLASS_NAME, null, 0, 0, 0, 0, 0, WinUser.HWND_MESSAGE, null, null, null)
                 if (hwnd == null)
                     Some(s"CreateWindowEx: ${Windows.getLastErrorMessage}")
                 else {

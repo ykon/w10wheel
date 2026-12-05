@@ -12,7 +12,7 @@ package hooktest
 import java.nio.file.{ Files, Path }
 import javax.swing.SwingUtilities
 
-import com.sun.jna.platform.win32.{ Kernel32, WinBase, WinNT }
+import com.sun.jna.platform.win32.{ Kernel32, Win32VK, WinBase, WinNT }
 import com.sun.jna.platform.win32.WinUser.INPUT
 
 import win32ex.User32Ex._
@@ -105,12 +105,12 @@ class RemapSuite extends munit.FunSuite {
         val rightViaX1 = mkTargets(1 -> Target.Disabled, 3 -> Target.Button(1))
         val leftViaX2 = mkTargets(0 -> Target.Disabled, 4 -> Target.Button(0))
         val leftViaX1 = mkTargets(0 -> Target.Disabled, 3 -> Target.Button(0))
-        assertEquals(Remap.validateForTrigger(MiddleTrigger(), leftViaMiddle), Some("Middle Button conflicts with the trigger"))
-        assertEquals(Remap.validateForTrigger(X1Trigger(), rightViaX1), Some("X1 Button conflicts with the trigger"))
-        assertEquals(Remap.validateForTrigger(X2Trigger(), leftViaX2), Some("X2 Button conflicts with the trigger"))
-        assertEquals(Remap.validateForTrigger(MiddleTrigger(), leftViaX1), None)
-        assertEquals(Remap.validateForTrigger(MiddleDragTrigger(), leftViaMiddle), None)
-        assertEquals(Remap.validateForTrigger(LRTrigger(), leftViaMiddle), None)
+        assertEquals(Remap.validateForTrigger(MiddleTrigger, leftViaMiddle), Some("Middle Button conflicts with the trigger"))
+        assertEquals(Remap.validateForTrigger(X1Trigger, rightViaX1), Some("X1 Button conflicts with the trigger"))
+        assertEquals(Remap.validateForTrigger(X2Trigger, leftViaX2), Some("X2 Button conflicts with the trigger"))
+        assertEquals(Remap.validateForTrigger(MiddleTrigger, leftViaX1), None)
+        assertEquals(Remap.validateForTrigger(MiddleDragTrigger, leftViaMiddle), None)
+        assertEquals(Remap.validateForTrigger(LRTrigger, leftViaMiddle), None)
 
         // Off: Left and Right are not checked; on, they are
         val disabledBoth = Remap.Config(false, mkTargets(0 -> Target.Disabled, 1 -> Target.Disabled))
@@ -541,10 +541,10 @@ class RemapSuite extends munit.FunSuite {
 
     test("Esc and a click release a remapped button, its up missed or still to come") {
         def escClick(t: Int): Unit = {
-            setKeyDown(VK_ESCAPE, true)
+            setKeyDown(Win32VK.VK_ESCAPE.code, true)
             assertEquals(down(Left, 10, 10, t), Pass)
             assertEquals(up(Left, 10, 10, t + 50), Pass)
-            setKeyDown(VK_ESCAPE, false)
+            setKeyDown(Win32VK.VK_ESCAPE.code, false)
         }
 
         // 1. X1 -> Right, the X1 up missed: Right is released; the next X1 press is remapped as

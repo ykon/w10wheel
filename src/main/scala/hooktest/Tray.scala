@@ -12,6 +12,8 @@ import javax.imageio.ImageIO
 import javax.swing._
 import javax.swing.event.{ PopupMenuEvent, PopupMenuListener }
 
+import scala.jdk.CollectionConverters._
+
 // The icon in the tray (AWT) and its menu (Swing, in the look and feel of the settings dialog):
 // Settings..., Remap Settings..., Pause (also switched by a double click on the icon, as in
 // W10Wheel.NET), About and Exit. On the Swing thread; update and retext can be called from any
@@ -20,15 +22,8 @@ object Tray {
     private val logger = Logger.getLogger()
     private lazy val convLang: String => String = Context.convLang
 
-    private def readImage(name: String): Image = {
-        val stream = getClass.getClassLoader.getResourceAsStream(s"icons/$name")
-        try {
-            ImageIO.read(stream)
-        }
-        finally {
-            stream.close()
-        }
-    }
+    private def readImage(name: String): Image =
+        ImageIO.read(getClass.getResource(s"/icons/$name"))
 
     // The sizes of the icon files: the tray takes the one for the scale of the display (16 at 100%,
     // 24 at 150%...), not 16 scaled up
@@ -45,11 +40,8 @@ object Tray {
     private lazy val iconStop = multiResolution("TrayIcon-Stop", TRAY_SIZES)
 
     // The icon of the windows (the taskbar and Alt+Tab take the size they need)
-    lazy val appIcons: java.util.List[Image] = {
-        val list = new java.util.ArrayList[Image]()
-        APP_SIZES.foreach(s => list.add(readImage(s"AppIcon-$s.png")))
-        list
-    }
+    lazy val appIcons: java.util.List[Image] =
+        APP_SIZES.map(s => readImage(s"AppIcon-$s.png")).asJava
 
     def appIcon(size: Int): Image =
         readImage(s"AppIcon-${APP_SIZES.find(_ >= size).getOrElse(APP_SIZES.last)}.png")

@@ -243,22 +243,21 @@ object Hook {
     }
 
     // What setOrUnsetKeyboardHook did
-    sealed trait KeyboardHookResult
-    object KeyboardHookResult {
+    enum KeyboardHookResult {
         // Nothing changed, also when a replacement could not be installed (the old hook stays)
-        case object Unchanged extends KeyboardHookResult
+        case Unchanged
         // Installed where there was none
-        case object Installed extends KeyboardHookResult
+        case Installed
         // Replaced by a new one, installed before the old one was removed: no event was missed.
         // oldHookLost: Windows had removed the old one already (e.g. for a timeout; its
         // UnhookWindowsHookEx failed), so keys may have been pressed and released before with no
         // hook to see them (see KEventHandler.hookLost).
-        case class Replaced(oldHookLost: Boolean) extends KeyboardHookResult
+        case Replaced(oldHookLost: Boolean)
         // Removed: no keyboard events are seen any more
-        case object Removed extends KeyboardHookResult
+        case Removed
         // Could not be installed where there was none (the error message, shown by Context,
         // translated)
-        case class Failed(err: String) extends KeyboardHookResult
+        case Failed(err: String)
     }
 
     def unhookMouse: Unit = {

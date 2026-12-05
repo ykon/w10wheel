@@ -25,10 +25,6 @@ object SessionEvents {
     private val u32ex = User32Ex.INSTANCE
     private val wts = Wtsapi32.INSTANCE
 
-    // WM_POWERBROADCAST (wParam)
-    private val PBT_APMSUSPEND = 0x0004
-    private val PBT_APMRESUMESUSPEND = 0x0007
-    private val PBT_APMRESUMEAUTOMATIC = 0x0012
     // RegisterSuspendResumeNotification (flags)
     private val DEVICE_NOTIFY_WINDOW_HANDLE = 0
 
@@ -97,17 +93,18 @@ object SessionEvents {
     // the hook thread is in a call that takes the messages sent to it
     def procMessage(msg: Int, wParam: Int): Unit = {
         if (msg == WinUser.WM_POWERBROADCAST) {
-            if (wParam == PBT_APMSUSPEND) {
+            if (wParam == WinUser.PBT_APMSUSPEND) {
                 logger.debug(s"SessionEvents: suspended ($wParam)")
                 HookThread.post(() => suspended())
             }
-            else if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+            else if (wParam == WinUser.PBT_APMRESUMEAUTOMATIC || wParam == WinUser.PBT_APMRESUMESUSPEND) {
                 logger.debug(s"SessionEvents: resumed ($wParam)")
-                val automatic = wParam == PBT_APMRESUMEAUTOMATIC
+                val automatic = wParam == WinUser.PBT_APMRESUMEAUTOMATIC
                 HookThread.post(() => resumed(automatic))
             }
         }
-        else if (msg == User32Ex.WM_WTSSESSION_CHANGE) {
+        // WM_WTSSESSION_CHANGE
+        else if (msg == WinUser.WM_SESSION_CHANGE) {
             if (wParam == Wtsapi32.WTS_SESSION_LOCK) {
                 logger.debug(s"SessionEvents: locked ($wParam)")
                 HookThread.post(() => locked())

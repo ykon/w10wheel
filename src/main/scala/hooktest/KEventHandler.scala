@@ -5,7 +5,6 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import scala.annotation.tailrec
 import com.sun.jna.platform.win32.WinDef.LRESULT
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 
@@ -153,16 +152,9 @@ object KEventHandler {
 
     type Checkers = List[KeyboardEvent => Option[LRESULT]]
 
-    @tailrec
-    private def getResult(cs: Checkers, ke: KeyboardEvent): LRESULT = cs match {
-        case f :: fs => {
-            f(ke) match {
-                case Some(res) => res
-                case None => getResult(fs, ke)
-            }
-        }
-        case _ => throw new IllegalArgumentException()
-    }
+    // The result of the first checker that decides
+    private def getResult(cs: Checkers, ke: KeyboardEvent): LRESULT =
+        cs.iterator.flatMap(_(ke)).next()
 
     // The scroll mode of a mouse trigger is held: pressing the keyboard trigger ends it. Its down is
     // suppressed, and so are its repeats and its up (keyUp).

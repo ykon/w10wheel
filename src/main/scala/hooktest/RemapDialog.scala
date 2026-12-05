@@ -9,7 +9,7 @@ import java.awt.{ Dialog => _, _ }
 import java.awt.event.{ WindowAdapter, WindowEvent }
 import javax.swing._
 
-import com.formdev.flatlaf.util.UIScale
+import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
 
 import SettingsUI._
 
@@ -179,26 +179,7 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
             fitStatus()
         })
         updateState()
-        fit()
-    }
-
-    // Fitted to its contents (e.g. another language), and kept on the screen
-    private def fit(): Unit = {
-        if (frame.isDisplayable && frame.getPreferredSize != frame.getSize) {
-            frame.pack()
-            if (frame.isVisible) moveIntoWorkingArea()
-        }
-    }
-
-    private def moveIntoWorkingArea(): Unit = {
-        val gc = frame.getGraphicsConfiguration
-        val b = gc.getBounds
-        val in = Toolkit.getDefaultToolkit.getScreenInsets(gc)
-        val (l, t) = (b.x + in.left, b.y + in.top)
-        val (r, btm) = (b.x + b.width - in.right, b.y + b.height - in.bottom)
-        val x = math.max(l, math.min(frame.getX, r - frame.getWidth))
-        val y = math.max(t, math.min(frame.getY, btm - frame.getHeight))
-        if (x != frame.getX || y != frame.getY) frame.setLocation(x, y)
+        fit(frame)
     }
 
     // Apply: saved and applied, or why not shown
@@ -263,8 +244,9 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
 
         val gap = UIScale.scale(8)
         val root = new JPanel(new GridBagLayout())
-        val margin = UIScale.scale(12)
-        root.setBorder(BorderFactory.createEmptyBorder(margin, margin, margin, margin))
+        // In the units of the UI (not scaled)
+        val margin = 12
+        root.setBorder(new ScaledEmptyBorder(margin, margin, margin, margin))
         var row = 0
         def addRow(c: JComponent, top: Int, fill: Boolean = false): Unit = {
             val gc = new GridBagConstraints()
@@ -313,7 +295,7 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
         }
         card.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(Theme.color("Component.borderColor", Color.LIGHT_GRAY)),
-            BorderFactory.createEmptyBorder(margin, UIScale.scale(16), margin, UIScale.scale(16))))
+            new ScaledEmptyBorder(margin, 16, margin, 16)))
         addRow(card, UIScale.scale(4), fill = true)
 
         addRow(statusRow, gap, fill = true)
@@ -338,7 +320,7 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
                 card.getBorder.asInstanceOf[javax.swing.border.CompoundBorder].getInsideBorder))
             if (frame.isDisplayable) {
                 statusBinding.refresh()
-                fit()
+                fit(frame)
             }
         })
     }
@@ -352,16 +334,8 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
             retext()
             loadFromApplied()
             frame.pack()
-            if (first) {
-                // On the display of the cursor
-                val pt = Option(MouseInfo.getPointerInfo).map(_.getLocation).getOrElse(new Point(0, 0))
-                val gc = GraphicsEnvironment.getLocalGraphicsEnvironment.getScreenDevices
-                    .map(_.getDefaultConfiguration).find(_.getBounds.contains(pt))
-                    .getOrElse(frame.getGraphicsConfiguration)
-                val b = gc.getBounds
-                frame.setLocation(b.x + (b.width - frame.getWidth) / 2, b.y + (b.height - frame.getHeight) / 2)
-            }
-            moveIntoWorkingArea()
+            if (first) centerOnCursorDisplay(frame)
+            moveIntoWorkingArea(frame)
             frame.setVisible(true)
         }
 

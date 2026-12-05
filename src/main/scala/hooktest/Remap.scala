@@ -101,9 +101,9 @@ object Remap {
         Config(false, Vector.fill(BUTTON_COUNT)(Target.NoChange))
 
     def consumedButtonOfTrigger(trigger: Trigger): Option[Int] = trigger match {
-        case MiddleTrigger() => Some(2)
-        case X1Trigger() => Some(3)
-        case X2Trigger() => Some(4)
+        case MiddleTrigger => Some(2)
+        case X1Trigger => Some(3)
+        case X2Trigger => Some(4)
         case _ => None
     }
 

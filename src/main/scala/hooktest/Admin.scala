@@ -7,8 +7,10 @@ package hooktest
 
 import java.awt.image.BufferedImage
 
+import scala.util.Using
+
 import com.sun.jna.{ Memory, Native }
-import com.sun.jna.platform.win32.{ Advapi32Util, GDI32, Shell32, ShellAPI, User32, WinGDI, WinUser }
+import com.sun.jna.platform.win32.{ Advapi32Util, GDI32, Shell32, ShellAPI, User32, WinError, WinGDI, WinUser }
 import com.sun.jna.platform.win32.WinDef.{ HBITMAP, HDC, HICON, HINSTANCE }
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.{ StdCallLibrary, W32APIOptions }
@@ -32,9 +34,6 @@ object Admin {
         case Canceled // UAC answered No
         case Failed(e: Throwable)
     }
-
-    // ERROR_CANCELLED: the user answered No to UAC
-    private val ERROR_CANCELLED = 1223
 
     // Elevated: also true if UAC is off and the user is an administrator
     lazy val isAdmin: Boolean = {
@@ -78,7 +77,8 @@ object Admin {
                         AdminStart.Started
                     else {
                         val err = Native.getLastError()
-                        if (err == ERROR_CANCELLED)
+                        // The user answered No to UAC
+                        if (err == WinError.ERROR_CANCELLED)
                             AdminStart.Canceled
                         else
                             AdminStart.Failed(new IllegalStateException(com.sun.jna.platform.win32.Kernel32Util.formatMessage(err)))
@@ -198,13 +198,9 @@ object Admin {
         bmi.bmiHeader.biPlanes = 1
         bmi.bmiHeader.biBitCount = 32
         bmi.bmiHeader.biCompression = WinGDI.BI_RGB
-        val buf = new Memory(w.toLong * h * 4)
-        try {
+        Using.resource(new Memory(w.toLong * h * 4)) { buf =>
             if (GDI32.INSTANCE.GetDIBits(hdc, hbm, 0, h, buf, bmi, WinGDI.DIB_RGB_COLORS) == 0) None
             else Some(buf.getIntArray(0, w * h))
-        }
-        finally {
-            buf.close()
         }
     }
 }

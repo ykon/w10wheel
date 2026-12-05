@@ -172,8 +172,8 @@ object Harness {
         TITLE_HBAR -> TITLE_VIEW, SHOWN_HBAR -> TITLE_VIEW,
         CLIP_VIEW -> CLIP_TOP, CLIP_SHOWN_HBAR -> CLIP_VIEW, CLIP_HIDDEN_HBAR -> CLIP_VIEW)
     private val parentOf = windowParents.toMap
-    // The rectangles of the windows (a scroll bar of no height: ZERO_BAR; one out of its parent:
-    // OUT_HBAR)
+    // The rectangles of the windows, (left, top, right, bottom) (a scroll bar of no height: ZERO_BAR;
+    // one out of its parent: OUT_HBAR)
     private val windowRects: Map[Int, (Int, Int, Int, Int)] = Map(
         LIST_VIEW -> (0, 0, 300, 200), LIST_SINK -> (0, 180, 300, 200), LIST_HBAR -> (0, 180, 300, 200),
         CONTENT_HBAR -> (0, 300, 300, 320),
@@ -192,6 +192,9 @@ object Harness {
     // CLIP_VIEW), as their rectangles if not given
     private val clientRects: Map[Int, (Int, Int, Int, Int)] =
         Map(TITLE_VIEW -> (0, 2630, 300, 2800), CLIP_TOP -> (0, 3000, 300, 3100))
+    // (left, top, right, bottom) as a Rectangle
+    private def rectangle(r: (Int, Int, Int, Int)): java.awt.Rectangle =
+        new java.awt.Rectangle(r._1, r._2, r._3 - r._1, r._4 - r._2)
 
     // The messages posted (WM_HSCROLL): the window, the request and the scroll bar (0: none)
     private val posted = new ConcurrentLinkedQueue[(Int, Int, Int)]()
@@ -303,8 +306,8 @@ object Harness {
         Host.windowStyle = hWnd => windowStyles.getOrElse(handleOf(hWnd), 0L)
         Host.isWindowVisible = _ => true
         Host.className = hWnd => if (scrollBars.contains(handleOf(hWnd))) "ScrollBar" else ""
-        Host.windowRect = hWnd => windowRects.get(handleOf(hWnd))
-        Host.clientRect = hWnd => clientRects.get(handleOf(hWnd)).orElse(Host.windowRect(hWnd))
+        Host.windowRect = hWnd => windowRects.get(handleOf(hWnd)).map(rectangle)
+        Host.clientRect = hWnd => clientRects.get(handleOf(hWnd)).map(rectangle).orElse(Host.windowRect(hWnd))
         Host.parentWindow = hWnd => {
             val h = handleOf(hWnd)
             if (destroyedWindows.contains(h)) null else parentOf.get(h).map(windowOf).orNull

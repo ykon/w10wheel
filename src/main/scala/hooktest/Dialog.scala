@@ -203,9 +203,7 @@ object Dialog {
             val restart = new JButton(convLang("Restart as administrator"))
             restart.setToolTipText(convLang("Windows asks for permission (User Account Control)"))
             val lineHeight = restart.getFontMetrics(restart.getFont).getHeight
-            val shields = Seq(1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0).flatMap(s => Admin.shieldImage(math.round(lineHeight * s).toInt))
-            if (shields.nonEmpty)
-                restart.setIcon(new ImageIcon(new java.awt.image.BaseMultiResolutionImage(shields*)))
+            SettingsUI.shieldIcon(lineHeight).foreach(restart.setIcon)
             val continueWithout = new JButton(convLang("Continue without administrator rights"))
 
             val pane = new JOptionPane(panel, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null,

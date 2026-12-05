@@ -234,15 +234,19 @@ class AutoStartSuite extends munit.FunSuite {
     }
 
     // A shortcut is moved to the Recycle Bin by SHFileOperation (not called here: it would change the
-    // Recycle Bin, or show nothing to check): its structure as the 64-bit shellapi.h lays it out
+    // Recycle Bin, or show nothing to check): the structure of jna-platform as the 64-bit shellapi.h
+    // lays it out
     test("the structure of a file operation of the shell is laid out as Windows reads it") {
-        val op = new win32ex.SHFILEOPSTRUCT()
+        class LaidOut extends com.sun.jna.platform.win32.ShellAPI.SHFILEOPSTRUCT {
+            def offsetOf(field: String): Int = fieldOffset(field)
+        }
+        val op = new LaidOut()
         assertEquals(op.offsetOf("wFunc"), 8)
         assertEquals(op.offsetOf("pFrom"), 16)
         assertEquals(op.offsetOf("pTo"), 24)
         assertEquals(op.offsetOf("fFlags"), 32)
         assertEquals(op.offsetOf("fAnyOperationsAborted"), 36)
-        assertEquals(op.offsetOf("hNameMappings"), 40)
+        assertEquals(op.offsetOf("pNameMappings"), 40)
         assertEquals(op.offsetOf("lpszProgressTitle"), 48)
         assertEquals(op.size(), 56)
     }

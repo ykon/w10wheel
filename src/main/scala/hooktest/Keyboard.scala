@@ -5,6 +5,7 @@ package hooktest
  * Licensed under the MIT License.
  */
 
+import com.sun.jna.platform.win32.Win32VK
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 
 sealed trait KeyboardEvent {
@@ -38,33 +39,14 @@ case class KeyUp (info: KHookInfo) extends KeyboardEvent
 case class KNonEvent (info: KHookInfo) extends KeyboardEvent
 
 object Keyboard {
-    // https://msdn.microsoft.com/library/windows/desktop/dd375731
-    private val vkCodeMap = Map(
-        DataID.None -> 0,
-        DataID.VK_TAB -> 0x09,
-        DataID.VK_PAUSE -> 0x13,
-        DataID.VK_CAPITAL -> 0x14,
-        DataID.VK_CONVERT -> 0x1C,
-        DataID.VK_NONCONVERT -> 0x1D,
-        DataID.VK_PRIOR -> 0x21,
-        DataID.VK_NEXT -> 0x22,
-        DataID.VK_END -> 0x23,
-        DataID.VK_HOME -> 0x24,
-        DataID.VK_SNAPSHOT -> 0x2C,
-        DataID.VK_INSERT -> 0x2D,
-        DataID.VK_DELETE -> 0x2E,
-        DataID.VK_LWIN -> 0x5B,
-        DataID.VK_RWIN -> 0x5C,
-        DataID.VK_APPS -> 0x5D,
-        DataID.VK_NUMLOCK -> 0x90,
-        DataID.VK_SCROLL -> 0x91,
-        DataID.VK_LSHIFT -> 0xA0,
-        DataID.VK_RSHIFT -> 0xA1,
-        DataID.VK_LCONTROL -> 0xA2,
-        DataID.VK_RCONTROL -> 0xA3,
-        DataID.VK_LMENU -> 0xA4,
-        DataID.VK_RMENU -> 0xA5
-    )
+    // The keys that can be a trigger, by their names in Windows (Win32VK)
+    private val vkCodeMap = Map(DataID.None -> 0) ++ Seq(
+        DataID.VK_TAB, DataID.VK_PAUSE, DataID.VK_CAPITAL, DataID.VK_CONVERT, DataID.VK_NONCONVERT,
+        DataID.VK_PRIOR, DataID.VK_NEXT, DataID.VK_END, DataID.VK_HOME, DataID.VK_SNAPSHOT,
+        DataID.VK_INSERT, DataID.VK_DELETE, DataID.VK_LWIN, DataID.VK_RWIN, DataID.VK_APPS,
+        DataID.VK_NUMLOCK, DataID.VK_SCROLL, DataID.VK_LSHIFT, DataID.VK_RSHIFT, DataID.VK_LCONTROL,
+        DataID.VK_RCONTROL, DataID.VK_LMENU, DataID.VK_RMENU
+    ).map(name => name -> Win32VK.valueOf(name).code)
     
     private val revVKCodeMap = vkCodeMap.map(_.swap)
     

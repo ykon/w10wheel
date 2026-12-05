@@ -15,25 +15,7 @@ import javax.swing.table.{ AbstractTableModel, DefaultTableCellRenderer }
 
 import scala.collection.mutable
 
-import com.formdev.flatlaf.util.UIScale
-
-// An image (e.g. a small icon of Windows, at the scale of the main display) drawn as an icon of size
-// (in the units of the UI): on a display of that scale, at its own pixels
-final class ScaledImageIcon(image: BufferedImage, size: () => Int) extends Icon {
-    def getIconWidth: Int = size()
-    def getIconHeight: Int = size()
-
-    def paintIcon(c: Component, g: Graphics, x: Int, y: Int): Unit = {
-        val g2 = g.create().asInstanceOf[Graphics2D]
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-            g2.drawImage(image, x, y, size(), size(), null)
-        }
-        finally {
-            g2.dispose()
-        }
-    }
-}
+import com.formdev.flatlaf.util.{ ScaledEmptyBorder, ScaledImageIcon, UIScale }
 
 // A label of a path on a line, cut in its middle when it is too long (OpenWindowsDialog.ellipsizePath,
 // as Explorer does: the file name kept). Its text, read by a screen reader, is the whole path. As
@@ -262,7 +244,7 @@ object OpenWindowsDialog {
 
         def fill(found: Seq[Apps.OpenWindow], newIcons: Map[String, Option[BufferedImage]]): Unit = {
             newIcons.foreach { case (entry, image) =>
-                icons(entry) = image.map(i => new ScaledImageIcon(i, () => iconSize))
+                icons(entry) = image.map(i => new ScaledImageIcon(new ImageIcon(i), 16, 16))
             }
             windows = found.toIndexedSeq
             show(keep = false)
@@ -347,7 +329,7 @@ object OpenWindowsDialog {
         val top = new JPanel(new BorderLayout(UIScale.scale(8), 0))
         top.add(filterLabel, BorderLayout.WEST)
         top.add(filter, BorderLayout.CENTER)
-        top.setBorder(BorderFactory.createEmptyBorder(0, 0, UIScale.scale(2), 0))
+        top.setBorder(new ScaledEmptyBorder(0, 0, 2, 0))
 
         // Refresh on the left, OK and Cancel on the right
         val right = new JPanel(new GridLayout(1, 2, gap, 0))
@@ -356,7 +338,7 @@ object OpenWindowsDialog {
         val bottom = new JPanel(new BorderLayout(UIScale.scale(12), 0))
         bottom.add(refresh, BorderLayout.WEST)
         bottom.add(right, BorderLayout.EAST)
-        bottom.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(8), 0, 0, 0))
+        bottom.setBorder(new ScaledEmptyBorder(8, 0, 0, 0))
 
         val lower = new JPanel(new BorderLayout(0, gap))
         lower.add(entry, BorderLayout.NORTH)
@@ -364,7 +346,7 @@ object OpenWindowsDialog {
         lower.add(bottom, BorderLayout.SOUTH)
 
         val panel = new JPanel(new BorderLayout(0, gap))
-        panel.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(12), UIScale.scale(12), UIScale.scale(12), UIScale.scale(12)))
+        panel.setBorder(new ScaledEmptyBorder(12, 12, 12, 12))
         panel.add(top, BorderLayout.NORTH)
         panel.add(scroll, BorderLayout.CENTER)
         panel.add(lower, BorderLayout.SOUTH)

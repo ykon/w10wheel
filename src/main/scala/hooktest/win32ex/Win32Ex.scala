@@ -52,14 +52,6 @@ object User32Ex {
     val MOUSEEVENTF_XDOWN = 0x0080
     val MOUSEEVENTF_XUP = 0x0100
 
-    // https://msdn.microsoft.com/library/windows/desktop/dd375731.aspx
-    val VK_LBUTTON = 0x01
-    val VK_RBUTTON = 0x02
-    val VK_MBUTTON = 0x04
-    val VK_XBUTTON1 = 0x05
-    val VK_XBUTTON2 = 0x06
-    val VK_ESCAPE = 0x1B
-
     // https://msdn.microsoft.com/library/windows/desktop/ms648395.aspx
     val OCR_APPSTARTING = 32650
     val OCR_NORMAL = 32512
@@ -106,9 +98,6 @@ object User32Ex {
     // WM_ENDSESSION (lParam): the application alone is closed, the session going on (the Restart
     // Manager)
     val ENDSESSION_CLOSEAPP = 0x1L
-    // https://learn.microsoft.com/windows/win32/termserv/wm-wtssession-change (WTS_SESSION_LOCK,
-    // WTS_SESSION_UNLOCK: Wtsapi32)
-    val WM_WTSSESSION_CHANGE = 0x02B1
     // https://learn.microsoft.com/windows/win32/winmsg/wm-timer (wParam: the ID of the timer)
     val WM_TIMER = 0x0113
     val WM_INPUT = 0x00ff
@@ -190,7 +179,6 @@ trait User32ExTrait extends User32
 object Kernel32Ex {
     // APPLICATION_USER_MODEL_ID_MAX_LENGTH (with the null at the end)
     val AUMID_MAX_LENGTH = 130
-    val ERROR_INSUFFICIENT_BUFFER = 122
 
     val INSTANCE = Native.load("kernel32", classOf[Kernel32ExTrait])
 }
@@ -231,9 +219,6 @@ trait Shell32ExTrait extends com.sun.jna.win32.StdCallLibrary {
     // by DestroyIcon.
     def SHGetFileInfoW(pidl: Pointer, attributes: Int, info: SHFILEINFO, size: Int, flags: Int): Pointer
     def SHGetFileInfoW(path: WString, attributes: Int, info: SHFILEINFO, size: Int, flags: Int): Pointer
-
-    // 0 if it succeeded (see SHFILEOPSTRUCT)
-    def SHFileOperationW(op: SHFILEOPSTRUCT): Int
 }
 
 object Advapi32Ex {
