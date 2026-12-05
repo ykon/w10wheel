@@ -282,6 +282,7 @@ private object LocaleData {
             "一覧にないプログラムは、そのウィンドウを開いてから「更新」を押してください",
         "Refresh" -> "更新",
         "Select programs to exclude" -> "除外するプログラムの選択",
+        "Programs (*.exe)" -> "プログラム (*.exe)",
         "These files are not programs (.exe): they were not added" -> "次のファイルはプログラム (.exe) ではないため、追加しませんでした",
         "... and {0} more" -> "... ほか {0} 件",
         "The exclusions file could not be read: changes are not saved" -> "除外リストのファイルを読み込めませんでした (変更は保存されません)",

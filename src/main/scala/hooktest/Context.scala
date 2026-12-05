@@ -11,6 +11,8 @@ import java.io.File
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 
+import com.formdev.flatlaf.util.SystemFileChooser
+
 import java.util.NoSuchElementException
 import java.util.concurrent.atomic.{ AtomicInteger, AtomicReferenceArray }
 
@@ -1727,8 +1729,9 @@ object Context {
     }
 
     // The program (.exe) of a file chosen: its full path (normalized, as the list keeps it), a
-    // shortcut taken for its target (through a shortcut to a shortcut). None if it is not one
-    // (e.g. a shortcut to a document or to nothing, as a Store app).
+    // shortcut the dialog has not taken for its target taken for it (through a shortcut to a
+    // shortcut). None if it is not one (e.g. a shortcut to a document or to nothing, as a Store
+    // app).
     private def programOf(file: java.io.File): Option[String] = {
         val fsv = javax.swing.filechooser.FileSystemView.getFileSystemView
         def isShortcut(f: java.io.File) = f.getName.toLowerCase(java.util.Locale.ROOT).endsWith(".lnk")
@@ -1765,22 +1768,20 @@ object Context {
         OpenWindowsDialog.ask(owner, convLang, convLang(title), () => Apps.openWindows())
 
     // The programs to add to a list chosen in a file dialog titled title, modal to owner (the
-    // settings dialog): their full paths, none if canceled. The dialog of Windows (FileDialog):
-    // "*.exe" in the name shows only the programs (also in the other folders), but another name
-    // typed (e.g. "*") shows all the files, so the files chosen that are not programs are told and
-    // not added. A shortcut is taken for its target: the dialog does not when more than one is
-    // chosen.
+    // settings dialog): their full paths, none if canceled. The dialog of Windows (SystemFileChooser
+    // of FlatLaf, IFileOpenDialog): its filter shows only the programs, but a name typed as a
+    // pattern (e.g. "*") shows all the files, so the files chosen that are not programs are told and
+    // not added. A shortcut is taken for its target by the dialog, and by programOf if it is not
+    // (e.g. by the dialog of Swing, used if that of Windows cannot be).
     private def askPrograms(title: String, owner: java.awt.Frame): Seq[String] = {
-        val d = new java.awt.FileDialog(owner, convLang(title), java.awt.FileDialog.LOAD)
-        val chosen = try {
-            d.setMultipleMode(true)
-            d.setFile("*.exe")
-            d.setVisible(true)
-            d.getFiles.toSeq
-        }
-        finally {
-            d.dispose()
-        }
+        val chooser = new SystemFileChooser()
+        chooser.setDialogTitle(convLang(title))
+        chooser.setMultiSelectionEnabled(true)
+        chooser.setAcceptAllFileFilterUsed(false)
+        chooser.setFileFilter(new SystemFileChooser.FileNameExtensionFilter(convLang("Programs (*.exe)"), "exe"))
+        val chosen =
+            if (chooser.showOpenDialog(owner) == SystemFileChooser.APPROVE_OPTION) chooser.getSelectedFiles.toSeq
+            else Seq.empty
 
         val programs = chosen.map(f => f -> programOf(f))
         val others = programs.collect { case (f, None) => f.getAbsolutePath }
