@@ -101,6 +101,23 @@ const
   W10_MESSAGE_EXIT = $0FC8C5BC;
   SEND_TIMEOUT_MS = 5000;
   EXIT_WAIT_MS = 5000;
+  PROCESS_QUERY_LIMITED_INFORMATION = $1000;
+  TH32CS_SNAPPROCESS = $2;
+  INVALID_HANDLE_VALUE = -1;
+  // The size of TProcessEntry32 (PROCESSENTRY32W of a 32-bit program): 9 fields of 4 bytes and
+  // szExeFile, 260 characters of 2 bytes
+  PROCESS_ENTRY_SIZE = 556;
+  // The longest path of QueryFullProcessImageName (in characters)
+  MAX_PATH_LONG = 32768;
+
+type
+  TProcessEntry32 = record
+    dwSize, cntUsage, th32ProcessID, th32DefaultHeapID, th32ModuleID, cntThreads,
+    th32ParentProcessID: Cardinal;
+    pcPriClassBase: Integer;
+    dwFlags: Cardinal;
+    szExeFile: array [0..259] of Char;
+  end;
 
 // WindowName: 0 (NULL), any title
 function FindWindowEx(Parent, ChildAfter: Integer; ClassName: String; WindowName: Integer): Integer;
@@ -117,42 +134,70 @@ function WaitForSingleObject(Handle: Integer; Milliseconds: Cardinal): Cardinal;
 external 'WaitForSingleObject@kernel32.dll stdcall';
 function CloseHandle(Handle: Integer): Integer;
 external 'CloseHandle@kernel32.dll stdcall';
+function CreateToolhelp32Snapshot(Flags, ProcessId: Cardinal): Integer;
+external 'CreateToolhelp32Snapshot@kernel32.dll stdcall';
+function Process32First(Snapshot: Integer; var Entry: TProcessEntry32): Integer;
+external 'Process32FirstW@kernel32.dll stdcall';
+function Process32Next(Snapshot: Integer; var Entry: TProcessEntry32): Integer;
+external 'Process32NextW@kernel32.dll stdcall';
+// ExeName: a buffer of Size characters; Size: then the length of the path
+function QueryFullProcessImageName(Process: Integer; Flags: Cardinal; ExeName: String; var Size: Cardinal): Integer;
+external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+
+// The ID of the parent of the process ProcessId (the one that started it, maybe ended since): 0 if
+// not found
+function ParentProcessId(ProcessId: Cardinal): Cardinal;
+var
+  Snapshot: Integer;
+  Entry: TProcessEntry32;
+  More: Boolean;
+begin
+  Result := 0;
+  Snapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if Snapshot = INVALID_HANDLE_VALUE then
+    Exit;
+  Entry.dwSize := PROCESS_ENTRY_SIZE;
+  More := Process32First(Snapshot, Entry) <> 0;
+  while More do
+  begin
+    if Entry.th32ProcessID = ProcessId then
+    begin
+      Result := Entry.th32ParentProcessID;
+      More := False;
+    end
+    else
+      More := Process32Next(Snapshot, Entry) <> 0;
+  end;
+  CloseHandle(Snapshot);
+end;
 
 // The launcher of the process ProcessId, opened (SYNCHRONIZE), if it is a W10Wheel.exe too: the
 // W10Wheel.exe of jpackage starts W10Wheel.exe again, the JVM in this child (its window), and ends
 // once it has ended. It holds W10Wheel.exe until then. 0 if the parent is another program (e.g.
-// Explorer, for W10Wheel.NET), has ended, or could not be read.
+// Explorer, for W10Wheel.NET), has ended, or could not be read. Read from a snapshot of the
+// processes, which does not wait for anything (WMI could keep Setup waiting before the command).
 function OpenLauncher(ProcessId: Cardinal): Integer;
 var
-  Locator, Service, Items: Variant;
-  ParentId: Cardinal;
-  Name: String;
+  ParentId, Size: Cardinal;
+  Path: String;
 begin
   Result := 0;
-  try
-    Locator := CreateOleObject('WbemScripting.SWbemLocator');
-    Service := Locator.ConnectServer('.', 'root\CIMV2');
-    Items := Service.ExecQuery(Format('SELECT ParentProcessId FROM Win32_Process WHERE ProcessId = %d', [ProcessId]));
-    if Items.Count = 0 then
-      Exit;
-    ParentId := Items.ItemIndex(0).ParentProcessId;
-    // Opened before its name is read: not another one given its ID after it has ended
-    Result := OpenProcess(SYNCHRONIZE, 0, ParentId);
-    if Result = 0 then
-      Exit;
-    Items := Service.ExecQuery(Format('SELECT Name FROM Win32_Process WHERE ProcessId = %d', [ParentId]));
-    Name := '';
-    if Items.Count > 0 then
-      Name := Items.ItemIndex(0).Name;
-    if CompareText(Name, 'W10Wheel.exe') <> 0 then
-    begin
-      CloseHandle(Result);
-      Result := 0;
-    end;
-  except
-    Log('The launcher was not read: ' + GetExceptionMessage);
-    if Result <> 0 then
-      CloseHandle(Result);
+  ParentId := ParentProcessId(ProcessId);
+  if ParentId = 0 then
+    Exit;
+  // Opened before its name is read: not another one given its ID after it has ended
+  Result := OpenProcess(SYNCHRONIZE or PROCESS_QUERY_LIMITED_INFORMATION, 0, ParentId);
+  if Result = 0 then
+    Exit;
+  Size := MAX_PATH_LONG;
+  Path := StringOfChar(#0, Size);
+  if QueryFullProcessImageName(Result, 0, Path, Size) <> 0 then
+    Path := Copy(Path, 1, Size)
+  else
+    Path := '';
+  if CompareText(ExtractFileName(Path), 'W10Wheel.exe') <> 0 then
+  begin
+    CloseHandle(Result);
     Result := 0;
   end;
 end;
