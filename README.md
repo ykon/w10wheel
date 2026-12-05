@@ -10,10 +10,20 @@ Enable the Windows option to scroll inactive windows when hovering over them.
 - Windows 11: Settings > Bluetooth & devices > Mouse > "Scroll inactive windows when hovering over them"
 - Windows 10: Settings > Devices > Mouse > "Scroll inactive windows when I hover over them"
 ## Download
-1. Download `W10Wheel-<version>-x64.zip` from [Releases](https://github.com/ykon/w10wheel/releases). `W10Wheel-<version>-x64.zip.sha256` has its SHA-256 hash.
-2. Extract it to any folder and run `W10Wheel.exe`. Keep `W10Wheel.exe` together with the `app` and `runtime` folders next to it: it cannot be moved alone.
+Download one of these from [Releases](https://github.com/ykon/w10wheel/releases) (each `.sha256` file has the SHA-256 hash of its file):
+- `W10Wheel-<version>-x64-setup.exe`: the installer
+- `W10Wheel-<version>-x64.zip`: the zip
 
-`W10Wheel.exe` is not code-signed, so Windows SmartScreen may show "Windows protected your PC" when you run it for the first time.
+### Installer
+Run `setup.exe`: W10Wheel is installed in Program Files and added to the Start menu (administrator rights required).
+To update, run the new `setup.exe` (a running W10Wheel, the zip too, is closed).
+If you registered the auto start from the zip, run the installed W10Wheel as administrator and register it again in the General page of the settings (the old registration is replaced).
+Uninstall it from Settings > Apps; the auto start registered by W10Wheel is removed too.
+Your settings files (`.W10Wheel.properties` etc.) stay in your user folder. To remove them, open `%USERPROFILE%` in File Explorer after uninstalling and delete the `.W10Wheel.*` files.
+### Zip
+Extract it to any folder and run `W10Wheel.exe`. Keep `W10Wheel.exe` together with the `app` and `runtime` folders next to it: it cannot be moved alone.
+### SmartScreen
+`W10Wheel.exe` and `setup.exe` are not code-signed, so Windows SmartScreen may show "Windows protected your PC" when you run it for the first time.
 If you downloaded it from the Releases page above, click "More info" and then "Run anyway".
 ## Upgrading from 2.7
 - Exit the running W10Wheel first (tray menu > Exit).
@@ -57,10 +67,11 @@ The tests (`src/test`) call the hook procedures with the calls to Windows replac
 ```
 sbt test
 ```
-To build the distribution zip (`target/jpackage/W10Wheel-<version>-x64.zip` and its `.sha256`), with `JAVA_HOME` set to a JDK 25:
+To build the distribution zip (`target/jpackage/W10Wheel-<version>-x64.zip`) and the installer (`target/jpackage/W10Wheel-<version>-x64-setup.exe`), each with its `.sha256`, with `JAVA_HOME` set to a JDK 25:
 ```
 pwsh dist/build-portable-zip.ps1
 ```
+The installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (e.g. `winget install JRSoftware.InnoSetup`); without it, only the zip is built.
 ### Log
 The log is off by default. The system property `w10wheel.log` turns it on at a level (`debug`, `info` or `warn`), and `w10wheel.logFile` writes it to a file (appended) instead of stderr:
 ```
@@ -75,7 +86,7 @@ java-options=-Dw10wheel.logFile=$ROOTDIR\W10Wheel.log
 ## Release
 1. Update the version in `build.sbt` and `dist/Readme.ja.txt` (the version and the history line: the build checks that they match), and write the release notes in `dist/release-notes/v<version>.md`.
 2. Commit, then push a tag that matches the version: `git tag vX.Y.Z` and `git push origin vX.Y.Z`.
-3. GitHub Actions runs the tests, builds the zip and creates a draft release with it. Review and publish the draft on GitHub.
+3. GitHub Actions runs the tests, builds the zip and the installer and creates a draft release with them. Review and publish the draft on GitHub.
 
 ## License
 The MIT License

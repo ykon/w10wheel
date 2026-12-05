@@ -150,3 +150,45 @@ $shaPath = "$zipPath.sha256"
 $zipSize = (Get-Item $zipPath).Length
 Write-Output "Created portable zip: $zipPath ($zipSize bytes)"
 Write-Output "Created sha256 file:  $shaPath ($hash)"
+
+# ISCC.exe of Inno Setup 6: on the PATH, or where its installer puts it (for all users, or for the
+# user only, as winget may install it)
+function Find-Iscc {
+    $command = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $dirs = @(${env:ProgramFiles(x86)}, $env:ProgramFiles,
+        $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs' })) |
+        Where-Object { $_ }
+    foreach ($dir in $dirs) {
+        $iscc = Join-Path $dir 'Inno Setup 6\ISCC.exe'
+        if (Test-Path $iscc) { return $iscc }
+    }
+    $null
+}
+
+# The installer (dist\W10Wheel.iss), from the folder of the zip (the same files): required in CI,
+# skipped locally without Inno Setup (the zip is still made)
+$iscc = Find-Iscc
+if ($iscc) {
+    $setupName = "$packageName-setup.exe"
+    $setupPath = Join-Path $jpackageDir $setupName
+    if (Test-Path $setupPath) { Remove-Item -Force $setupPath }
+    & $iscc /Q "/DAppVersion=$displayVersion" "/DSourceDir=$packageRoot" "/DOutputDir=$jpackageDir" (Join-Path $PSScriptRoot "W10Wheel.iss") | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "ISCC failed with exit code $LASTEXITCODE"
+    }
+
+    $setupHash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $setupShaPath = "$setupPath.sha256"
+    [System.IO.File]::WriteAllText($setupShaPath, "$setupHash  $setupName`n", [System.Text.UTF8Encoding]::new($false))
+
+    $setupSize = (Get-Item $setupPath).Length
+    Write-Output "Created installer:    $setupPath ($setupSize bytes)"
+    Write-Output "Created sha256 file:  $setupShaPath ($setupHash)"
+}
+elseif ($env:GITHUB_ACTIONS) {
+    throw "ISCC.exe (Inno Setup 6) not found"
+}
+else {
+    Write-Warning "ISCC.exe (Inno Setup 6) not found: the installer is not made"
+}
