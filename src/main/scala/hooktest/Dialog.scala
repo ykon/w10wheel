@@ -148,7 +148,7 @@ object Dialog {
             panel.add(c)
         })
         panel.add(Box.createVerticalStrut(UIScale.scale(4)))
-        val buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0))
+        val buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, UIScale.scale(6), 0))
         buttons.add(ok)
         buttons.add(cancel)
         buttons.setAlignmentX(Component.LEFT_ALIGNMENT)
@@ -248,7 +248,7 @@ object Dialog {
             s"${convLang("Version")}: ${Context.PROGRAM_VERSION}<br>" +
             s"${convLang("Running as administrator")}: ${convLang(if (Admin.isAdmin) "Yes" else "No")}<br>" +
             s"Java: ${System.getProperty("java.version")} (${System.getProperty("os.arch")})</html>")
-        val panel = new JPanel(new BorderLayout(0, 8))
+        val panel = new JPanel(new BorderLayout(0, UIScale.scale(8)))
         panel.add(text, BorderLayout.CENTER)
         panel.add(link("GitHub", Context.PROJECT_URL), BorderLayout.SOUTH)
 
