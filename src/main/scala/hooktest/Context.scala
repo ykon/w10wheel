@@ -1769,14 +1769,16 @@ object Context {
 
     // The programs to add to a list chosen in a file dialog titled title, modal to owner (the
     // settings dialog): their full paths, none if canceled. The dialog of Windows (SystemFileChooser
-    // of FlatLaf, IFileOpenDialog): the programs shown first (and the shortcuts, as Windows shows
-    // them), all the files by the filter of all of them, so the files chosen that are not programs
-    // are told and not added. A shortcut is taken for its target by the dialog, and by programOf if
-    // it is not (e.g. by the dialog of Swing, used if that of Windows cannot be).
+    // of FlatLaf, IFileOpenDialog): only the programs shown (and the shortcuts, as Windows shows
+    // them), the filter not changed. A file chosen that is not a program anyway (e.g. its name
+    // typed, or a shortcut to a document) is told and not added. A shortcut is taken for its target
+    // by the dialog, and by programOf if it is not (e.g. by the dialog of Swing, used if that of
+    // Windows cannot be).
     private def askPrograms(title: String, owner: java.awt.Frame): Seq[String] = {
         val chooser = new SystemFileChooser()
         chooser.setDialogTitle(convLang(title))
         chooser.setMultiSelectionEnabled(true)
+        chooser.setAcceptAllFileFilterUsed(false)
         chooser.setFileFilter(new SystemFileChooser.FileNameExtensionFilter(convLang("Programs (*.exe)"), "exe"))
         val chosen =
             if (chooser.showOpenDialog(owner) == SystemFileChooser.APPROVE_OPTION) chooser.getSelectedFiles.toSeq
@@ -1784,8 +1786,8 @@ object Context {
 
         val programs = chosen.map(f => f -> programOf(f))
         val others = programs.collect { case (f, None) => f.getAbsolutePath }
-        // The first ones only: the message box would be taller than the screen (e.g. all the
-        // files of a folder chosen, shown by a name typed as "*")
+        // The first ones only: the message box would be taller than the screen (e.g. many
+        // shortcuts to documents chosen)
         val shown = 10
         if (others.nonEmpty) {
             val more = others.size - shown
