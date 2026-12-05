@@ -565,6 +565,21 @@ object AutoStart {
         case Default, Registry64, Registry32
     }
 
+    // Whether this program (exePath) is in Program Files (or in that of the 32-bit programs), where
+    // only the administrators can change it as Windows sets it: the note that recommends such a
+    // folder is not needed then. Told by its path only, not by the permissions (the note is only a
+    // recommendation).
+    def isInProgramFiles(exePath: String): Boolean = Try {
+        val path = Paths.get(exePath).toAbsolutePath.normalize.toString
+        Seq(KnownFolders.FOLDERID_ProgramFiles, KnownFolders.FOLDERID_ProgramFilesX86)
+            .flatMap(id => Try(Shell32Util.getKnownFolderPath(id)).toOption)
+            .filter(_.nonEmpty)
+            .exists(folder => {
+                val prefix = folder.stripSuffix(File.separator) + File.separator
+                path.regionMatches(true, 0, prefix, 0, prefix.length)
+            })
+    }.getOrElse(false)
+
     // Another auto start of a W10Wheel.exe
     enum Found {
         // The path of the task (with its folders), its command, and whether it is for all the users

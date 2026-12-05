@@ -1368,10 +1368,13 @@ object Context {
                  s"${convLang("Registered now")}: $program\n")
             case None => ("", "")
         }
+        // Not needed if the program is in Program Files already (only the administrators can change it)
+        val folderNote =
+            if (AutoStart.isInProgramFiles(exe)) ""
+            else "\n\n" + convLang("It starts without the confirmation of User Account Control: a folder that only administrators can change, such as Program Files, is recommended.")
         val text =
             s"$intro${convLang("W10Wheel starts as administrator when this user signs in (a task of Task Scheduler).")}\n\n" +
-            s"$current${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}\n\n" +
-            convLang("It starts without the confirmation of User Account Control: a folder that only administrators can change, such as Program Files, is recommended.")
+            s"$current${convLang("Program")}: $exe\n${convLang("User")}: ${AutoStart.shortUserName}$folderNote"
         val (heading, action) =
             if (replaced.isDefined) ("Replace the auto start?", "Replace")
             else ("Register the auto start?", "Register")

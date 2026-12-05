@@ -499,4 +499,21 @@ class AutoStartSuite extends munit.FunSuite {
         }
         AutoStart.findOthers()
     }
+
+    // By the path only (the program need not exist): in Program Files or in that of the 32-bit
+    // programs, also in a folder of theirs, whatever the case; not in a folder whose name only starts
+    // the same, nor out of it with ".."
+    test("a program in Program Files is told") {
+        import com.sun.jna.platform.win32.{ KnownFolders, Shell32Util }
+        val programFiles = Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_ProgramFiles)
+        val x86 = Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_ProgramFilesX86)
+        assert(AutoStart.isInProgramFiles(programFiles + "\\W10Wheel\\W10Wheel.exe"))
+        assert(AutoStart.isInProgramFiles(programFiles + "\\W10Wheel.exe"))
+        assert(AutoStart.isInProgramFiles(x86 + "\\W10Wheel\\W10Wheel.exe"))
+        assert(AutoStart.isInProgramFiles((programFiles + "\\W10Wheel\\W10Wheel.exe").toUpperCase(java.util.Locale.ROOT)))
+        assert(!AutoStart.isInProgramFiles(programFiles + "X\\W10Wheel\\W10Wheel.exe"))
+        assert(!AutoStart.isInProgramFiles(programFiles + "\\..\\Tools\\W10Wheel.exe"))
+        assert(!AutoStart.isInProgramFiles("C:\\Tools\\W10Wheel.exe"))
+        assert(!AutoStart.isInProgramFiles(new File(System.getProperty("java.io.tmpdir"), "W10Wheel.exe").getPath))
+    }
 }
