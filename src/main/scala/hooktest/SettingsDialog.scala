@@ -590,8 +590,9 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             }
         }
 
-        def describeLater(): Unit =
-            shown.distinct.foreach(item => if (lookingUp.add(item)) lookups.execute(() => {
+        // An item looked up, unless it is being looked up or waiting for it
+        def lookUp(item: String): Unit =
+            if (lookingUp.add(item)) lookups.execute(() => {
                 val skipped = !showing.contains(item)
                 val text =
                     if (skipped) None
@@ -605,10 +606,12 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 SwingUtilities.invokeLater(() => {
                     lookingUp -= item
                     text.foreach { case (t, found) => showLookedUp(item, t, found) }
-                    // Added again since it was skipped: looked up now
-                    if (skipped && shown.contains(item)) describeLater()
+                    // Added again since it was skipped: looked up now (it alone)
+                    if (skipped && shown.contains(item)) lookUp(item)
                 })
-            }))
+            })
+        def describeLater(): Unit =
+            shown.distinct.foreach(lookUp)
         // Looked up again when the list is shown (its page, or the dialog shown again)
         list.addHierarchyListener(e => {
             if ((e.getChangeFlags & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && list.isShowing)
