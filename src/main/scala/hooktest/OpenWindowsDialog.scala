@@ -11,7 +11,7 @@ import java.awt.image.BufferedImage
 import javax.swing._
 import javax.swing.event.{ DocumentEvent, DocumentListener }
 import javax.swing.plaf.basic.BasicGraphicsUtils
-import javax.swing.table.{ AbstractTableModel, DefaultTableCellRenderer }
+import javax.swing.table.{ AbstractTableModel, DefaultTableCellRenderer, TableRowSorter }
 
 import scala.collection.mutable
 
@@ -100,23 +100,26 @@ object OpenWindowsDialog {
         // Closed by its close box as by Cancel: disposed (not hidden), a listing still running then
         // fills nothing (see load)
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE)
-        // The windows found (all of them, the filter aside), and those shown: their indices in
-        // windows, a row each
+        // The windows found (all of them, a row each: the filter hides those it does not keep)
         var windows = IndexedSeq.empty[Apps.OpenWindow]
-        var shown = IndexedSeq.empty[Int]
-        def windowAt(row: Int) = windows(shown(row))
         // The icons of the entries (None: none found), kept through Refresh
         val icons = mutable.Map.empty[String, Option[Icon]]
         def iconSize = UIScale.scale(16)
 
         val columns = Seq(conv("Window"), conv("Program"))
         val model = new AbstractTableModel {
-            def getRowCount: Int = shown.length
+            def getRowCount: Int = windows.length
             def getColumnCount: Int = 2
-            def getValueAt(row: Int, col: Int): AnyRef = if (col == 0) windowAt(row).title else windowAt(row).program
+            def getValueAt(row: Int, col: Int): AnyRef = if (col == 0) windows(row).title else windows(row).program
             override def getColumnName(col: Int): String = columns(col)
         }
         val table = new JTable(model)
+        // The filter (windowMatches): not sorted, the windows in the order they are found
+        val sorter = new TableRowSorter(model)
+        (0 until model.getColumnCount).foreach(sorter.setSortable(_, false))
+        table.setRowSorter(sorter)
+        // The window of a row of the table
+        def windowAt(row: Int) = windows(table.convertRowIndexToModel(row))
         table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
         table.setShowGrid(false)
         table.setFillsViewportHeight(true)
@@ -184,70 +187,32 @@ object OpenWindowsDialog {
             ok.setEnabled(table.getSelectedRowCount > 0)
             val selection = table.getSelectionModel
             val lead = selection.getLeadSelectionIndex
-            val row = if (lead >= 0 && lead < shown.length && selection.isSelectedIndex(lead)) lead else table.getSelectedRow
-            entry.setText(if (row >= 0 && row < shown.length) windowAt(row).entry else "")
+            val rows = table.getRowCount
+            val row = if (lead >= 0 && lead < rows && selection.isSelectedIndex(lead)) lead else table.getSelectedRow
+            entry.setText(if (row >= 0 && row < rows) windowAt(row).entry else "")
         }
 
-        // While the list is made again (show): the changes of its selection are not followed one by
-        // one, the list is followed once made
-        var showing = false
-        // A change of the filter not shown yet (filterChanged)
-        var showLater = false
-
-        // The windows kept by the filter shown. keep: those selected still selected if kept (the
-        // filter changed), the focus on the same window, and a Shift selection still from the same
-        // window (the anchor); else none (other windows found). The window with the focus filtered
-        // out, the focus goes to the anchor if it is selected, else to the first selected, and the
-        // selection starts from it (not from a window shown no more).
-        def show(keep: Boolean): Unit = {
-            // Made with the filter as it is now: a change of it pending is shown by this one
-            showLater = false
-            val selection = table.getSelectionModel
-            def windowOf(row: Int) = if (keep && row >= 0 && row < shown.length) Some(shown(row)) else None
-            val selected = table.getSelectedRows.toSeq.flatMap(windowOf).toSet
-            val lead = windowOf(selection.getLeadSelectionIndex)
-            val anchor = windowOf(selection.getAnchorSelectionIndex)
+        // The windows kept by the filter shown (as the table keeps the selection through it)
+        def filterChanged(): Unit = {
             // Read once (not for each window)
             val text = filter.getText
-            shown = windows.indices.filter(i => windowMatches(text, windows(i)))
-            showing = true
-            try {
-                // The selection, the lead and the anchor cleared (the rows are all changed)
-                model.fireTableDataChanged()
-                val rowOf = shown.zipWithIndex.toMap
-                selected.toSeq.flatMap(rowOf.get).sorted.foreach(row => selection.addSelectionInterval(row, row))
-                val leadRow = lead.flatMap(rowOf.get)
-                val anchorRow = anchor.flatMap(rowOf.get)
-                val focus = leadRow
-                    .orElse(anchorRow.filter(selection.isSelectedIndex))
-                    .orElse(Some(table.getSelectedRow).filter(_ >= 0))
-                val mark = if (leadRow.isDefined) anchorRow.orElse(focus) else focus
-                // The anchor first: a lead of -1 is kept only with an anchor of -1. The lead moved
-                // alone, as Ctrl with an arrow key moves it (that of JTable).
-                mark.foreach(selection.setAnchorSelectionIndex)
-                selection match {
-                    case s: DefaultListSelectionModel => focus.foreach(s.moveLeadSelectionIndex)
-                    case _ =>
-                }
-            }
-            finally {
-                showing = false
-            }
+            sorter.setRowFilter(new RowFilter[AbstractTableModel, Integer] {
+                def include(e: RowFilter.Entry[? <: AbstractTableModel, ? <: Integer]): Boolean =
+                    windowMatches(text, windows(e.getIdentifier))
+            })
             fitColumns()
-            // The list made again is scrolled to its top: the window with the focus scrolled back
-            // into view
-            val focused = selection.getLeadSelectionIndex
-            if (focused >= 0 && focused < shown.length)
-                table.scrollRectToVisible(table.getCellRect(focused, 0, true))
             updateChoice()
         }
 
+        // Other windows found: none selected
         def fill(found: Seq[Apps.OpenWindow], newIcons: Map[String, Option[BufferedImage]]): Unit = {
             newIcons.foreach { case (entry, image) =>
                 icons(entry) = image.map(i => new ScaledImageIcon(new ImageIcon(i), 16, 16))
             }
             windows = found.toIndexedSeq
-            show(keep = false)
+            model.fireTableDataChanged()
+            fitColumns()
+            updateChoice()
         }
 
         // The last listing started: an earlier one is dropped
@@ -281,22 +246,9 @@ object OpenWindowsDialog {
             t.start()
         }
 
-        // The list made again once the filter is changed (posted, once): a text replaced (e.g. a
-        // selection typed over) is removed, then inserted, and the windows selected would be dropped
-        // by the text between (none kept), not shown again after it. Made at once if still pending
-        // when a window is chosen (e.g. Enter queued before the post), nothing more if the list has
-        // been made since (e.g. the windows found meanwhile).
-        def showPending(): Unit = if (showLater) show(keep = true)
-        def filterChanged(): Unit =
-            if (!showLater) {
-                showLater = true
-                SwingUtilities.invokeLater(() => if (dialog.isDisplayable) showPending())
-            }
-
-        // The windows selected as the filter shows them now: those filtered out are not chosen
+        // The windows selected as the filter shows them: those filtered out are not chosen
         var res = Seq.empty[String]
         def choose(): Unit = {
-            showPending()
             val rows = table.getSelectedRows.toSeq
             if (rows.nonEmpty) {
                 res = rows.map(r => windowAt(r).entry).distinct
@@ -304,7 +256,7 @@ object OpenWindowsDialog {
             }
         }
 
-        table.getSelectionModel.addListSelectionListener(_ => if (!showing) updateChoice())
+        table.getSelectionModel.addListSelectionListener(_ => updateChoice())
         table.addMouseListener(new MouseAdapter {
             override def mouseClicked(e: MouseEvent): Unit =
                 if (e.getClickCount == 2 && SwingUtilities.isLeftMouseButton(e) && table.rowAtPoint(e.getPoint) >= 0) choose()
