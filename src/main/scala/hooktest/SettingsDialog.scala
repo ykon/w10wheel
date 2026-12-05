@@ -839,10 +839,13 @@ final class SettingsDialog(conv: String => String) {
         nav.setOpaque(false)
         nav.setFixedCellHeight(-1)
         nav.setCellRenderer(new DefaultListCellRenderer {
+            // Set again for each cell: the renderer sets its own border (of the focus) each time
+            private val cellBorder = new ScaledEmptyBorder(5, 8, 5, 16)
+
             override def getListCellRendererComponent(list: JList[?], value: Any, index: Int,
                                                       isSelected: Boolean, cellHasFocus: Boolean): Component = {
                 val c = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus)
-                setBorder(new ScaledEmptyBorder(5, 8, 5, 16))
+                setBorder(cellBorder)
                 c
             }
         })

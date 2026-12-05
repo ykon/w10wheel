@@ -12,6 +12,8 @@ import java.util.concurrent.{ CountDownLatch, TimeUnit }
 import javax.swing._
 import javax.swing.event.{ DocumentEvent, DocumentListener }
 
+import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
+
 // The message boxes (Swing, JOptionPane), in the language of W10Wheel.
 //
 // The thread: shown at once on the Swing thread. From the hook thread while its loop runs (e.g. an
@@ -139,13 +141,13 @@ object Dialog {
 
         val panel = new JPanel()
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS))
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12))
+        panel.setBorder(new ScaledEmptyBorder(12, 12, 12, 12))
         val promptLabel = new JLabel(prompt)
         Seq[JComponent](promptLabel, box, error).foreach(c => {
             c.setAlignmentX(Component.LEFT_ALIGNMENT)
             panel.add(c)
         })
-        panel.add(Box.createVerticalStrut(4))
+        panel.add(Box.createVerticalStrut(UIScale.scale(4)))
         val buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0))
         buttons.add(ok)
         buttons.add(cancel)
@@ -197,7 +199,7 @@ object Dialog {
             Seq[JComponent](heading, text, dontAsk).foreach(c => {
                 c.setAlignmentX(Component.LEFT_ALIGNMENT)
                 panel.add(c)
-                panel.add(Box.createVerticalStrut(8))
+                panel.add(Box.createVerticalStrut(UIScale.scale(8)))
             })
 
             val restart = new JButton(convLang("Restart as administrator"))
