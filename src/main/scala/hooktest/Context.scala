@@ -1769,15 +1769,14 @@ object Context {
 
     // The programs to add to a list chosen in a file dialog titled title, modal to owner (the
     // settings dialog): their full paths, none if canceled. The dialog of Windows (SystemFileChooser
-    // of FlatLaf, IFileOpenDialog): its filter shows only the programs, but a name typed as a
-    // pattern (e.g. "*") shows all the files, so the files chosen that are not programs are told and
-    // not added. A shortcut is taken for its target by the dialog, and by programOf if it is not
-    // (e.g. by the dialog of Swing, used if that of Windows cannot be).
+    // of FlatLaf, IFileOpenDialog): the programs shown first (and the shortcuts, as Windows shows
+    // them), all the files by the filter of all of them, so the files chosen that are not programs
+    // are told and not added. A shortcut is taken for its target by the dialog, and by programOf if
+    // it is not (e.g. by the dialog of Swing, used if that of Windows cannot be).
     private def askPrograms(title: String, owner: java.awt.Frame): Seq[String] = {
         val chooser = new SystemFileChooser()
         chooser.setDialogTitle(convLang(title))
         chooser.setMultiSelectionEnabled(true)
-        chooser.setAcceptAllFileFilterUsed(false)
         chooser.setFileFilter(new SystemFileChooser.FileNameExtensionFilter(convLang("Programs (*.exe)"), "exe"))
         val chosen =
             if (chooser.showOpenDialog(owner) == SystemFileChooser.APPROVE_OPTION) chooser.getSelectedFiles.toSeq
