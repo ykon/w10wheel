@@ -162,12 +162,12 @@ function Find-Iscc {
 }
 
 # The installer (dist\W10Wheel.iss), from the folder of the zip (the same files): required in CI,
-# skipped locally without Inno Setup (the zip is still made)
+# skipped locally without Inno Setup (the zip is still made). The one of a previous build deleted
+# first: not left with the new zip when it is not made.
+$setupPath = Join-Path $jpackageDir "$packageName-setup.exe"
+if (Test-Path $setupPath) { Remove-Item -Force $setupPath }
 $iscc = Find-Iscc
 if ($iscc) {
-    $setupName = "$packageName-setup.exe"
-    $setupPath = Join-Path $jpackageDir $setupName
-    if (Test-Path $setupPath) { Remove-Item -Force $setupPath }
     & $iscc /Q "/DAppVersion=$displayVersion" "/DSourceDir=$packageRoot" "/DOutputDir=$jpackageDir" (Join-Path $PSScriptRoot "W10Wheel.iss") | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "ISCC failed with exit code $LASTEXITCODE"
