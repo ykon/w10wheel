@@ -25,6 +25,7 @@ Extract it to any folder and run `W10Wheel.exe`. Keep `W10Wheel.exe` together wi
 ### SmartScreen
 `W10Wheel.exe` and `setup.exe` are not code-signed, so Windows SmartScreen may show "Windows protected your PC" when you run it for the first time.
 If you downloaded it from the Releases page above, click "More info" and then "Run anyway".
+In Microsoft Edge, the download of `setup.exe` may be blocked as "not commonly downloaded": click it in the downloads list, then the arrow next to "Delete", and choose "Keep anyway" (the zip is not blocked this way).
 ## Upgrading from 2.7
 - Exit the running W10Wheel first (tray menu > Exit).
 - Extract the new zip to a new folder instead of overwriting the old version (a single `W10Wheel.exe` that needed Java to be installed).
