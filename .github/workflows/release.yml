@@ -39,6 +39,17 @@ jobs:
           sbt --server test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # For the installer (dist/W10Wheel.iss): build-portable-zip.ps1 fails without it in CI
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue) { exit 0 }
+          # Where build-portable-zip.ps1 looks too (Find-Iscc)
+          if (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") { exit 0 }
+          if (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe") { exit 0 }
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed (exit code $LASTEXITCODE)" }
+
       - name: Build release portable zip
         id: build
         shell: pwsh
@@ -52,7 +63,7 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "zip=target/jpackage/W10Wheel-$ver-x64.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          "sha=target/jpackage/W10Wheel-$ver-x64.zip.sha256" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "setup=target/jpackage/W10Wheel-$ver-x64-setup.exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Create draft GitHub Release
         shell: pwsh
@@ -62,7 +73,7 @@ jobs:
           $tag = "${{ steps.build.outputs.tag }}"
           $ver = "${{ steps.build.outputs.ver }}"
           $zip = "${{ steps.build.outputs.zip }}"
-          $sha = "${{ steps.build.outputs.sha }}"
+          $setup = "${{ steps.build.outputs.setup }}"
 
           # Use hand-written notes (dist/release-notes/<tag>.md) when present
           $notesFile = "dist/release-notes/$tag.md"
@@ -74,12 +85,12 @@ jobs:
           $ErrorActionPreference = "Stop"
 
           if ($exists) {
-            gh release upload $tag $zip $sha --clobber
+            gh release upload $tag $zip $setup --clobber
             if ($LASTEXITCODE -ne 0) {
               throw "gh release upload failed with exit code $LASTEXITCODE"
             }
           } else {
-            $ghArgs = @("release", "create", $tag, $zip, $sha, "--draft", "--title", $ver) + $notesArgs
+            $ghArgs = @("release", "create", $tag, $zip, $setup, "--draft", "--title", $ver) + $notesArgs
             if ("${{ github.event_name }}" -eq "workflow_dispatch") {
               $ghArgs += @("--target", $env:GITHUB_SHA)
             }

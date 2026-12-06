@@ -143,10 +143,42 @@ if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 
 Compress-Archive -Path $packageRoot -DestinationPath $zipPath -CompressionLevel Optimal
 
-$hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$shaPath = "$zipPath.sha256"
-[System.IO.File]::WriteAllText($shaPath, "$hash  $zipName`n", [System.Text.UTF8Encoding]::new($false))
-
 $zipSize = (Get-Item $zipPath).Length
 Write-Output "Created portable zip: $zipPath ($zipSize bytes)"
-Write-Output "Created sha256 file:  $shaPath ($hash)"
+
+# ISCC.exe of Inno Setup 6: on the PATH, or where its installer puts it (for all users, or for the
+# user only, as winget may install it)
+function Find-Iscc {
+    $command = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $dirs = @(${env:ProgramFiles(x86)}, $env:ProgramFiles,
+        $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs' })) |
+        Where-Object { $_ }
+    foreach ($dir in $dirs) {
+        $iscc = Join-Path $dir 'Inno Setup 6\ISCC.exe'
+        if (Test-Path $iscc) { return $iscc }
+    }
+    $null
+}
+
+# The installer (dist\W10Wheel.iss), from the folder of the zip (the same files): required in CI,
+# skipped locally without Inno Setup (the zip is still made). The one of a previous build deleted
+# first: not left with the new zip when it is not made.
+$setupPath = Join-Path $jpackageDir "$packageName-setup.exe"
+if (Test-Path $setupPath) { Remove-Item -Force $setupPath }
+$iscc = Find-Iscc
+if ($iscc) {
+    & $iscc /Q "/DAppVersion=$displayVersion" "/DSourceDir=$packageRoot" "/DOutputDir=$jpackageDir" (Join-Path $PSScriptRoot "W10Wheel.iss") | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "ISCC failed with exit code $LASTEXITCODE"
+    }
+
+    $setupSize = (Get-Item $setupPath).Length
+    Write-Output "Created installer:    $setupPath ($setupSize bytes)"
+}
+elseif ($env:GITHUB_ACTIONS) {
+    throw "ISCC.exe (Inno Setup 6) not found"
+}
+else {
+    Write-Warning "ISCC.exe (Inno Setup 6) not found: the installer is not made"
+}

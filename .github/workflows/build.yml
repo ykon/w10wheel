@@ -32,6 +32,17 @@ jobs:
           sbt --server test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # For the installer (dist/W10Wheel.iss): build-portable-zip.ps1 fails without it in CI
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue) { exit 0 }
+          # Where build-portable-zip.ps1 looks too (Find-Iscc)
+          if (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") { exit 0 }
+          if (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe") { exit 0 }
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed (exit code $LASTEXITCODE)" }
+
       - name: Build portable zip
         shell: pwsh
         run: .\dist\build-portable-zip.ps1
@@ -42,4 +53,4 @@ jobs:
           name: W10Wheel-win-x64
           path: |
             target/jpackage/W10Wheel-*-x64.zip
-            target/jpackage/W10Wheel-*-x64.zip.sha256
+            target/jpackage/W10Wheel-*-x64-setup.exe
