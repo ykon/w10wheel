@@ -496,6 +496,7 @@ object Harness {
         Context.ForTests.setBoolean(DataID.notchSound, false)
         NotchSound.setKind(NotchSound.Kind.Ratchet)
         Context.ForTests.setNumber(DataID.notchSoundVolume, 50)
+        Context.ForTests.setNumber(DataID.dragThreshold, 0)
         Context.ForTests.setTrigger(trigger)
         Context.ForTests.setTargetVKCode(targetVK)
         // Nothing kept of the trigger before (changeTrigger), nor of the presses

@@ -336,6 +336,12 @@ object Context {
         // A wheel event has been sent since scroll mode started (Windows.sendInput): the press of
         // the drag trigger is a drag then, even if the cursor would not have moved
         @volatile var scrolled = false
+        // The move (pixels, each axis) that the press of a drag trigger must pass to be a drag: 0,
+        // any move. Within it, the scroll is held (no wheel event sent, see Windows.sendWheelRaw)
+        // until the move passes it (EventHandler.dragStart), so that its up resends the click as
+        // for no move.
+        @volatile var dragThreshold = 0 // default
+        @volatile var held = false
 
         private def setStartPoint(x: Int, y: Int): Unit = {
             sx = x;
@@ -350,6 +356,7 @@ object Context {
 
             mode = false
             releasedMode = false
+            held = false
 
             Windows.restoreCursor
         }
@@ -371,6 +378,7 @@ object Context {
 
                 byKeyboard = false
                 scrolled = false
+                held = firstTrigger.isDrag && dragThreshold > 0
                 mode = true
             }
         }
@@ -387,6 +395,7 @@ object Context {
 
                 byKeyboard = true
                 scrolled = false
+                held = false
                 mode = true
             }
         }
@@ -448,6 +457,11 @@ object Context {
 
     def isScrolled = Scroll.scrolled
     def setScrolled(): Unit = Scroll.scrolled = true
+    def getDragThreshold = Scroll.dragThreshold
+    // The scroll of a drag trigger held until its move passes dragThreshold (see Scroll.start), and
+    // let go (EventHandler.dragStart)
+    def isScrollHeld = Scroll.held
+    def releaseScrollHeld(): Unit = Scroll.held = false
 
     private object RealWheel {
         @volatile var mode = false // default
@@ -1475,6 +1489,7 @@ object Context {
         case DataID.firstMinThreshold => "First direction threshold"
         case DataID.switchingThreshold => "Switching threshold"
         case DataID.notchSoundVolume => "Notch sound volume"
+        case DataID.dragThreshold => "Drag threshold"
         case _ => id
     }
 
@@ -1599,6 +1614,9 @@ object Context {
         addTime(trigger, DataID.scrollLocktime, 150, 500,
                 () => isSingleTrigger || isDoubleTrigger || isKeyboardTrigger(),
                 "A trigger released within this time locks scroll mode")
+        // The drag triggers only (EventHandler.dragStart)
+        addNumberIf(trigger, DataID.dragThreshold, 0, 500, () => isDragTrigger,
+                    "A move of a Drag trigger up to this is not a drag: it does not scroll, and its release sends a click")
         // Neither trigger: nothing starts scroll mode
         trigger.addStatus(() =>
             if (isNoneTrigger && !isKeyboardTrigger()) Some((NoteKind.Warning, convLang("Scrolling is disabled")))
@@ -2392,6 +2410,7 @@ object Context {
         setNum(DataID.switchingThreshold, 10, 500)
 
         setNum(DataID.notchSoundVolume, 1, 100)
+        setNum(DataID.dragThreshold, 0, 500)
 
         // The scroll settings are read when scroll mode starts (Windows.initScroll): a scroll in
         // progress (Reload, switching properties) ends once they are set, so that the new ones
@@ -2409,7 +2428,7 @@ object Context {
               DataID.verticalThreshold, DataID.horizontalThreshold,
               DataID.wheelDelta, DataID.vWheelMove, DataID.hWheelMove,
               DataID.firstMinThreshold, DataID.switchingThreshold,
-              DataID.notchSoundVolume)
+              DataID.notchSoundVolume, DataID.dragThreshold)
     }
 
     private val BooleanNames: Array[String] = {
@@ -2438,6 +2457,7 @@ object Context {
             case DataID.firstMinThreshold => VHAdjuster.firstMinThreshold = n
             case DataID.switchingThreshold => VHAdjuster.switchingThreshold = n
             case DataID.notchSoundVolume => NotchSound.setVolume(n)
+            case DataID.dragThreshold => Scroll.dragThreshold = n
         }
     }
 
@@ -2452,6 +2472,7 @@ object Context {
         case DataID.firstMinThreshold => VHAdjuster.firstMinThreshold
         case DataID.switchingThreshold => VHAdjuster.switchingThreshold
         case DataID.notchSoundVolume => NotchSound.getVolume
+        case DataID.dragThreshold => Scroll.dragThreshold
     }
 
     private def setBooleanOfName(name: String, b: Boolean) = {

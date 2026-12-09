@@ -12,6 +12,7 @@ object DataID {
     val firstMinThreshold = "firstMinThreshold"
     val switchingThreshold = "switchingThreshold"
     val notchSoundVolume = "notchSoundVolume"
+    val dragThreshold = "dragThreshold"
         
     // Boolean
     val realWheelMode = "realWheelMode"

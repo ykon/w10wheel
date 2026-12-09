@@ -445,6 +445,135 @@ class MouseSuite extends munit.FunSuite {
         assert(isClick(sentInputs(2), Right))
     }
 
+    private def wheelsOf(inputs: List[INPUT]): Int =
+        inputs.count(i => (i.input.mi.dwFlags.intValue & win32ex.User32Ex.MOUSEEVENTF_WHEEL) != 0)
+
+    test("the drag trigger: a move within dragThreshold is not a drag, nothing scrolled") {
+        // The moves added up by axis (x: 2 + 3, y: 1) are within it: the scroll is held (the move
+        // of RawInput dropped), the up ends the scroll and the click is resent
+        reset(DataID.MiddleDrag, DataID.None)
+        Context.ForTests.setDraggedLock(true)
+        Context.ForTests.setNumber(DataID.dragThreshold, 5)
+        assertEquals(down(Middle, 10, 10, 100), Suppress)
+        scrolling()
+        assertEquals(move(12, 10, 110), Suppress)
+        Windows.sendWheelRaw(0, 30)
+        assertEquals(move(13, 11, 120), Suppress)
+        Windows.sendWheelRaw(0, 30)
+        assertEquals(up(Middle, 10, 10, 200), Suppress)
+        notScrolling()
+        val clicked = sentInputs(2)
+        assertEquals(wheelsOf(clicked), 0)
+        assert(isClick(clicked, Middle))
+
+        // A move back and forth adds up too (x: 3 + 3 = 6): past it, a drag, it scrolls from then,
+        // released (draggedLock) with no click
+        assertEquals(down(Middle, 10, 10, 300), Suppress)
+        assertEquals(move(13, 10, 310), Suppress)
+        Windows.sendWheelRaw(0, 30)
+        assertEquals(move(7, 10, 320), Suppress)
+        Windows.sendWheelRaw(0, 30)
+        assertEquals(up(Middle, 10, 10, 400), Suppress)
+        scrolling()
+        assertEquals(down(Middle, 10, 10, 500), Suppress)
+        notScrolling()
+        assertEquals(up(Middle, 10, 10, 550), Suppress)
+        val sent = takeSent(Int.MaxValue, 200)
+        assert(wheelsOf(sent) > 0)
+        assertEquals(buttonsOf(sent), Nil)
+    }
+
+    // A press of the drag trigger at (x, y) with the moves of the hook (points) and of RawInput
+    // (x, y) (draggedLock on): whether it was a drag (released, ended by the next down with no
+    // click) or a click (the scroll ended, the click resent)
+    private def isDragOf(x: Int, y: Int, hook: List[(Int, Int)], raw: List[(Int, Int)], time: Int): Boolean = {
+        assertEquals(down(Right, x, y, time), Suppress)
+        for ((hx, hy) <- hook) assertEquals(move(hx, hy, time + 10), Suppress)
+        for ((rx, ry) <- raw) Windows.sendWheelRaw(rx, ry)
+        assertEquals(up(Right, x, y, time + 100), Suppress)
+        val dragged = isScrolling
+        if (dragged) {
+            assertEquals(down(Right, x, y, time + 200), Suppress)
+            assertEquals(up(Right, x, y, time + 250), Suppress)
+            assertEquals(buttonsOf(takeSent(Int.MaxValue, 200)), Nil)
+        }
+        else
+            assert(isClick(sentInputs(2), Right))
+        notScrolling()
+        dragged
+    }
+
+    test("dragThreshold: a move toward the edge the cursor is at is not added up, a click") {
+        reset(DataID.RightDrag, DataID.None)
+        Context.ForTests.setDraggedLock(true)
+        Context.ForTests.setNumber(DataID.dragThreshold, 5)
+        // At the top edge: a move up (the hook's point stays there, RawInput's dropped) is a click
+        assert(!isDragOf(500, 0, List((500, 0)), List((0, -30)), 1000))
+        // Along it or away from it, a drag
+        assert(isDragOf(500, 0, List((506, 0)), Nil, 2000))
+        assert(isDragOf(500, 0, List((500, 6)), Nil, 3000))
+        // 3 px below it: a move up stopped at it is 3 px (twice: 6, a drag)
+        assert(!isDragOf(500, 3, List((500, 0)), Nil, 4000))
+        assert(isDragOf(500, 3, List((500, 0), (500, 0)), Nil, 5000))
+    }
+
+    test("dragThreshold holds only the drag triggers' scroll") {
+        // The single trigger scrolls at once, its moves seen by the hook or not
+        reset(DataID.Middle, DataID.None)
+        Context.ForTests.setNumber(DataID.dragThreshold, 5)
+        assertEquals(down(Middle, 10, 10, 100), Suppress)
+        scrolling()
+        Windows.sendWheelRaw(0, 30)
+        assertEquals(up(Middle, 10, 10, 1000), Suppress)
+        notScrolling()
+        assert(wheelsOf(takeSent(Int.MaxValue, 200)) > 0)
+    }
+
+    test("a drag that only scrolled changes the cursor at its first move, also once released") {
+        // dragThreshold 0, at the top edge: a move up scrolls with no move of the hook, released
+        // (draggedLock), then a move down changes the cursor (once: the three system cursors)
+        reset(DataID.RightDrag, DataID.None)
+        Context.ForTests.setDraggedLock(true)
+        Context.ForTests.setBoolean(DataID.cursorChange, true)
+        Context.ForTests.setBoolean(DataID.vhAdjusterMode, false)
+        assertEquals(down(Right, 500, 0, 100), Suppress)
+        assertEquals(move(500, 0, 110), Suppress)
+        Windows.sendWheelRaw(0, -30)
+        assertEquals(up(Right, 500, 0, 200), Suppress)
+        scrolling()
+        val changes = cursorSets.get
+        assertEquals(move(500, 5, 300), Suppress)
+        assertEquals(cursorSets.get, changes + 3)
+        assertEquals(move(500, 9, 310), Suppress)
+        assertEquals(cursorSets.get, changes + 3)
+        assertEquals(down(Right, 500, 0, 400), Suppress)
+        notScrolling()
+        assertEquals(up(Right, 500, 0, 450), Suppress)
+        assertEquals(buttonsOf(takeSent(Int.MaxValue, 200)), Nil)
+    }
+
+    test("a click of the drag trigger leaves nothing to the keyboard trigger's scroll") {
+        // Clicked (no move, and a move within dragThreshold), then the keyboard trigger's scroll:
+        // its moves are not taken as the drag of the click (the cursor is not changed again)
+        for ((threshold, (x, y)) <- List((0, (10, 10)), (5, (12, 10)))) {
+            reset(DataID.RightDrag, DataID.VK_LMENU)
+            Context.ForTests.setBoolean(DataID.cursorChange, true)
+            Context.ForTests.setNumber(DataID.dragThreshold, threshold)
+            assertEquals(down(Right, 10, 10, 100), Suppress)
+            assertEquals(move(x, y, 110), Suppress)
+            assertEquals(up(Right, 10, 10, 200), Suppress)
+            assert(isClick(sentInputs(2), Right))
+            assertEquals(keyDown(VK_LMENU, 300), Suppress)
+            scrolling()
+            val changes = cursorSets.get
+            assertEquals(move(14, 10, 310), Suppress)
+            assertEquals(move(40, 40, 320), Suppress)
+            assertEquals(cursorSets.get, changes)
+            assertEquals(keyUp(VK_LMENU, 1000), Suppress)
+            notScrolling()
+        }
+    }
+
     test("the Left trigger passes the right button alone") {
         reset(DataID.Left, DataID.None)
         assertEquals(down(Right, 10, 10, 100), Pass)
