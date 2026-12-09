@@ -529,23 +529,26 @@ class MouseSuite extends munit.FunSuite {
         assert(wheelsOf(takeSent(Int.MaxValue, 200)) > 0)
     }
 
-    test("a drag by the scroll alone, locked, changes the cursor at its first move") {
-        // At the top edge, a move up scrolls (RawInput) with no move seen by the hook: dragged,
-        // locked (draggedLock); the next move into the screen changes the cursor as before
+    test("a drag that only scrolled changes the cursor at its first move, also once released") {
+        // dragThreshold 0, at the top edge: a move up scrolls with no move of the hook, released
+        // (draggedLock), then a move down changes the cursor (once: the three system cursors)
         reset(DataID.RightDrag, DataID.None)
         Context.ForTests.setDraggedLock(true)
         Context.ForTests.setBoolean(DataID.cursorChange, true)
         Context.ForTests.setBoolean(DataID.vhAdjusterMode, false)
         assertEquals(down(Right, 500, 0, 100), Suppress)
+        assertEquals(move(500, 0, 110), Suppress)
         Windows.sendWheelRaw(0, -30)
         assertEquals(up(Right, 500, 0, 200), Suppress)
         scrolling()
         val changes = cursorSets.get
-        assertEquals(move(500, 10, 300), Suppress)
-        assert(cursorSets.get > changes, "the cursor changed")
-        assertEquals(down(Right, 500, 10, 400), Suppress)
+        assertEquals(move(500, 5, 300), Suppress)
+        assertEquals(cursorSets.get, changes + 3)
+        assertEquals(move(500, 9, 310), Suppress)
+        assertEquals(cursorSets.get, changes + 3)
+        assertEquals(down(Right, 500, 0, 400), Suppress)
         notScrolling()
-        assertEquals(up(Right, 500, 10, 450), Suppress)
+        assertEquals(up(Right, 500, 0, 450), Suppress)
         assertEquals(buttonsOf(takeSent(Int.MaxValue, 200)), Nil)
     }
 
