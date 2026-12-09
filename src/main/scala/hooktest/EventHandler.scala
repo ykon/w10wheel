@@ -903,9 +903,10 @@ object EventHandler {
 
     def move(info: HookInfo): LRESULT = {
         if (ctx.isScrollMode) {
-            // Only for the drag trigger's own scroll: one of another trigger (e.g. the keyboard
-            // trigger's, its scroll ended otherwise) is not its drag
-            if (ctx.isPressedMouseScrollMode)
+            // Only for the drag trigger's own scroll, pressed or locked after it (draggedLock: a
+            // drag by the scroll alone changes the cursor at its first move): the keyboard
+            // trigger's is not its drag
+            if (!ctx.isKeyboardScrollMode)
                 drag(info)
             //Windows.sendWheel(info.pt)
             //Windows.sendWheel(info.pt.x, info.pt.y)
