@@ -1138,8 +1138,9 @@ object Windows {
         // x and y are relative moves (they were compared with the start point, so e.g. a vertical
         // move was dropped when the scroll started at the left edge). WM_INPUT already queued is
         // still handled after scroll mode has ended (RawInput unregistered). The start point is read
-        // after checking scroll mode (see above).
-        if (ctx.isScrollMode && (x != 0 || y != 0)) {
+        // after checking scroll mode (see above). Dropped while the scroll of a drag trigger is
+        // held (its move within dragThreshold, see EventHandler.dragStart).
+        if (ctx.isScrollMode && !ctx.isScrollHeld && (x != 0 || y != 0)) {
             val (sx, sy) = scrollStartPoint
             val (dx, dy) = swapIf(x, y)
             sendWheelIf(new POINT(sx, sy), dx, dy)

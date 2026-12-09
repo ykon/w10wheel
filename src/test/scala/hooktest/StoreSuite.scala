@@ -208,6 +208,26 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(status, None)
     }
 
+    test("dragThreshold is loaded in 0 - 500, else it is its default 0") {
+        loadEmpty()
+        assertEquals(Context.ForTests.defaultSetting(DataID.dragThreshold), Some("0"))
+        def load(lines: String*): Int = {
+            Files.writeString(propertiesPath, lines.mkString("", "\r\n", "\r\n"))
+            assert(Context.ForTests.reloadProperties())
+            Context.getDragThreshold
+        }
+        assertEquals(load("dragThreshold=500"), 500)
+        assertEquals(load("dragThreshold=501"), 0)
+        assertEquals(load("dragThreshold=7"), 7)
+        assertEquals(load("dragThreshold=-1"), 0)
+        assertEquals(load("dragThreshold=7"), 7)
+        assertEquals(load("dragThreshold=x"), 0)
+        // Missing (the properties of 2.16.0 and before)
+        assertEquals(load("dragThreshold=7"), 7)
+        assertEquals(load("cursorChange=true"), 0)
+        Context.ForTests.setNumber(DataID.dragThreshold, 0)
+    }
+
     test("the defaults are those of a start, not the settings of a test") {
         // Reset to defaults sets them back (resetSettings): kept before the tests changed any
         // setting

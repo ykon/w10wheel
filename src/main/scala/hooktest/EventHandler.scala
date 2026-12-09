@@ -17,6 +17,19 @@ object EventHandler {
     private var secondTriggerUp = false
     private var dragged = false
 
+    // The press of the drag trigger that has not been a drag yet (dragStart): its moves are added
+    // up (dragMoveX, dragMoveY: see dragStart). Reset when it is a drag, or its scroll has ended.
+    private def dragDefault(info: HookInfo): Unit = {}
+    private var drag: HookInfo => Unit = dragDefault
+    private var dragMoveX = 0
+    private var dragMoveY = 0
+
+    private def resetDrag(): Unit = {
+        drag = dragDefault
+        dragMoveX = 0
+        dragMoveY = 0
+    }
+
     // The down of the single or drag trigger that started scroll mode (and was suppressed). Reset
     // by its up, or by the next down of its button (the up was missed, see checkSameLastEvent). An
     // up of another button (e.g. the trigger was changed by Reload while pressed), or without it,
@@ -54,6 +67,7 @@ object EventHandler {
         lastEvent = NonEvent(null)
         secondTriggerUp = false
         dragged = false
+        resetDrag()
         triggerStarted = NonEvent(null)
         java.util.Arrays.fill(canceledDowns, false)
         java.util.Arrays.fill(resentDowns, false)
@@ -437,6 +451,7 @@ object EventHandler {
         passNotStartedScroll(me).orElse {
             triggerStarted = me
 
+            resetDrag()
             drag = dragStart
             dragged = false
 
@@ -481,6 +496,7 @@ object EventHandler {
         debug("exit scroll mode (Drag)", me)
         val dragged = isDragged
         ctx.exitScrollMode
+        resetDrag()
 
         if (!dragged) {
             debug("resend click", me)
@@ -850,32 +866,47 @@ object EventHandler {
         procUp(procUpS, xu)
     }
 
-    private def dragDefault(info: HookInfo): Unit = {}
-    private var drag: HookInfo => Unit = dragDefault
-
     // The press of the drag trigger is a drag (its click is not resent at the up) if the cursor
     // would have moved from the start point (scroll mode suppresses the moves), or if it has
     // scrolled (Context.isScrolled: the scroll uses RawInput, a slight move with enhanced pointer
     // precision can scroll without moving the cursor, and so can a move toward the edge of the
     // screen from it). Not for a move of other software (injected), nor for one that neither moved
     // the cursor nor scrolled: the click is resent then, the scroll and the click never both.
+    // With dragThreshold (more than 0), the moves of the cursor are added up by axis (the
+    // distances of each from the start point: the cursor stays there), and it is a drag once one
+    // of them is more than it (e.g. the slight drift of a pointing stick is not). Until then the
+    // scroll is held (Context.isScrollHeld: nothing scrolled, the moves within it are dropped), so
+    // it has not scrolled. A move toward an edge the cursor is at is not seen by the hook (its
+    // point stops there): not added up, it is a click (a press at an edge is meant to click, e.g.
+    // the taskbar).
     private def isDragged: Boolean =
         dragged || ctx.isScrolled
 
+    // The distances (by axis) of the moves of the drag trigger added up: a drag once one is more
+    // than dragThreshold
     private def dragStart(info: HookInfo): Unit = {
         val (sx, sy) = ctx.getScrollStartPoint
         if (!Windows.isInjectedEvent(Move(info)) && (info.pt.x != sx || info.pt.y != sy)) {
-            if (ctx.isCursorChange && !ctx.isVhAdjusterMode)
-                Windows.changeCursorV
+            dragMoveX += math.abs(info.pt.x - sx)
+            dragMoveY += math.abs(info.pt.y - sy)
+            val threshold = ctx.getDragThreshold
+            if (dragMoveX > threshold || dragMoveY > threshold) {
+                ctx.releaseScrollHeld()
+                if (ctx.isCursorChange && !ctx.isVhAdjusterMode)
+                    Windows.changeCursorV
 
-            drag = dragDefault
-            dragged = true
+                drag = dragDefault
+                dragged = true
+            }
         }
     }
 
     def move(info: HookInfo): LRESULT = {
         if (ctx.isScrollMode) {
-            drag(info)
+            // Only for the drag trigger's own scroll: one of another trigger (e.g. the keyboard
+            // trigger's, its scroll ended otherwise) is not its drag
+            if (ctx.isPressedMouseScrollMode)
+                drag(info)
             //Windows.sendWheel(info.pt)
             //Windows.sendWheel(info.pt.x, info.pt.y)
             suppress.get
@@ -935,7 +966,7 @@ object EventHandler {
             }
 
             triggerStarted = NonEvent(null)
-            drag = dragDefault
+            resetDrag()
             dragged = false
             secondTriggerUp = false
 
