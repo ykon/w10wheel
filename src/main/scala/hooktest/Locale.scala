@@ -42,6 +42,9 @@ private object LocaleData {
         "Do not ask again" -> "次回から表示しない",
         "Ask to restart as administrator at startup" -> "起動時に管理者として再起動するか確認する",
         "Asked when W10Wheel is not running as administrator" -> "W10Wheel が管理者として実行されていない場合に確認します",
+        "Install the hooks again after a resume or an unlock" -> "スリープ復帰とロック解除の後にフックを登録し直す",
+        "W10Wheel gets the mouse input first again, before other software that installs its hook again then (e.g. X-Mouse Button Control)\nUnchecked: the software started after W10Wheel stays first (e.g. PowerToys Grab and Move)" ->
+            "復帰時にフックを登録し直す他のソフト (X-Mouse Button Control など) より先に、W10Wheel がマウスの入力を受け取ります\nチェックを外すと、W10Wheel より後に起動したソフトが先のままになります (PowerToys のつかんで移動など)",
 
         "Auto start" -> "自動起動",
         "Registered for another W10Wheel.exe" -> "別の W10Wheel.exe で登録済み",
@@ -176,6 +179,8 @@ private object LocaleData {
         "The trigger pressed with Shift, Ctrl or Alt sends a middle click (Middle, X1, X2 only)" ->
             "Shift、Ctrl、Alt キーを押しながらトリガーを押すと中クリックを送ります (Middle、X1、X2 のみ)",
         "After a drag with a Drag trigger, scroll mode stays locked" -> "Drag のトリガーでドラッグした後、スクロールモードに固定します",
+        "A Drag trigger pressed with a key checked is not a trigger: the button works as it is (e.g. Alt + right drag of another tool)" ->
+            "チェックしたキーを押しながら Drag のトリガーを押すと、トリガーにせずボタンをそのまま使います (他のツールの Alt + 右ドラッグなど)",
         "The key that starts scroll mode\nThe keys sent by other software (autofill, macros, key remapping tools) are not triggers" ->
             "スクロールモードを始めるキーです\n他のソフトが送ったキー (自動入力、マクロ、キー割り当てツールなど) はトリガーになりません",
         "How long the LR, Left and Right triggers wait for the other button" ->
@@ -224,6 +229,7 @@ private object LocaleData {
         "X2" -> "X2 (拡張2)",
         "Send MiddleClick" -> "中クリック送信",
         "Dragged Lock" -> "ドラッグ後固定",
+        "Not with" -> "無効にするキー",
 
         "Keyboard" -> "キーボード",
         "VK_CONVERT (Henkan)" -> "VK_CONVERT (変換)",

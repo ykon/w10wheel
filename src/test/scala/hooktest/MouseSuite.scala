@@ -667,6 +667,101 @@ class MouseSuite extends munit.FunSuite {
         assert(noneSent(50))
     }
 
+    // The virtual keys of the modifiers as GetAsyncKeyState is asked (Shift, Ctrl, Alt; Win by side)
+    private val VK_SHIFT = 0x10
+    private val VK_CONTROL = 0x11
+    private val VK_MENU = 0x12
+    private val VK_LWIN = 0x5B
+    private val VK_RWIN = 0x5C
+
+    test("a drag trigger pressed with a modifier key chosen passes its down and up") {
+        for ((id, vk) <- List((DataID.ignoreDragWithShift, VK_SHIFT), (DataID.ignoreDragWithCtrl, VK_CONTROL),
+                              (DataID.ignoreDragWithAlt, VK_MENU), (DataID.ignoreDragWithWin, VK_LWIN),
+                              (DataID.ignoreDragWithWin, VK_RWIN))) {
+            reset(DataID.RightDrag, DataID.None)
+            Context.ForTests.setBoolean(id, true)
+            setKeyDown(vk, true)
+            assertEquals(down(Right, 10, 10, 100), Pass)
+            notScrolling()
+            assertEquals(move(40, 40, 120), Pass)
+            assertEquals(up(Right, 40, 40, 150), Pass)
+            assert(noneSent(50))
+
+            // Without the key: the trigger
+            setKeyDown(vk, false)
+            assertEquals(down(Right, 10, 10, 200), Suppress)
+            scrolling()
+            assertEquals(up(Right, 10, 10, 250), Suppress)
+            notScrolling()
+            assert(isClick(sentInputs(2), Right))
+        }
+    }
+
+    test("a modifier key not chosen keeps the drag trigger") {
+        // Alt chosen: Ctrl + drag still scrolls (e.g. to zoom); none chosen (the default): Alt too
+        for (chosen <- List(true, false)) {
+            reset(DataID.RightDrag, DataID.None)
+            Context.ForTests.setBoolean(DataID.ignoreDragWithAlt, chosen)
+            setKeyDown(if (chosen) VK_CONTROL else VK_MENU, true)
+            assertEquals(down(Right, 10, 10, 100), Suppress)
+            scrolling()
+            assertEquals(move(12, 10, 120), Suppress)
+            assertEquals(up(Right, 12, 10, 200), Suppress)
+            notScrolling()
+            assert(noneSent(50))
+        }
+    }
+
+    test("the modifier keys are taken at the down of the drag trigger only") {
+        // Released before the up: the press passed, its up passes too
+        reset(DataID.LeftDrag, DataID.None)
+        Context.ForTests.setBoolean(DataID.ignoreDragWithShift, true)
+        setKeyDown(VK_SHIFT, true)
+        assertEquals(down(Left, 10, 10, 100), Pass)
+        setKeyDown(VK_SHIFT, false)
+        assertEquals(up(Left, 10, 10, 150), Pass)
+        assert(noneSent(50))
+
+        // Pressed after the down: the scroll goes on, and the click is resent at the up
+        assertEquals(down(Left, 10, 10, 200), Suppress)
+        scrolling()
+        setKeyDown(VK_SHIFT, true)
+        assertEquals(up(Left, 10, 10, 250), Suppress)
+        notScrolling()
+        assert(isClick(sentInputs(2), Left))
+    }
+
+    test("a drag trigger pressed with a modifier key chosen still ends a locked scroll") {
+        // As any down: the released scroll (draggedLock) ends, the down and its up suppressed
+        reset(DataID.MiddleDrag, DataID.None)
+        Context.ForTests.setDraggedLock(true)
+        Context.ForTests.setBoolean(DataID.ignoreDragWithAlt, true)
+        assertEquals(down(Middle, 10, 10, 100), Suppress)
+        assertEquals(move(12, 10, 110), Suppress)
+        assertEquals(up(Middle, 12, 10, 200), Suppress)
+        scrolling()
+        setKeyDown(VK_MENU, true)
+        assertEquals(down(Middle, 12, 10, 300), Suppress)
+        notScrolling()
+        assertEquals(up(Middle, 12, 10, 350), Suppress)
+        assert(noneSent(50))
+
+        // The next press with Alt passes
+        assertEquals(down(Middle, 12, 10, 400), Pass)
+        notScrolling()
+        assertEquals(up(Middle, 12, 10, 450), Pass)
+    }
+
+    test("the modifier keys chosen do not change the single triggers") {
+        reset(DataID.Middle, DataID.None)
+        Context.ForTests.setBoolean(DataID.ignoreDragWithAlt, true)
+        setKeyDown(VK_MENU, true)
+        assertEquals(down(Middle, 10, 10, 100), Suppress)
+        scrolling()
+        assertEquals(up(Middle, 10, 10, 1000), Suppress)
+        notScrolling()
+    }
+
     test("another button's down ends the LR wait: the waiting down is resent, and the up for it") {
         // As the Rust version: the waiting down is resent at once (not after the timeout, nor after
         // the other button's whole click), and its up is resent for it

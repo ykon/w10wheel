@@ -32,6 +32,18 @@ object Context {
     @volatile private var pollTimeout = 200 // default
     @volatile private var processPriority: Windows.Priority = Windows.Priority.AboveNormal //default
     @volatile private var sendMiddleClick = false // default
+    // The modifier keys that, pressed with a drag trigger, keep it from being one (e.g. Alt with
+    // RightDrag for a window tool's Alt + right drag): Shift, Ctrl, Alt, Win
+    // (EventHandler.passModifierKeys)
+    @volatile private var ignoreDragWithShift = false // default
+    @volatile private var ignoreDragWithCtrl = false // default
+    @volatile private var ignoreDragWithAlt = false // default
+    @volatile private var ignoreDragWithWin = false // default
+    // Whether the hooks are installed again after a resume or an unlock (SessionEvents), first in
+    // the chain again: ahead of the mouse software that installs its hook again then (e.g. X-Mouse
+    // Button Control). Off, the software installed after W10Wheel keeps the input first (e.g.
+    // PowerToys Grab and Move, which needs its Alt + right drag).
+    @volatile private var reinstallHooksAfterResume = true // default
 
     @volatile private var keyboardHook = false // default
     @volatile private var targetVKCode = Keyboard.getVKCode(DataID.VK_NONCONVERT) // default
@@ -211,6 +223,13 @@ object Context {
     def isNoneTriggerKey = targetVKCode == 0
 
     def isSendMiddleClick = sendMiddleClick
+
+    def isIgnoreDragWithShift = ignoreDragWithShift
+    def isIgnoreDragWithCtrl = ignoreDragWithCtrl
+    def isIgnoreDragWithAlt = ignoreDragWithAlt
+    def isIgnoreDragWithWin = ignoreDragWithWin
+
+    def isReinstallHooksAfterResume = reinstallHooksAfterResume
     
     def getUILanguage = uiLanguage
     
@@ -1567,6 +1586,9 @@ object Context {
         }
         addBool(general, "Ask to restart as administrator at startup", DataID.adminCheck,
                 "Asked when W10Wheel is not running as administrator")
+        // SessionEvents.scheduleReinstall
+        addBool(general, "Install the hooks again after a resume or an unlock", DataID.reinstallHooks,
+                "W10Wheel gets the mouse input first again, before other software that installs its hook again then (e.g. X-Mouse Button Control)\nUnchecked: the software started after W10Wheel stays first (e.g. PowerToys Grab and Move)")
         // The auto start: registered and unregistered as administrator only (the task runs with the
         // highest privileges)
         general.addGap()
@@ -1595,6 +1617,15 @@ object Context {
                          enabled = Some(() => isDragTrigger), indent = true,
                          tip = Some("After a drag with a Drag trigger, scroll mode stays locked"),
                          key = Some(DataID.draggedLock))
+        // The drag triggers only (EventHandler.passModifierKeys)
+        def modifierCheck(text: String, id: String) = (text, getBool(id), setBool(id))
+        trigger.addChecks("Not with",
+                          Seq(modifierCheck("Shift", DataID.ignoreDragWithShift), modifierCheck("Ctrl", DataID.ignoreDragWithCtrl),
+                              modifierCheck("Alt", DataID.ignoreDragWithAlt), modifierCheck("Win", DataID.ignoreDragWithWin)),
+                          enabled = Some(() => isDragTrigger), indent = true,
+                          tip = Some("A Drag trigger pressed with a key checked is not a trigger: the button works as it is (e.g. Alt + right drag of another tool)"),
+                          key = Some(Seq(DataID.ignoreDragWithShift, DataID.ignoreDragWithCtrl,
+                                         DataID.ignoreDragWithAlt, DataID.ignoreDragWithWin).mkString(", ")))
         trigger.addCheckComboBox("Keyboard", isKeyboardTrigger, b => onHook {
                                      // Without a key (None, from old properties: not in the list), the
                                      // default key: Keyboard checked would do nothing
@@ -2439,7 +2470,10 @@ object Context {
               DataID.draggedLock, DataID.swapScroll,
               DataID.sendMiddleClick, DataID.keyboardHook,
               DataID.vhAdjusterMode, DataID.firstPreferVertical,
-              DataID.adminCheck, DataID.notchSound
+              DataID.adminCheck, DataID.notchSound,
+              DataID.ignoreDragWithShift, DataID.ignoreDragWithCtrl,
+              DataID.ignoreDragWithAlt, DataID.ignoreDragWithWin,
+              DataID.reinstallHooks
         )
     }
 
@@ -2494,6 +2528,11 @@ object Context {
             case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical = b
             case DataID.adminCheck => adminCheck = b
             case DataID.notchSound => NotchSound.setEnabled(b)
+            case DataID.ignoreDragWithShift => ignoreDragWithShift = b
+            case DataID.ignoreDragWithCtrl => ignoreDragWithCtrl = b
+            case DataID.ignoreDragWithAlt => ignoreDragWithAlt = b
+            case DataID.ignoreDragWithWin => ignoreDragWithWin = b
+            case DataID.reinstallHooks => reinstallHooksAfterResume = b
             case DataID.pause => Pause.mode = b
         }
     }
@@ -2515,6 +2554,11 @@ object Context {
         case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical
         case DataID.adminCheck => adminCheck
         case DataID.notchSound => NotchSound.isEnabled
+        case DataID.ignoreDragWithShift => ignoreDragWithShift
+        case DataID.ignoreDragWithCtrl => ignoreDragWithCtrl
+        case DataID.ignoreDragWithAlt => ignoreDragWithAlt
+        case DataID.ignoreDragWithWin => ignoreDragWithWin
+        case DataID.reinstallHooks => reinstallHooksAfterResume
         case DataID.pause => Pause.mode
     }
 

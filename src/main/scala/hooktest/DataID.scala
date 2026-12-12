@@ -32,6 +32,11 @@ object DataID {
     val pause = "pause"
     val adminCheck = "adminCheck"
     val notchSound = "notchSound"
+    val ignoreDragWithShift = "ignoreDragWithShift"
+    val ignoreDragWithCtrl = "ignoreDragWithCtrl"
+    val ignoreDragWithAlt = "ignoreDragWithAlt"
+    val ignoreDragWithWin = "ignoreDragWithWin"
+    val reinstallHooks = "reinstallHooks"
     
     // String
     val firstTrigger = "firstTrigger"

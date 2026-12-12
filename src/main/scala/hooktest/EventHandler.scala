@@ -259,6 +259,25 @@ object EventHandler {
             None
     }
 
+    // The drag trigger pressed with one of the modifier keys chosen (ignoreDragWithShift...): as on an
+    // excluded window, its down passes, and its up as the up of a down that did not start scroll
+    // mode (passNotStartedTrigger), so that the press works as it does without W10Wheel (e.g. Alt +
+    // right drag of a window tool). Only the keys down at the down: a key pressed or released after
+    // it does not change the press.
+    private def passModifierKeys(down: MouseEvent): Option[LRESULT] = {
+        val pressed =
+            (ctx.isIgnoreDragWithShift && Windows.getShiftState) ||
+            (ctx.isIgnoreDragWithCtrl && Windows.getCtrlState) ||
+            (ctx.isIgnoreDragWithAlt && Windows.getAltState) ||
+            (ctx.isIgnoreDragWithWin && Windows.getWinState)
+        if (pressed) {
+            debug("pass (modifier key)", down)
+            callNextHook
+        }
+        else
+            None
+    }
+
     private def passSingleEvent(me: MouseEvent): Option[LRESULT] = {
         if (me.isSingle) {
             debug("pass single event", me)
@@ -656,6 +675,8 @@ object EventHandler {
             checkExitScrollDown,
             passNotDragTrigger,
             checkExitOtherScroll,
+            // Before passExcludedWindow, which it passes as: no window looked up with a modifier key
+            passModifierKeys,
             passExcludedWindow,
             startScrollDrag
         )

@@ -228,6 +228,33 @@ class StoreSuite extends munit.FunSuite {
         Context.ForTests.setNumber(DataID.dragThreshold, 0)
     }
 
+    test("the modifier keys of the drag triggers and reinstallHooks are loaded, else their defaults") {
+        loadEmpty()
+        val modifiers = List(
+            DataID.ignoreDragWithShift -> (() => Context.isIgnoreDragWithShift),
+            DataID.ignoreDragWithCtrl -> (() => Context.isIgnoreDragWithCtrl),
+            DataID.ignoreDragWithAlt -> (() => Context.isIgnoreDragWithAlt),
+            DataID.ignoreDragWithWin -> (() => Context.isIgnoreDragWithWin))
+        for ((id, _) <- modifiers)
+            assertEquals(Context.ForTests.defaultSetting(id), Some("false"))
+        assertEquals(Context.ForTests.defaultSetting(DataID.reinstallHooks), Some("true"))
+        def load(lines: String*): Unit = {
+            Files.writeString(propertiesPath, lines.mkString("", "\r\n", "\r\n"))
+            assert(Context.ForTests.reloadProperties())
+        }
+        for ((id, isSet) <- modifiers) {
+            load(s"$id=true")
+            assert(isSet())
+            // Missing (the properties of 2.17.0 and before)
+            load("cursorChange=true")
+            assert(!isSet())
+        }
+        load("reinstallHooks=false")
+        assert(!Context.isReinstallHooksAfterResume)
+        load("cursorChange=true")
+        assert(Context.isReinstallHooksAfterResume)
+    }
+
     test("the defaults are those of a start, not the settings of a test") {
         // Reset to defaults sets them back (resetSettings): kept before the tests changed any
         // setting
