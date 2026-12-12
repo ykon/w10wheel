@@ -1331,6 +1331,7 @@ object Windows {
     def getShiftState = getAsyncKeyState(VK_SHIFT)
     def getCtrlState = getAsyncKeyState(VK_CONTROL)
     def getAltState = getAsyncKeyState(VK_MENU)
+    def getWinState = getAsyncKeyState(Win32VK.VK_LWIN.code) || getAsyncKeyState(Win32VK.VK_RWIN.code)
     def getLeftState = getAsyncKeyState(Win32VK.VK_LBUTTON.code)
     def getRightState = getAsyncKeyState(Win32VK.VK_RBUTTON.code)
     def getEscState = getAsyncKeyState(Win32VK.VK_ESCAPE.code)

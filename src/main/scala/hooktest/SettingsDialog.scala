@@ -347,6 +347,31 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         addRow(Seq((cb, 3)), indent)
     }
 
+    // Check boxes side by side after a label (e.g. the modifier keys of the drag triggers): each its
+    // text, how it is read and set. enabled, indent: as addCheck, for all; tip: on all of them.
+    def addChecks(labelText: String, checks: Seq[(String, () => Boolean, Boolean => Unit)],
+                  enabled: Option[() => Boolean] = None, indent: Boolean = false,
+                  tip: Option[String] = None, key: Option[String] = None): Unit = {
+        val l = label(labelText)
+        val panel = new JPanel()
+        panel.setLayout(new BoxLayout(panel, BoxLayout.X_AXIS))
+        panel.setOpaque(false)
+        val made = checks.zipWithIndex.map { case ((engText, get, set), i) =>
+            val cb = checkBox(engText, get, set)
+            cb.setOpaque(false)
+            if (i > 0) panel.add(Box.createHorizontalStrut(UIScale.scale(6)))
+            panel.add(cb)
+            cb
+        }
+        enabled.foreach(f => register(Binding(() => {
+            val b = f()
+            l.setEnabled(b)
+            made.foreach(_.setEnabled(b))
+        }, ignore)))
+        tipOn(l +: made, tip, key)
+        addRow(Seq((l, 1), (panel, 2)), indent)
+    }
+
     // A check box with the box of its choice on its right, enabled while it is checked (e.g. the
     // keyboard trigger and its key). enabled: as addCheck, for both.
     def addCheckComboBox(engText: String, get: () => Boolean, set: Boolean => Unit,

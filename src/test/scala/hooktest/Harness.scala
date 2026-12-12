@@ -486,6 +486,10 @@ object Harness {
         wheelScrollChars = 3
         Context.ForTests.setSendMiddleClick(false)
         Context.ForTests.setDraggedLock(false)
+        for (id <- List(DataID.ignoreDragWithShift, DataID.ignoreDragWithCtrl, DataID.ignoreDragWithAlt,
+                        DataID.ignoreDragWithWin))
+            Context.ForTests.setBoolean(id, false)
+        Context.ForTests.setBoolean(DataID.reinstallHooks, true)
         Context.ForTests.setNumber(DataID.scrollLocktime, 200)
         Context.ForTests.setNumber(DataID.pollTimeout, 200)
         Context.ForTests.setNumber(DataID.horizontalThreshold, 75)

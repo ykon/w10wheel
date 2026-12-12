@@ -121,9 +121,23 @@ URL:
         X-Mouse Button Control などボタンを割り当て直すソフトのフックが
         W10Wheel より後に登録されると、マウスのトリガーが効かなくなります。
         (割り当て直したボタンは他のソフトからの入力として届き、W10Wheel は無視するため)
-        スリープからの復帰とロック解除の後は、W10Wheel がフックを登録し直します。
+        既定では、スリープからの復帰とロック解除の後に、W10Wheel がフックを登録し直します。
+        (設定項目の reinstallHooks を参照)
         それ以外 (X-Mouse Button Control の無効・有効の切り替えなど) で効かなくなったら、
         Pause (一時停止) を有効にしてから無効に戻してください。フックを登録し直します。
+
+        PowerToys の「つかんで移動」(Alt + 左ドラッグで移動、Alt + 右ドラッグでサイズ変更) は、
+        W10Wheel のフックが先にあると、LeftDrag や RightDrag のトリガーと競合してスクロールに
+        なります。次のどちらかで使えます。
+        1. W10Wheel の「無効にするキー」で Alt にチェックを入れ、PowerToys の「動作」の
+           「アクティブ化修飾キー」にある「ドラッグ操作またはサイズ変更操作後に Alt キーを
+           押してウィンドウ メニューをアクティブ化できないようにします」を無効にする
+           (アプリによっては Alt を離したときにウィンドウメニューが出ます)
+           PowerToys の修飾キーが Win の場合は使えません。リマップでそのボタンを置き換えている
+           場合も使えません。
+        2. reinstallHooks を無効にし、W10Wheel の起動後に PowerToys で「つかんで移動」を
+           無効にしてから有効に戻す (PowerToys のフックが先になります)
+           Pause (一時停止) を解除した後も、同じ操作が必要です。
 
 回復操作:
         スクロールモードのまま戻らなくなったら、
@@ -353,6 +367,7 @@ URL:
                 プロセス優先度: プロセスの優先度を変更
                 管理者として再起動: 管理者として起動し直す (管理者として実行されていないとき)
                 起動時に管理者として再起動するか確認する: 起動時の管理者の確認 (設定項目の adminCheck を参照)
+                スリープ復帰とロック解除の後にフックを登録し直す: 設定項目の reinstallHooks を参照
                 自動起動: 「登録」でタスクスケジューラーに登録し、
                         サインイン時に UAC の確認なしで管理者として起動 (管理者として実行中のみ)
                         既存の自動起動 (タスク、スタートアップ、Run) があれば削除を確認
@@ -360,6 +375,7 @@ URL:
         「トリガー」ページ:
                 マウス: マウスのトリガーを変更 (設定項目を参照)
                         チェックを外すとマウスのトリガーなし (NoneTrigger)
+                無効にするキー: *DragTrigger を無効にする修飾キー (設定項目の ignoreDragWith* を参照)
                 キーボード: キーボードトリガー
                 同時押し判定時間 (pollTimeout)、スクロールモード固定判定時間 (scrollLocktime)、
                 ドラッグ閾値 (dragThreshold):
@@ -453,6 +469,15 @@ URL:
                 この値以下の移動ではスクロールせず、離すとクリックを送ります。
                 トラックポイントなどのわずかなドリフトでクリックが送られない場合に設定します。
                 0 の場合は少しでも動かすとドラッグになります。
+        ignoreDragWithShift: bool (default: false) # *DragTrigger
+        ignoreDragWithCtrl: bool (default: false) # *DragTrigger
+        ignoreDragWithAlt: bool (default: false) # *DragTrigger
+        ignoreDragWithWin: bool (default: false) # *DragTrigger
+                有効にしたキーを押しながら *DragTrigger を押すと、トリガーにせず
+                ボタンをそのまま使います。(設定ダイアログの「無効にするキー」)
+                リマップでボタンを置き換えている場合は、置き換えたボタンになります。
+                他のソフトの Alt + 右ドラッグなどと同時に使う場合に設定します。
+                (PowerToys の「つかんで移動」は互換性を参照)
 
         vhAdjusterMethod: string (default: Switching) # VHAdjuster
                 Fixed: 初回の移動量が多い方向に固定
@@ -521,6 +546,13 @@ URL:
 
         adminCheck: bool (default: true) # General
                 管理者として実行されていないとき、起動時に管理者として再起動するか確認する
+        reinstallHooks: bool (default: true) # General
+                スリープ復帰とロック解除の後に、マウスとキーボードのフックを登録し直します。
+                復帰時にフックを登録し直す他のソフト (X-Mouse Button Control など) があっても、
+                W10Wheel が先に入力を受け取れます。
+                無効にすると、W10Wheel より後に起動したソフト (PowerToys のつかんで移動など) が
+                先のままになります。フックが外れてトリガーが効かなくなった場合も、
+                復帰時には戻りません。(一時停止を解除したときは登録し直します)
 
         除外リスト (.W10Wheel.exclusions など、「設定ファイル」を参照) # Excluded Programs
                 登録したプログラムのウィンドウ上ではスクロール機能が無効になる

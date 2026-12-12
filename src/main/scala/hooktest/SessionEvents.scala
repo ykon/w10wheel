@@ -43,7 +43,8 @@ object SessionEvents {
 
     // After a resume or an unlock, the hooks are installed again (Context.reinstallHooks): some time
     // after the event, after the other software's, and once more later in case that software was
-    // late (2 s and 10 s after it)
+    // late (2 s and 10 s after it). Not with reinstallHooks off (Context.isReinstallHooksAfterResume):
+    // the order of the hooks is kept then, e.g. the software installed after W10Wheel stays first.
     private val REINSTALL_DELAYS_MS = Seq(2000L, 10000L)
     // Of the last event: the re-hooks of an earlier one are not done (they start again from it)
     private var reinstallGeneration = 0
@@ -51,8 +52,11 @@ object SessionEvents {
     private def scheduleReinstall(): Unit = {
         reinstallGeneration += 1
         val generation = reinstallGeneration
-        REINSTALL_DELAYS_MS.foreach(ms => later(ms)(() =>
-            if (generation == reinstallGeneration) Context.reinstallHooks()))
+        if (Context.isReinstallHooksAfterResume)
+            REINSTALL_DELAYS_MS.foreach(ms => later(ms)(() =>
+                // Not if turned off since it was scheduled
+                if (generation == reinstallGeneration && Context.isReinstallHooksAfterResume)
+                    Context.reinstallHooks()))
     }
 
     // A resume is notified once or twice: PBT_APMRESUMEAUTOMATIC first, always, and
