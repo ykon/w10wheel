@@ -391,9 +391,10 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
     // A button of an action (e.g. Restart as administrator), with the shield of UAC before its text
     // if shield (as high as a line of its text, drawn by Windows at the scale of the display).
-    // enabled: as addCheck (e.g. not while the action is in progress).
+    // enabled: as addCheck (e.g. not while the action is in progress); indent: as addCheck (e.g. an
+    // action of the choice above).
     def addButton(engText: String, onClick: () => Unit, shield: Boolean = false,
-                  enabled: Option[() => Boolean] = None, tip: Option[String] = None): Unit = {
+                  enabled: Option[() => Boolean] = None, tip: Option[String] = None, indent: Boolean = false): Unit = {
         val b = new JButton()
         // A number waiting to be stored first, as the buttons of the dialog do
         b.addActionListener(_ => {
@@ -407,7 +408,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 if (shield) shieldIcon(b.getFontMetrics(b.getFont).getHeight).foreach(b.setIcon)
             }))
         tipOn(Seq(b), tip, None)
-        addRow(Seq((b, 3)))
+        addRow(Seq((b, 3)), indent)
     }
 
     // Buttons of actions side by side (e.g. Register and Unregister), each as addButton without the
@@ -703,9 +704,13 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     // A group of its own: the other radio buttons of the page are not unchecked. enabled: as addCheck.
+    // itemEnabled: whether a choice (its ID) can be chosen (e.g. the custom table only if it is
+    // valid). itemTip: the tip and the key of a choice instead of tip and key (e.g. the custom table,
+    // of another setting).
     def addRadioButtons(items: Seq[(String, String)], isCurrent: String => Boolean, set: String => Unit,
                         enabled: Option[() => Boolean] = None, tip: Option[String] = None,
-                        key: Option[String] = None): Unit = {
+                        key: Option[String] = None, itemEnabled: Option[String => Boolean] = None,
+                        itemTip: Option[String => Option[(String, String)]] = None): Unit = {
         val panel = new JPanel()
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS))
         val group = new ButtonGroup()
@@ -714,15 +719,19 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             rb.setOpaque(false)
             rb.addActionListener(_ => if (rb.isSelected) onChange(() => set(id)))
             register(Binding(() => rb.setSelected(isCurrent(id)), () => rb.setText(conv(engText))))
-            tipOn(Seq(rb), tip, key)
+            itemTip.flatMap(_(id)) match {
+                case Some((t, k)) => tipOn(Seq(rb), Some(t), Some(k))
+                case None => tipOn(Seq(rb), tip, key)
+            }
             group.add(rb)
             panel.add(rb)
-            rb
+            id -> rb
         }
-        enabled.foreach(f => register(Binding(() => {
-            val b = f()
-            buttons.foreach(_.setEnabled(b))
-        }, ignore)))
+        if (enabled.isDefined || itemEnabled.isDefined)
+            register(Binding(() => {
+                val b = enabled.forall(_())
+                buttons.foreach { case (id, rb) => rb.setEnabled(b && itemEnabled.forall(_(id))) }
+            }, ignore))
         addRow(Seq((panel, 3)), indent = true)
     }
 }
