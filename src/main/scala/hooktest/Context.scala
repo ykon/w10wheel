@@ -1630,10 +1630,10 @@ object Context {
         // Not as administrator: said, and the restart offered (as at startup). Not without the
         // launcher (e.g. sbt run): grayed.
         if (!Admin.isAdmin) {
-            general.addNote("W10Wheel is not running as administrator", NoteKind.Warning)
             general.addButton("Restart as administrator", () => restartAsAdmin(owner, Admin.OPEN_SETTINGS_ARG),
                               shield = true, enabled = Some(() => !restarting && Admin.canRestart),
-                              tip = Some("Windows asks for permission (User Account Control)"))
+                              tip = Some("Windows asks for permission (User Account Control)"),
+                              warning = Some("W10Wheel is not running as administrator"))
         }
         addBool(general, "Ask to restart as administrator at startup", DataID.adminCheck,
                 "Asked when W10Wheel is not running as administrator")

@@ -289,13 +289,18 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     // A card added to the page: its name (none: the explanation alone, e.g. of a button), its
-    // explanation in gray under it. heading: the name larger and bold (what a list is for).
+    // explanation in gray under it. heading: the name larger and bold (what a list is for);
+    // titleIcon: the icon of a note before the name (e.g. a warning that the button answers).
     private def addCard(title: Option[String], tip: Option[String], key: Option[String], indent: Boolean,
-                        heading: Boolean = false): CardParts = {
+                        heading: Boolean = false, titleIcon: Option[NoteKind] = None): CardParts = {
         val card = new Card
         val t = title.map(engText => {
             val l = new JLabel()
             if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 120%")
+            titleIcon.foreach(kind => {
+                l.setIcon(new NoteIcon(kind, () => l.getFontMetrics(l.getFont).getHeight))
+                l.setIconTextGap(UIScale.scale(4))
+            })
             register(Binding(ignore, () => l.setText(conv(engText))))
             card.addText(l)
             l
@@ -502,10 +507,13 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // A button of an action (e.g. Restart as administrator), with the shield of UAC before its text
     // if shield (as high as a line of its text, drawn by Windows at the scale of the display), on a
     // card with its explanation (tip). enabled: as addCheck (e.g. not while the action is in
-    // progress); indent: as addCheck (e.g. an action of the choice above).
+    // progress); indent: as addCheck (e.g. an action of the choice above). warning: the name of
+    // the card, after the warning icon (what the button is for, e.g. not running as administrator),
+    // shown as it is while the button is disabled.
     def addButton(engText: String, onClick: () => Unit, shield: Boolean = false,
-                  enabled: Option[() => Boolean] = None, tip: Option[String] = None, indent: Boolean = false): Unit = {
-        val parts = addCard(None, tip, None, indent)
+                  enabled: Option[() => Boolean] = None, tip: Option[String] = None, indent: Boolean = false,
+                  warning: Option[String] = None): Unit = {
+        val parts = addCard(warning, tip, None, indent, titleIcon = warning.map(_ => NoteKind.Warning))
         val b = new JButton()
         // A number waiting to be stored first, as the buttons of the dialog do
         b.addActionListener(_ => {
@@ -516,7 +524,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             () => enabled.foreach(f => {
                 val e = f()
                 b.setEnabled(e)
-                parts.texts.foreach(_.setEnabled(e))
+                parts.desc.foreach(_.setEnabled(e))
             }),
             () => {
                 b.setText(conv(engText))
