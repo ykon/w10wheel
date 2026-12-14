@@ -1591,11 +1591,11 @@ object Context {
         dialog.addPropertiesButton("Add", () => addProperties(owner))
         dialog.addPropertiesButton("Delete", () => deleteProperties(owner),
                                    enabled = Some(() => selectedProperties != DEFAULT_DEF))
-        dialog.addPropertiesButton("Open Dir", () => openPropertiesDir())
+        dialog.addPropertiesButton("Open Dir", () => openPropertiesDir(), right = true)
         // The change waiting to be stored is dropped, and waits again if nothing could be loaded: not
         // stored at once (the file may still be locked)
         dialog.addPropertiesButton("Reload", () => if (!reloadFromDialog()) dialog.restorePending(),
-                                   dropPending = true)
+                                   dropPending = true, right = true)
         dialog.addBottomButton("Reset to defaults", () => resetSettings(owner))
         // Instead of the hint that the changes are stored (storeStatus)
         dialog.status = () => storeStatus.map(text => (NoteKind.Warning, convLang(text)))
@@ -1623,7 +1623,7 @@ object Context {
                 "Asked when W10Wheel is not running as administrator")
         // SessionEvents.scheduleReinstall
         addBool(general, "Install the hooks again after a resume or an unlock", DataID.reinstallHooks,
-                "W10Wheel gets the mouse input first again, before other software that installs its hook again then (e.g. X-Mouse Button Control)\nUnchecked: the software started after W10Wheel stays first (e.g. PowerToys Grab and Move)")
+                "W10Wheel gets the mouse input first again, before other software that installs its hook again then (e.g. X-Mouse Button Control)\nOff: the software started after W10Wheel stays first (e.g. PowerToys Grab and Move)")
         // The auto start: registered and unregistered as administrator only (the task runs with the
         // highest privileges)
         general.addGap()
@@ -1642,7 +1642,7 @@ object Context {
         trigger.addCheckComboBox("Mouse", () => !isNoneTrigger,
                                  b => onHook(setTrigger(if (b) lastMouseTrigger.name else DataID.None)),
                                  triggerItems, id => Mouse.getTrigger(id) == getShownMouseTrigger, id => onHook(setTrigger(id)),
-                                 tip = Some("The mouse buttons that start scroll mode\nUnchecked: no mouse trigger (the keyboard trigger only)"),
+                                 tip = Some("The mouse buttons that start scroll mode\nOff: no mouse trigger (the keyboard trigger only)"),
                                  key = Some(DataID.firstTrigger))
         trigger.addCheck("Send MiddleClick", getBool(DataID.sendMiddleClick), setBool(DataID.sendMiddleClick),
                          enabled = Some(() => isSingleTrigger), indent = true,
@@ -1688,7 +1688,7 @@ object Context {
             if (isNoneTrigger && !isKeyboardTrigger()) Some((NoteKind.Warning, convLang("Scrolling is disabled")))
             // The mouse trigger takes a button mapped to Left or Right: remapping is paused
             else if (Host.isAdmin()) Remap.getPausedMessage.map(msg => (NoteKind.Warning, convLang(msg)))
-            else None)
+            else None, inCard = false)
 
         val scroll = dialog.addPage("Scroll")
         addBool(scroll, "Cursor Change", DataID.cursorChange, "Changes the cursor in scroll mode")

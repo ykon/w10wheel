@@ -72,13 +72,14 @@ private[hooktest] object SettingsUI {
         val label = new JLabel(" ")
         val icon = new NoteIcon(NoteKind.Plain, () => label.getFontMetrics(label.getFont).getHeight)
         label.setIcon(icon)
-        label.setIconTextGap(UIScale.scale(4))
         label.setBorder(new ScaledEmptyBorder(0, indent, 0, 0))
 
         val show = () => {
             val note = getNote()
             label.setText(note.map(_._2).filter(_.nonEmpty).getOrElse(" "))
             icon.kind = note.map(_._1).getOrElse(NoteKind.Plain)
+            // No gap without an icon: the text where the other texts start
+            label.setIconTextGap(if (icon.getIconWidth == 0) 0 else UIScale.scale(4))
             label.setForeground(note match {
                 case Some((NoteKind.Warning, _)) => Theme.color("Label.foreground", Color.BLACK)
                 case _ => Theme.color("Label.disabledForeground", Color.GRAY)
@@ -237,46 +238,87 @@ private final class SearchedList(model: DefaultListModel[ListRow]) extends JList
     }
 }
 
-// A page: rows of a label and a control (with the range of a number), or of a check box. A change
-// by the user sets the setting and calls changed (changedLater for a number); a change by refresh
-// (isRefreshing) does not. isReloading: the settings have been loaded (Reload, a switch of the
-// properties): a number being typed is dropped. tip (of the add methods): an English text shown on
-// the controls, converted as the other texts; key: the name of the setting in the properties file,
-// shown after it (to find it in the file and the Readme).
+// A page: a card for each setting (Card), one under another: its name and its explanation (tip: an
+// English text, converted as the other texts) on the left, its control on the right (a switch for
+// an on/off setting). A change by the user sets the setting and calls changed (changedLater for a
+// number); a change by refresh (isRefreshing) does not. isReloading: the settings have been loaded
+// (Reload, a switch of the properties): a number being typed is dropped. key: the name of the
+// setting in the properties file, shown as the tooltip of the card (to find it in the file and the
+// Readme). grid: the panel of the page (its layout is set here).
 final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel, register: Binding => Unit,
                                             isRefreshing: () => Boolean, changed: () => Unit,
                                             changedLater: () => Unit, setTip: (JComponent, String, Option[String]) => Unit,
                                             isReloading: () => Boolean, spinners: ArrayBuffer[JSpinner],
                                             beforeAction: () => Unit) {
-    private var row = 0
+    if (!grid.getLayout.isInstanceOf[StackLayout]) grid.setLayout(new StackLayout)
+
+    private var first = true
     private var gap = false
+    // The card added last: a status follows its setting in it (addStatus), a list its heading
+    private var lastCard: Option[Card] = None
 
-    private val INDENT = 20
-    private def indentWidth = UIScale.scale(INDENT)
+    // In the units of the UI (not scaled): the indent of an option of the setting above, the spaces
+    // between the cards, and between the groups of settings (addGap)
+    private val INDENT = 28
+    private val CARD_GAP = 4
+    private val GROUP_GAP = 20
 
-    private def tipOn(cs: Seq[JComponent], tip: Option[String], key: Option[String]): Unit =
-        tip.foreach(t => cs.foreach(c => setTip(c, t, key)))
-
-    private def addRow(cs: Seq[(JComponent, Int)], indent: Boolean = false): Unit = {
-        // The space between the groups of settings (addGap)
-        val top = UIScale.scale(if (gap) 12 else 3)
+    private def addRow(c: JComponent, indent: Boolean = false, top: Int = CARD_GAP): Unit = {
+        val t = if (first) 0 else if (gap) GROUP_GAP else top
+        first = false
         gap = false
-
-        var col = 0
-        cs.foreach { case (c, span) =>
-            val gc = new GridBagConstraints()
-            gc.gridx = col
-            gc.gridy = row
-            gc.gridwidth = span
-            gc.anchor = GridBagConstraints.LINE_START
-            val left = if (col == 0) (if (indent) indentWidth else 0) else UIScale.scale(8)
-            gc.insets = new Insets(top, left, UIScale.scale(3), 0)
-            c.setOpaque(false)
-            grid.add(c, gc)
-            col += span
-        }
-        row += 1
+        grid.add(c, (t, if (indent) INDENT else 0))
     }
+
+    private def keyTip(cs: Seq[JComponent], key: Option[String]): Unit =
+        key.foreach(k => cs.foreach(_.setToolTipText(k)))
+
+    // The parts of a card that are enabled and disabled with its setting
+    private final case class CardParts(card: Card, title: Option[JLabel], desc: Option[WrapLabel]) {
+        def texts: Seq[JComponent] = title.toSeq ++ desc.toSeq
+    }
+
+    // A card added to the page: its name (none: the explanation alone, e.g. of a button), its
+    // explanation in gray under it. heading: the name larger and bold (what a list is for).
+    private def addCard(title: Option[String], tip: Option[String], key: Option[String], indent: Boolean,
+                        heading: Boolean = false): CardParts = {
+        val card = new Card
+        val t = title.map(engText => {
+            val l = new JLabel()
+            if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 120%")
+            register(Binding(ignore, () => l.setText(conv(engText))))
+            card.addText(l)
+            l
+        })
+        val d = tip.map(engText => {
+            val l = new WrapLabel(secondary = true)
+            register(Binding(ignore, () => l.setText(conv(engText))))
+            card.addText(l)
+            l
+        })
+        keyTip(Seq(card) ++ t.toSeq ++ d.toSeq, key)
+        addRow(card, indent)
+        lastCard = Some(card)
+        CardParts(card, t, d)
+    }
+
+    // The control of a card: on its right, named by the card's name (the accessibility reads it) and
+    // explained by its explanation
+    private def setControl(parts: CardParts, control: JComponent, named: Option[JComponent] = None,
+                           tip: Option[String] = None): Unit = {
+        parts.card.setControl(control)
+        val target = named.getOrElse(control)
+        parts.title.foreach(_.setLabelFor(target))
+        tip.foreach(engText => register(Binding(ignore,
+            () => target.getAccessibleContext.setAccessibleDescription(conv(engText)))))
+        keyTip(Seq(control), Option(parts.card.getToolTipText))
+    }
+
+    private def enableWith(cs: Seq[JComponent], enabled: Option[() => Boolean]): Unit =
+        enabled.foreach(f => register(Binding(() => {
+            val b = f()
+            cs.foreach(_.setEnabled(b))
+        }, ignore)))
 
     private def label(engText: String): JLabel = {
         val l = new JLabel()
@@ -316,85 +358,96 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         cb
     }
 
+    private def toggle(get: () => Boolean, set: Boolean => Unit) = {
+        val sw = new ToggleSwitch()
+        // Only by the user (not setSelected)
+        sw.addActionListener(_ => onChange(() => set(sw.isSelected)))
+        register(Binding(() => sw.setSelected(get()), ignore))
+        sw
+    }
+
+    private def row(cs: Seq[JComponent], gap: Int = 6): JPanel = {
+        val panel = new JPanel()
+        panel.setLayout(new BoxLayout(panel, BoxLayout.X_AXIS))
+        panel.setOpaque(false)
+        cs.zipWithIndex.foreach { case (c, i) =>
+            if (i > 0) panel.add(Box.createHorizontalStrut(UIScale.scale(gap)))
+            c.setAlignmentY(Component.CENTER_ALIGNMENT)
+            panel.add(c)
+        }
+        panel
+    }
+
+    // A note out of the cards (e.g. what the settings of the page depend on)
     private def addNote(getNote: () => Option[(NoteKind, String)], indent: Boolean): Unit = {
         val (c, binding) = noteRow(getNote, if (indent) INDENT else 0)
         register(binding)
-        addRow(Seq((c, 3)))
+        c.setBorder(BorderFactory.createCompoundBorder(c.getBorder, new ScaledEmptyBorder(0, 4, 0, 0)))
+        addRow(c, top = 10)
+        lastCard = None
     }
 
     def addGap(): Unit =
         gap = true
 
     // A heading at the top of the page, larger and bold (e.g. what a list of programs is for, to
-    // tell the pages of the lists apart): a style of FlatLaf, its font made from that of the theme
-    // each time the theme is set. tip: as addCheck.
-    def addHeading(engText: String, tip: Option[String] = None): Unit = {
-        val l = new JLabel()
-        l.putClientProperty(FlatClientProperties.STYLE, "font: bold 130%")
-        l.setBorder(new ScaledEmptyBorder(0, 0, 3, 0))
-        register(Binding(ignore, () => l.setText(conv(engText))))
-        tipOn(Seq(l), tip, None)
-        addRow(Seq((l, 3)))
-    }
+    // tell the pages of the lists apart), with its explanation (tip) under it: the card of a list
+    // added next (addList)
+    def addHeading(engText: String, tip: Option[String] = None): Unit =
+        addCard(Some(engText), tip, None, indent = false, heading = true)
 
     // enabled: whether it can be changed (e.g. Dragged Lock for a drag trigger only); indent: an
     // option of the setting above (e.g. of the mouse trigger)
     def addCheck(engText: String, get: () => Boolean, set: Boolean => Unit, enabled: Option[() => Boolean] = None,
                  indent: Boolean = false, tip: Option[String] = None, key: Option[String] = None): Unit = {
-        val cb = checkBox(engText, get, set)
-        enabled.foreach(f => register(Binding(() => cb.setEnabled(f()), ignore)))
-        tipOn(Seq(cb), tip, key)
-        addRow(Seq((cb, 3)), indent)
+        val parts = addCard(Some(engText), tip, key, indent)
+        val sw = toggle(get, set)
+        setControl(parts, sw, tip = tip)
+        enableWith(parts.texts :+ sw, enabled)
     }
 
-    // Check boxes side by side after a label (e.g. the modifier keys of the drag triggers): each its
-    // text, how it is read and set. enabled, indent: as addCheck, for all; tip: on all of them.
+    // Check boxes side by side (e.g. the modifier keys of the drag triggers), on the card of the
+    // label: each its text, how it is read and set. enabled, indent: as addCheck, for all.
     def addChecks(labelText: String, checks: Seq[(String, () => Boolean, Boolean => Unit)],
                   enabled: Option[() => Boolean] = None, indent: Boolean = false,
                   tip: Option[String] = None, key: Option[String] = None): Unit = {
-        val l = label(labelText)
-        val panel = new JPanel()
-        panel.setLayout(new BoxLayout(panel, BoxLayout.X_AXIS))
-        panel.setOpaque(false)
-        val made = checks.zipWithIndex.map { case ((engText, get, set), i) =>
+        val parts = addCard(Some(labelText), tip, key, indent)
+        val made = checks.map { case (engText, get, set) =>
             val cb = checkBox(engText, get, set)
             cb.setOpaque(false)
-            if (i > 0) panel.add(Box.createHorizontalStrut(UIScale.scale(6)))
-            panel.add(cb)
+            keyTip(Seq(cb), key)
             cb
         }
-        enabled.foreach(f => register(Binding(() => {
-            val b = f()
-            l.setEnabled(b)
-            made.foreach(_.setEnabled(b))
-        }, ignore)))
-        tipOn(l +: made, tip, key)
-        addRow(Seq((l, 1), (panel, 2)), indent)
+        setControl(parts, row(made, 12), named = made.headOption)
+        enableWith(parts.texts ++ made, enabled)
     }
 
-    // A check box with the box of its choice on its right, enabled while it is checked (e.g. the
-    // keyboard trigger and its key). enabled: as addCheck, for both.
+    // A setting turned on and off, with the box of its choice before its switch, enabled while it is
+    // on (e.g. the keyboard trigger and its key). enabled: as addCheck, for both.
     def addCheckComboBox(engText: String, get: () => Boolean, set: Boolean => Unit,
                          items: Seq[(String, String)], isCurrent: String => Boolean, setItem: String => Unit,
                          enabled: Option[() => Boolean] = None,
                          tip: Option[String] = None, key: Option[String] = None): Unit = {
-        val check = checkBox(engText, get, set)
+        val parts = addCard(Some(engText), tip, key, indent = false)
+        val sw = toggle(get, set)
         val cb = comboBox(items, isCurrent, setItem)
         register(Binding(() => {
             val b = enabled.forall(f => f())
-            check.setEnabled(b)
-            cb.setEnabled(b && check.isSelected)
+            parts.texts.foreach(_.setEnabled(b))
+            sw.setEnabled(b)
+            cb.setEnabled(b && sw.isSelected)
         }, ignore))
-        tipOn(Seq(check, cb), tip, key)
-        addRow(Seq((check, 1), (cb, 2)))
+        keyTip(Seq(cb), key)
+        setControl(parts, row(Seq(cb, sw), 16), named = Some(sw), tip = tip)
     }
 
     // A button of an action (e.g. Restart as administrator), with the shield of UAC before its text
-    // if shield (as high as a line of its text, drawn by Windows at the scale of the display).
-    // enabled: as addCheck (e.g. not while the action is in progress); indent: as addCheck (e.g. an
-    // action of the choice above).
+    // if shield (as high as a line of its text, drawn by Windows at the scale of the display), on a
+    // card with its explanation (tip). enabled: as addCheck (e.g. not while the action is in
+    // progress); indent: as addCheck (e.g. an action of the choice above).
     def addButton(engText: String, onClick: () => Unit, shield: Boolean = false,
                   enabled: Option[() => Boolean] = None, tip: Option[String] = None, indent: Boolean = false): Unit = {
+        val parts = addCard(None, tip, None, indent)
         val b = new JButton()
         // A number waiting to be stored first, as the buttons of the dialog do
         b.addActionListener(_ => {
@@ -402,67 +455,71 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             onClick()
         })
         register(Binding(
-            () => enabled.foreach(f => b.setEnabled(f())),
+            () => enabled.foreach(f => {
+                val e = f()
+                b.setEnabled(e)
+                parts.texts.foreach(_.setEnabled(e))
+            }),
             () => {
                 b.setText(conv(engText))
                 if (shield) shieldIcon(b.getFontMetrics(b.getFont).getHeight).foreach(b.setIcon)
             }))
-        tipOn(Seq(b), tip, None)
-        addRow(Seq((b, 3)), indent)
+        setControl(parts, b, tip = tip)
     }
 
     // Buttons of actions side by side (e.g. Register and Unregister), each as addButton without the
-    // shield: its text, its action and whether it is enabled. labelText: before them, as the label
-    // of a combo box (e.g. Auto start); tip: on all of them.
+    // shield: its text, its action and whether it is enabled. labelText: the name of the card (e.g.
+    // Auto start).
     def addButtons(buttons: Seq[(String, () => Unit, () => Boolean)], labelText: Option[String] = None,
                    tip: Option[String] = None): Unit = {
-        val panel = new JPanel()
-        panel.setLayout(new BoxLayout(panel, BoxLayout.X_AXIS))
-        panel.setOpaque(false)
-        val made = buttons.zipWithIndex.map { case ((engText, onClick, enabled), i) =>
+        val parts = addCard(labelText, tip, None, indent = false)
+        val made = buttons.map { case (engText, onClick, enabled) =>
             val b = new JButton()
             b.addActionListener(_ => {
                 beforeAction()
                 onClick()
             })
             register(Binding(() => b.setEnabled(enabled()), () => b.setText(conv(engText))))
-            if (i > 0) panel.add(Box.createHorizontalStrut(UIScale.scale(6)))
-            panel.add(b)
             b
         }
-        labelText match {
-            case Some(engText) =>
-                val l = label(engText)
-                tipOn(l +: made, tip, None)
-                addRow(Seq((l, 1), (panel, 2)))
-            case None =>
-                tipOn(made, tip, None)
-                addRow(Seq((panel, 3)))
-        }
+        setControl(parts, row(made), named = made.headOption, tip = tip)
     }
 
-    // A short note (e.g. what a setting of the page depends on)
+    // A short note (e.g. what a setting of the page depends on), out of the cards
     def addNote(engText: String, kind: NoteKind = NoteKind.Info): Unit =
         addNote(() => Some((kind, conv(engText))), false)
 
     // A note that follows the settings (its kind and its text, already converted; None if none):
-    // e.g. the state of the custom table
-    def addStatus(getNote: () => Option[(NoteKind, String)], indent: Boolean = false): Unit =
-        addNote(getNote, indent)
+    // e.g. the state of the custom table. inCard: in the card of the setting above (not shown when
+    // there is none), else out of the cards (e.g. why the page's settings do nothing).
+    def addStatus(getNote: () => Option[(NoteKind, String)], indent: Boolean = false, inCard: Boolean = true): Unit =
+        lastCard match {
+            case Some(card) if inCard =>
+                val (c, binding) = noteRow(getNote, 0)
+                register(binding)
+                register(Binding(() => c.setVisible(getNote().exists(_._2.nonEmpty)), ignore))
+                card.addText(c)
+            case _ =>
+                addNote(getNote, indent)
+        }
 
     // A number out of its range cannot be entered (the box goes back to the number). enabled: as
-    // addCheck; unit: shown after the range (e.g. ms).
+    // addCheck; unit: shown after the range (e.g. ms), under the box.
     def addNumber(name: String, low: Int, up: Int, get: () => Int, set: Int => Unit,
                   enabled: Option[() => Boolean] = None, unit: Option[String] = None,
                   tip: Option[String] = None, key: Option[String] = None): Unit = {
+        val parts = addCard(Some(name), tip, key, indent = false)
         val model = new SpinnerNumberModel(low, low, up, 1)
         val sp = new JSpinner(model)
         // No thousands separator
         val editor = new JSpinner.NumberEditor(sp, "#")
         sp.setEditor(editor)
         val field = editor.getTextField
-        field.setColumns(4)
-        field.setHorizontalAlignment(SwingConstants.RIGHT)
+        field.setColumns(5)
+        field.setHorizontalAlignment(SwingConstants.CENTER)
+        // Larger than the boxes of the forms: the number is the setting
+        sp.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(120))
+        sp.putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, Integer.valueOf(32))
         spinners += sp
 
         sp.addChangeListener(_ => {
@@ -486,26 +543,28 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             },
             ignore))
 
+        // The range under the box, smaller
         val rangeText = unit match {
-            case Some(u) => s"($low - $up $u)"
-            case None => s"($low - $up)"
+            case Some(u) => s"$low - $up $u"
+            case None => s"$low - $up"
         }
-        val range = new JLabel(rangeText)
-        val l = label(name)
-        enabled.foreach(f => register(Binding(() => {
-            val b = f()
-            Seq[JComponent](l, sp, range).foreach(_.setEnabled(b))
-        }, ignore)))
-        tipOn(Seq(l, sp, field), tip, key)
-        addRow(Seq((l, 1), (sp, 1), (range, 1)))
+        val range = new JLabel(rangeText, SwingConstants.CENTER)
+        range.putClientProperty(FlatClientProperties.STYLE, "font: -1; foreground: $Label.disabledForeground")
+        val box = new JPanel(new BorderLayout(0, UIScale.scale(3)))
+        box.setOpaque(false)
+        box.add(sp, BorderLayout.CENTER)
+        box.add(range, BorderLayout.SOUTH)
+        enableWith(parts.texts ++ Seq[JComponent](sp, range), enabled)
+        keyTip(Seq(sp, field), key)
+        setControl(parts, box, named = Some(field), tip = tip)
     }
 
     def addComboBox(engText: String, items: Seq[(String, String)], isCurrent: String => Boolean, set: String => Unit,
                     tip: Option[String] = None, key: Option[String] = None): Unit = {
+        val parts = addCard(Some(engText), tip, key, indent = false)
         val cb = comboBox(items, isCurrent, set)
-        val l = label(engText)
-        tipOn(Seq(l, cb), tip, key)
-        addRow(Seq((l, 1), (cb, 2)))
+        cb.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(160))
+        setControl(parts, cb, tip = tip)
     }
 
     // A list of items (e.g. the entries of the excluded programs) with the Add buttons and Remove
@@ -531,7 +590,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
         val scroll = new JScrollPane(list, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                                      ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED)
-        scroll.setPreferredSize(new Dimension(UIScale.scale(380), UIScale.scale(150)))
+        scroll.setPreferredSize(new Dimension(UIScale.scale(380), UIScale.scale(260)))
         // The items shown (set by refresh)
         var shown = Seq.empty[String]
 
@@ -541,6 +600,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         remove.setEnabled(false)
         val buttons = new JPanel()
         buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS))
+        buttons.setOpaque(false)
         addButtons.foreach { case (_, _, add) =>
             buttons.add(add)
             buttons.add(Box.createHorizontalStrut(UIScale.scale(6)))
@@ -698,9 +758,14 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 addButtons.foreach { case (text, _, add) => add.setText(conv(text)) }
                 remove.setText(conv(removeText))
             }))
-        tipOn(Seq(list), tip, key)
-        addRow(Seq((scroll, 3)))
-        addRow(Seq((buttons, 3)))
+        // On the card of its heading (addHeading), else on a card of its own
+        val card = lastCard.filter(_.isOpen).getOrElse(addCard(None, tip, key, indent = false).card)
+        keyTip(Seq(list), key)
+        val body = new JPanel(new BorderLayout(0, UIScale.scale(8)))
+        body.setOpaque(false)
+        body.add(scroll, BorderLayout.CENTER)
+        body.add(buttons, BorderLayout.SOUTH)
+        card.setBody(body)
     }
 
     // A group of its own: the other radio buttons of the page are not unchecked. enabled: as addCheck.
@@ -711,17 +776,20 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                         enabled: Option[() => Boolean] = None, tip: Option[String] = None,
                         key: Option[String] = None, itemEnabled: Option[String => Boolean] = None,
                         itemTip: Option[String => Option[(String, String)]] = None): Unit = {
+        val parts = addCard(None, tip, key, indent = true)
         val panel = new JPanel()
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS))
+        panel.setOpaque(false)
         val group = new ButtonGroup()
         val buttons = items.map { case (id, engText) =>
             val rb = new JRadioButton()
             rb.setOpaque(false)
             rb.addActionListener(_ => if (rb.isSelected) onChange(() => set(id)))
             register(Binding(() => rb.setSelected(isCurrent(id)), () => rb.setText(conv(engText))))
+            // A choice of its own explanation (e.g. the custom table): as a tooltip
             itemTip.flatMap(_(id)) match {
-                case Some((t, k)) => tipOn(Seq(rb), Some(t), Some(k))
-                case None => tipOn(Seq(rb), tip, key)
+                case Some((t, k)) => setTip(rb, t, Some(k))
+                case None => keyTip(Seq(rb), key)
             }
             group.add(rb)
             panel.add(rb)
@@ -730,9 +798,10 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         if (enabled.isDefined || itemEnabled.isDefined)
             register(Binding(() => {
                 val b = enabled.forall(_())
+                parts.texts.foreach(_.setEnabled(b))
                 buttons.foreach { case (id, rb) => rb.setEnabled(b && itemEnabled.forall(_(id))) }
             }, ignore))
-        addRow(Seq((panel, 3)), indent = true)
+        parts.card.setBody(panel)
     }
 }
 
@@ -778,17 +847,18 @@ final class SettingsDialog(conv: String => String) {
 
     val frame = new JFrame()
     private val top = new JPanel(new FlowLayout(FlowLayout.LEADING, UIScale.scale(6), 0))
+    // The buttons of the properties on the right of the bar (Open Dir, Reload)
+    private val topRight = new JPanel(new FlowLayout(FlowLayout.TRAILING, UIScale.scale(6), 0))
     private val navModel = new DefaultListModel[String]()
-    private val nav = new JList[String](navModel)
-    private val cards = new CardLayout()
-    // In the color of the lists (as the area of the pages of the browsers' settings), also after the
-    // theme has changed
-    private val content = new JPanel(cards) {
+    // In the color of the window (not of the lists): the pages are chosen as in the settings of Windows
+    private val nav = new JList[String](navModel) {
         override def updateUI(): Unit = {
             super.updateUI()
-            setBackground(Theme.color("List.background", Color.WHITE))
+            setBackground(Theme.color("Panel.background", getBackground))
         }
     }
+    private val cards = new CardLayout()
+    private val content = new JPanel(cards)
     private val pageNames = ArrayBuffer.empty[String]
     private val bottomLeft = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0))
     private val closeButton = new JButton()
@@ -804,10 +874,8 @@ final class SettingsDialog(conv: String => String) {
         try f() finally refreshing = false
     }
 
-    private def refresh(): Unit = {
+    private def refresh(): Unit =
         withRefreshing(() => bindings.foreach(_.refresh()))
-        fit(frame)
-    }
 
     private def retext(): Unit = {
         withRefreshing(() => {
@@ -819,7 +887,6 @@ final class SettingsDialog(conv: String => String) {
             bindings.foreach(_.retext())
             bindings.foreach(_.refresh())
         })
-        fit(frame)
     }
 
     // The numbers being typed are set (as leaving their box would)
@@ -858,7 +925,7 @@ final class SettingsDialog(conv: String => String) {
             override def windowClosing(e: WindowEvent): Unit = close()
             override def windowActivated(e: WindowEvent): Unit = activated()
         })
-        frame.setResizable(false)
+        frame.setResizable(true)
         frame.setIconImages(Tray.appIcons)
         frame.getRootPane.registerKeyboardAction(_ => close(), KeyStroke.getKeyStroke("ESCAPE"),
                                                  JComponent.WHEN_IN_FOCUSED_WINDOW)
@@ -871,22 +938,28 @@ final class SettingsDialog(conv: String => String) {
         register(Binding(ignore, () => closeButton.setText(conv("Close"))))
         closeButton.addActionListener(_ => close())
 
-        // In the units of the UI (not scaled)
-        val gap = 8
+        // The bars at the top (the properties) and at the bottom, lines between them and the pages
         val bottom = new JPanel(new BorderLayout(UIScale.scale(12), 0))
         bottom.add(bottomLeft, BorderLayout.WEST)
         bottom.add(hint, BorderLayout.CENTER)
         bottom.add(closeButton, BorderLayout.EAST)
-        bottom.setBorder(new ScaledEmptyBorder(gap, 0, 0, 0))
+        bottom.setBorder(new SideLine(true, false, false, false, new Insets(10, 14, 10, 14)))
 
-        // The pages are chosen in a list on the left (as in the settings of the browsers), and shown
-        // on the right, one at a time
+        val topBar = new JPanel(new BorderLayout())
+        topBar.add(top, BorderLayout.WEST)
+        topBar.add(topRight, BorderLayout.EAST)
+        topBar.setBorder(new SideLine(false, false, true, false, new Insets(10, 8, 10, 8)))
+
+        // The pages are chosen in a list on the left (as in the settings of Windows and of the
+        // browsers), and shown on the right, one at a time
         nav.setSelectionMode(ListSelectionModel.SINGLE_SELECTION)
         nav.setOpaque(false)
         nav.setFixedCellHeight(-1)
+        // The selection rounded, inside the list (as in the settings of Windows)
+        nav.putClientProperty(FlatClientProperties.STYLE, "selectionArc: 8; selectionInsets: 1,0,1,0")
         nav.setCellRenderer(new DefaultListCellRenderer {
             // Set again for each cell: the renderer sets its own border (of the focus) each time
-            private val cellBorder = new ScaledEmptyBorder(5, 8, 5, 16)
+            private val cellBorder = new ScaledEmptyBorder(8, 12, 8, 24)
 
             override def getListCellRendererComponent(list: JList[?], value: Any, index: Int,
                                                       isSelected: Boolean, cellHasFocus: Boolean): Component = {
@@ -900,47 +973,47 @@ final class SettingsDialog(conv: String => String) {
             if (i >= 0) cards.show(content, i.toString)
         })
 
-        content.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(Theme.color("Component.borderColor", Color.LIGHT_GRAY)),
-            new ScaledEmptyBorder(12, 12, 12, 12)))
-
-        val middle = new JPanel(new BorderLayout(UIScale.scale(gap), 0))
         val navPanel = new JPanel(new BorderLayout())
         navPanel.add(nav, BorderLayout.NORTH)
-        middle.add(navPanel, BorderLayout.WEST)
+        navPanel.setBorder(new SideLine(false, false, false, true, new Insets(12, 10, 12, 10)))
+        val navScroll = new JScrollPane(navPanel, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                                        ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
+        navScroll.setBorder(BorderFactory.createEmptyBorder())
+
+        val middle = new JPanel(new BorderLayout())
+        middle.add(navScroll, BorderLayout.WEST)
         middle.add(content, BorderLayout.CENTER)
 
-        top.setBorder(new ScaledEmptyBorder(0, 0, gap, 0))
-
         val root = new JPanel(new BorderLayout())
-        root.setBorder(new ScaledEmptyBorder(gap, gap + 2, gap, gap + 2))
-        root.add(top, BorderLayout.NORTH)
+        root.add(topBar, BorderLayout.NORTH)
         root.add(middle, BorderLayout.CENTER)
         root.add(bottom, BorderLayout.SOUTH)
         frame.setContentPane(root)
+        frame.setMinimumSize(new Dimension(UIScale.scale(720), UIScale.scale(480)))
 
-        // The colors set from the look and feel (the notes, the border): set again
-        Theme.addListener(() => {
-            content.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.color("Component.borderColor", Color.LIGHT_GRAY)),
-                content.getBorder.asInstanceOf[javax.swing.border.CompoundBorder].getInsideBorder))
-            if (frame.isDisplayable) refresh()
-        })
+        // The colors set from the look and feel (the notes): set again
+        Theme.addListener(() => if (frame.isDisplayable) refresh())
     }
 
     def addPage(engText: String): SettingsPage = {
         val index = pageNames.length
         pageNames += engText
 
-        // The rows at the top left of the page
-        val grid = new JPanel(new GridBagLayout())
-        grid.setOpaque(false)
-        val north = new JPanel(new BorderLayout())
-        north.setOpaque(false)
-        north.add(grid, BorderLayout.WEST)
+        // The name of the page above it, the cards under it (they scroll)
+        val header = new JLabel()
+        header.putClientProperty(FlatClientProperties.STYLE, "font: 150%")
+        header.setBorder(new ScaledEmptyBorder(16, 24, 12, 24))
+        register(Binding(ignore, () => header.setText(conv(engText))))
+        val grid = new PagePanel()
+        grid.setBorder(new ScaledEmptyBorder(4, 24, 20, 24))
+        val scroll = new JScrollPane(grid, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                                     ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
+        scroll.setBorder(BorderFactory.createEmptyBorder())
+        scroll.setOpaque(false)
+        scroll.getViewport.setOpaque(false)
         val page = new JPanel(new BorderLayout())
-        page.setOpaque(false)
-        page.add(north, BorderLayout.NORTH)
+        page.add(header, BorderLayout.NORTH)
+        page.add(scroll, BorderLayout.CENTER)
         content.add(page, index.toString)
 
         new SettingsPage(conv, grid, register, () => refreshing, () => changed(), () => changedLater(),
@@ -977,11 +1050,8 @@ final class SettingsDialog(conv: String => String) {
         }
 
         cb.addPopupMenuListener(new PopupMenuListener {
-            // Also fitted and kept on the screen: a longer name added outside W10Wheel may widen the
-            // dialog
             def popupMenuWillBecomeVisible(e: PopupMenuEvent): Unit = {
                 withRefreshing(() => reload())
-                fit(frame)
             }
             def popupMenuWillBecomeInvisible(e: PopupMenuEvent): Unit = ()
             def popupMenuCanceled(e: PopupMenuEvent): Unit = ()
@@ -1008,8 +1078,9 @@ final class SettingsDialog(conv: String => String) {
     // dropPending: the change waiting to be stored is not stored (Reload: storing would write the
     // settings over the file edited outside W10Wheel, which is about to be read); onClick makes it
     // wait again if nothing could be read (restorePending)
+    // right: on the right of the bar (e.g. Open Dir, Reload: not of the properties chosen)
     def addPropertiesButton(engText: String, onClick: () => Unit, enabled: Option[() => Boolean] = None,
-                            dropPending: Boolean = false): Unit = {
+                            dropPending: Boolean = false, right: Boolean = false): Unit = {
         val b = new JButton()
         b.addActionListener(_ => {
             if (dropPending) {
@@ -1024,7 +1095,7 @@ final class SettingsDialog(conv: String => String) {
             try onClick() finally dropped = false
         })
         register(Binding(() => enabled.foreach(f => b.setEnabled(f())), () => b.setText(conv(engText))))
-        top.add(b)
+        if (right) topRight.add(b) else top.add(b)
     }
 
     // A button at the bottom left, for the whole dialog (e.g. Reset to defaults)
@@ -1076,8 +1147,15 @@ final class SettingsDialog(conv: String => String) {
             val first = !frame.isDisplayable
             // The settings may have been changed (e.g. Reload) or the language since it was shown
             retext()
-            frame.pack()
-            if (first) centerOnCursorDisplay(frame)
+            if (first) {
+                // Large enough for the explanations of the settings, within the working area
+                val gc = frame.getGraphicsConfiguration
+                val b = gc.getBounds
+                val in = Toolkit.getDefaultToolkit.getScreenInsets(gc)
+                frame.setSize(math.min(UIScale.scale(940), b.width - in.left - in.right),
+                              math.min(UIScale.scale(700), b.height - in.top - in.bottom))
+                centerOnCursorDisplay(frame)
+            }
             moveIntoWorkingArea(frame)
             frame.setVisible(true)
             // The focus on the list of the pages, not on the properties (the first control)
