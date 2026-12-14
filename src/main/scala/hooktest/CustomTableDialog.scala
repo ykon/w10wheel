@@ -92,6 +92,10 @@ object CustomTableDialog {
         grid.getTableHeader.setReorderingAllowed(false)
         grid.getTableHeader.setResizingAllowed(false)
         grid.setFillsViewportHeight(true)
+        // The lines between the cells (not drawn by FlatLaf by default): the empty rows and the two
+        // columns seen
+        grid.setShowGrid(true)
+        grid.setIntercellSpacing(new Dimension(1, 1))
         // A number being entered is set when another control is clicked (e.g. OK)
         grid.putClientProperty("terminateEditOnFocusLost", true)
 
@@ -126,8 +130,19 @@ object CustomTableDialog {
         val scroll = new JScrollPane(grid)
         scroll.setPreferredSize(new Dimension(UIScale.scale(300), UIScale.scale(320)))
 
+        // The texts above and under the grid wrapped at the width of the other controls (textWidth,
+        // set once they are laid out), not to widen the dialog. In pt: a px of the HTML of Swing is
+        // 1.3 pixels, a pt one pixel.
+        var textWidth = scroll.getPreferredSize.width
+        def html(text: String, width: Int): String = {
+            def esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            s"<html><div style='width: ${width}pt'>${esc(text)}</div></html>"
+        }
+
         // How a move is accelerated (Windows.getNearestIndex), above the grid
-        val hint = new JLabel(conv("A move is multiplied by the multiplier of the nearest threshold"))
+        val hint = new JLabel()
+        def showHint(): Unit =
+            hint.setText(html(conv("A move is multiplied by the multiplier of the nearest threshold"), textWidth))
         hint.setForeground(Theme.color("Label.disabledForeground", Color.GRAY))
         val insert = new JButton(conv("Insert Row"))
         val delete = new JButton(conv("Delete Row"))
@@ -140,9 +155,8 @@ object CustomTableDialog {
         val ok = new JButton(conv("OK"))
         val cancel = new JButton(conv("Cancel"))
 
-        // Why the table cannot be used, after the icon of a warning: wrapped at the width of the
-        // grid, not to widen the dialog; two lines kept when there is none (the dialog does not
-        // change its size as the numbers are entered)
+        // Why the table cannot be used, after the icon of a warning (wrapped as the hint); two lines
+        // kept when there is none (the dialog does not change its size as the numbers are entered)
         var why: Option[String] = None
         val note = new JLabel(" ") {
             override def getPreferredSize: Dimension = {
@@ -155,11 +169,9 @@ object CustomTableDialog {
         note.setIconTextGap(UIScale.scale(4))
         note.setVerticalAlignment(SwingConstants.TOP)
         note.setVerticalTextPosition(SwingConstants.TOP)
-        // In pt: a px of the HTML of Swing is 1.3 pixels, a pt one pixel
         def showWhy(): Unit = {
-            val width = scroll.getPreferredSize.width - note.getFontMetrics(note.getFont).getHeight - UIScale.scale(4)
-            def esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            note.setText(why.map(w => s"<html><div style='width: ${width}pt'>${esc(conv(w))}</div></html>").getOrElse(" "))
+            val width = textWidth - note.getFontMetrics(note.getFont).getHeight - note.getIconTextGap
+            note.setText(why.map(w => html(conv(w), width)).getOrElse(" "))
             noteIcon.kind = if (why.isDefined) NoteKind.Warning else NoteKind.Plain
             note.revalidate()
             note.repaint()
@@ -273,16 +285,22 @@ object CustomTableDialog {
             p.setMaximumSize(new Dimension(Int.MaxValue, p.getPreferredSize.height))
             p
         }
+        val rowButtons = row(Seq(insert, delete))
+        val copyRow = row(Seq(copyLabel, tablesBox, copy))
+        val buttons = row(Seq(ok, cancel), right = true)
+        textWidth = (Seq(scroll, rowButtons, copyRow, buttons).map(_.getPreferredSize.width)).max
+        showHint()
+        showWhy()
         val lower = new JPanel()
         lower.setLayout(new BoxLayout(lower, BoxLayout.Y_AXIS))
         note.setAlignmentX(Component.LEFT_ALIGNMENT)
-        lower.add(row(Seq(insert, delete)))
+        lower.add(rowButtons)
         lower.add(Box.createVerticalStrut(gap))
-        lower.add(row(Seq(copyLabel, tablesBox, copy)))
+        lower.add(copyRow)
         lower.add(Box.createVerticalStrut(UIScale.scale(8)))
         lower.add(note)
         lower.add(Box.createVerticalStrut(UIScale.scale(8)))
-        lower.add(row(Seq(ok, cancel), right = true))
+        lower.add(buttons)
 
         val panel = new JPanel(new BorderLayout(0, gap))
         panel.setBorder(new ScaledEmptyBorder(12, 12, 12, 12))

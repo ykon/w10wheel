@@ -24,7 +24,7 @@ import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
 // The kind of a note of a page (AddNote, AddStatus): its icon and its color. Warning: a setting
 // does not work as it is set (e.g. no trigger), in the color of the texts; Info: an explanation
 // (e.g. what a setting depends on), in gray; Plain: in gray without an icon (e.g. the state of the
-// custom table, under its check box).
+// custom table, under the choices of the table).
 enum NoteKind {
     case Info, Warning, Plain
 }

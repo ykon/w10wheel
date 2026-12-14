@@ -9,7 +9,9 @@ package hooktest
 // (CustomTableDialogTests.fs). The dialog is built, not shown: its cells set and its buttons clicked
 // in code, on the event dispatch thread.
 
-import javax.swing.SwingUtilities
+import javax.swing.{ LookAndFeel, SwingUtilities, UIManager }
+
+import com.formdev.flatlaf.{ FlatDarkLaf, FlatLightLaf }
 
 class CustomTableDialogSuite extends munit.FunSuite {
     private def onEdt[A](f: => A): A = {
@@ -139,18 +141,26 @@ class CustomTableDialogSuite extends munit.FunSuite {
             (Array.empty[String], Array.empty[String]), // no row
             (Array("2", "1"), Array("1.0", "2.0")), // not ascending
             (Array("1", "2"), Array("1.0", "-1")))  // a negative multiplier
-        for (conv <- Seq[String => String](identity, s => Locale.convLang(DataID.Japanese, s))) onEdt {
-            val widths = rows.map { initial =>
-                val d = CustomTableDialog.build(null, conv, "Test", initial, Seq(M5), validateAsContext)
-                try {
-                    d.dialog.pack()
-                    (d.error(), d.dialog.getWidth)
+        // In the look and feel of the tests, and in those of W10Wheel (Theme), set back after
+        val lafs = Seq[Option[() => LookAndFeel]](None, Some(() => new FlatLightLaf), Some(() => new FlatDarkLaf))
+        val original = onEdt(UIManager.getLookAndFeel)
+        try {
+            for (laf <- lafs; conv <- Seq[String => String](identity, s => Locale.convLang(DataID.Japanese, s))) onEdt {
+                laf.foreach(f => UIManager.setLookAndFeel(f()))
+                val widths = rows.map { initial =>
+                    val d = CustomTableDialog.build(null, conv, "Test", initial, Seq(M5), validateAsContext)
+                    try {
+                        d.dialog.pack()
+                        (d.error(), d.dialog.getWidth)
+                    }
+                    finally d.dialog.dispose()
                 }
-                finally d.dialog.dispose()
+                val lafName = UIManager.getLookAndFeel.getName
+                assertEquals(widths.map(_._1).distinct.length, rows.length, s"$lafName: $widths")
+                assertEquals(widths.map(_._2).distinct.length, 1, s"$lafName: $widths")
             }
-            assertEquals(widths.map(_._1).distinct.length, rows.length, widths)
-            assertEquals(widths.map(_._2).distinct.length, 1, widths)
         }
+        finally onEdt(UIManager.setLookAndFeel(original))
     }
 
     test("a multiplier is written with its decimal point, read back as the same number") {
