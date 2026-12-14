@@ -1133,7 +1133,7 @@ object Context {
     }
 
     private def resetSettings(owner: java.awt.Window): Unit = {
-        val text = s"${convLang("The language is kept.")}\n${convLang("Properties")}: ${shownPropertiesName(selectedProperties)}"
+        val text = s"${convLang("The language and the custom table are kept.")}\n${convLang("Properties")}: ${shownPropertiesName(selectedProperties)}"
         if (Dialog.confirm(owner, convLang("Reset all the settings to their defaults?"), text,
                            convLang("Reset to defaults")))
             resetToDefaults()
