@@ -155,10 +155,11 @@ object CustomTableDialog {
         note.setIconTextGap(UIScale.scale(4))
         note.setVerticalAlignment(SwingConstants.TOP)
         note.setVerticalTextPosition(SwingConstants.TOP)
+        // In pt: a px of the HTML of Swing is 1.3 pixels, a pt one pixel
         def showWhy(): Unit = {
             val width = scroll.getPreferredSize.width - note.getFontMetrics(note.getFont).getHeight - UIScale.scale(4)
             def esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            note.setText(why.map(w => s"<html><div style='width: ${width}px'>${esc(conv(w))}</div></html>").getOrElse(" "))
+            note.setText(why.map(w => s"<html><div style='width: ${width}pt'>${esc(conv(w))}</div></html>").getOrElse(" "))
             noteIcon.kind = if (why.isDefined) NoteKind.Warning else NoteKind.Plain
             note.revalidate()
             note.repaint()

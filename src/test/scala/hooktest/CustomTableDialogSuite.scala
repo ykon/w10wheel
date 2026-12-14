@@ -124,6 +124,35 @@ class CustomTableDialogSuite extends munit.FunSuite {
         }
     }
 
+    test("the dialog keeps its width whatever the reason shown under the grid") {
+        // As Context checks the numbers (editCustomTable), its texts
+        def validateAsContext(t: Array[Int], m: Array[Double]): Option[String] =
+            Context.checkCustomTable(t, m).map {
+                case Context.CustomTableError.ThresholdsInvalid => "The thresholds must be ascending numbers of 0 or more"
+                case Context.CustomTableError.MultipliersInvalid => "The multipliers must be numbers of 0 or more"
+                case Context.CustomTableError.LengthsDiffer => "Not used: the numbers of thresholds and multipliers differ"
+            }
+        val rows = Seq(
+            (Array("1", "2"), Array("1.0", "2.0")), // none
+            (Array("1", "x"), Array("1.0", "2.0")), // a threshold not a number
+            (Array("1", "2"), Array("1.0", "")),    // a multiplier not a number
+            (Array.empty[String], Array.empty[String]), // no row
+            (Array("2", "1"), Array("1.0", "2.0")), // not ascending
+            (Array("1", "2"), Array("1.0", "-1")))  // a negative multiplier
+        for (conv <- Seq[String => String](identity, s => Locale.convLang(DataID.Japanese, s))) onEdt {
+            val widths = rows.map { initial =>
+                val d = CustomTableDialog.build(null, conv, "Test", initial, Seq(M5), validateAsContext)
+                try {
+                    d.dialog.pack()
+                    (d.error(), d.dialog.getWidth)
+                }
+                finally d.dialog.dispose()
+            }
+            assertEquals(widths.map(_._1).distinct.length, rows.length, widths)
+            assertEquals(widths.map(_._2).distinct.length, 1, widths)
+        }
+    }
+
     test("a multiplier is written with its decimal point, read back as the same number") {
         assertEquals(CustomTableDialog.multiplierText(1.0), "1.0")
         assertEquals(CustomTableDialog.multiplierText(3.25), "3.25")
