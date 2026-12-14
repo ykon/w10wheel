@@ -1118,8 +1118,12 @@ object Context {
             case e: Exception => logger.warn(s"reset: $e")
         }
         // All the settings written (not only those changed in W10Wheel: one edited in the file and
-        // not reloaded would stay), the other lines of the file kept
-        storedSettings = new Properties.SProperties
+        // not reloaded would stay), the other lines of the file kept. Not the custom table, which is
+        // kept (not a setting reset): written only if it has been set since it was stored, else the
+        // lines of the file stay (e.g. edited there and not reloaded).
+        val stored = new Properties.SProperties
+        CustomTableKeys.foreach(k => storedSettings.getOption(k).foreach(v => stored.setProperty(k, v)))
+        storedSettings = stored
         // The lists of programs back to their defaults (no program excluded): their files deleted,
         // also if a list was as its defaults (the file may have been made since it was read)
         programListFiles.foreach { f =>
@@ -1129,7 +1133,7 @@ object Context {
     }
 
     private def resetSettings(owner: java.awt.Window): Unit = {
-        val text = s"${convLang("The language is kept.")}\n${convLang("Properties")}: ${shownPropertiesName(selectedProperties)}"
+        val text = s"${convLang("The language and the custom table are kept.")}\n${convLang("Properties")}: ${shownPropertiesName(selectedProperties)}"
         if (Dialog.confirm(owner, convLang("Reset all the settings to their defaults?"), text,
                            convLang("Reset to defaults")))
             resetToDefaults()
@@ -1512,9 +1516,40 @@ object Context {
         case _ => id
     }
 
-    // A number of the custom table as in the properties file (no ".0" for a whole number)
-    private def numberText(d: Double): String =
-        java.math.BigDecimal.valueOf(d).stripTrailingZeros.toPlainString
+    // The ID of the custom table among the choices of the table (not a value of accelMultiplier)
+    private val CustomTableItem = "Custom"
+
+    // The custom table edited in a dialog over the settings dialog: started from the table of the
+    // properties (its numbers as they are in the file if it is not valid, to be fixed), else from
+    // the table chosen. Set by OK, chosen (it is made to be used), and stored as the other settings.
+    // On the Swing thread.
+    private def editCustomTable(dialog: SettingsDialog): Unit = {
+        def texts(t: Array[Int], m: Array[Double]) =
+            (t.map(_.toString), m.map(CustomTableDialog.multiplierText))
+        val initial = customTableState match {
+            case CustomTableState.Loaded(t, m) => texts(t, m)
+            case CustomTableState.Invalid(_) =>
+                def raw(key: String) = try prop.getArray(key) catch { case _: NoSuchElementException => Array.empty[String] }
+                (raw(DataID.customAccelThreshold), raw(DataID.customAccelMultiplier))
+            case CustomTableState.NotWritten => texts(Accel.TD, Accel.multiplier.dArray)
+        }
+        val tables = accelItems.map { case (id, text) => (text, Accel.TD, Accel.getMultiplier(id).dArray) }
+        // As the file is checked (setCustomAccelOfProperty): the rows have both numbers
+        def validate(t: Array[Int], m: Array[Double]): Option[String] = checkCustomTable(t, m).map {
+            case CustomTableError.ThresholdsInvalid => "The thresholds must be ascending numbers of 0 or more"
+            case CustomTableError.MultipliersInvalid => "The multipliers must be numbers of 0 or more"
+            case CustomTableError.LengthsDiffer => "Not used: the numbers of thresholds and multipliers differ"
+        }
+        CustomTableDialog.ask(dialog.frame, convLang, convLang("Custom Table"), initial, tables, validate).foreach {
+            case (t, m) =>
+                onHook {
+                    setCustomTable(t, m)
+                    setBooleanOfName(DataID.customAccelTable, true)
+                }
+                storeProperties
+                dialog.refreshValues()
+        }
+    }
 
     // The settings dialog (as in W10Wheel.NET). A change is applied and stored at once. Not for Pause
     // (in the tray menu): it is not stored.
@@ -1674,25 +1709,43 @@ object Context {
         val customUsed = () => !Accel.customDisabled && Accel.customTable
         addBoolIf(accel, "Enabled", DataID.accelTable, accelUsed,
                   "Accelerates the scroll by the speed of the move, with the multipliers of the table")
-        // The multipliers are not used with the custom table (getAccelMultiplier)
-        accel.addRadioButtons(accelItems, id => id == Accel.multiplier.name, id => onHook(setAccelMultiplier(id)),
-                              enabled = Some(() => accelUsed() && Accel.table && !customUsed()),
-                              tip = Some("The multipliers of the table"), key = Some(DataID.accelMultiplier))
-        accel.addCheck("Custom Table", getBool(DataID.customAccelTable), setBool(DataID.customAccelTable),
-                       enabled = Some(() => accelUsed() && Accel.table && !Accel.customDisabled),
-                       tip = Some("Uses customAccelThreshold and customAccelMultiplier of the properties file (only when they are valid)"),
-                       key = Some(DataID.customAccelTable))
-        // The custom table as read from the properties: why it cannot be checked (a warning if it is
-        // not valid, else a plain text: the info icon is for the note of the page)
+        // The custom table is one of the choices of the table: chosen, it is used instead of the
+        // multipliers (getAccelMultiplier), which are kept (customAccelTable and accelMultiplier stay
+        // two settings, as in the files). Only a valid one can be chosen: if it is not (e.g. edited in
+        // the file), the multipliers used are shown chosen.
+        def isCurrentTable(id: String) =
+            if (id == CustomTableItem) customUsed() else !customUsed() && id == Accel.multiplier.name
+        def setTable(id: String): Unit = onHook {
+            if (id == CustomTableItem)
+                setBooleanOfName(DataID.customAccelTable, true)
+            else {
+                setAccelMultiplier(id)
+                setBooleanOfName(DataID.customAccelTable, false)
+            }
+        }
+        accel.addRadioButtons(accelItems :+ (CustomTableItem -> "Custom Table"), isCurrentTable, setTable,
+                              enabled = Some(() => accelUsed() && Accel.table),
+                              tip = Some("The multipliers of the table"), key = Some(DataID.accelMultiplier),
+                              itemEnabled = Some(id => id != CustomTableItem || !Accel.customDisabled),
+                              itemTip = Some(id =>
+                                  if (id == CustomTableItem)
+                                      Some(("The table made with Edit... (only when it is valid)", DataID.customAccelTable))
+                                  else None))
+        // The custom table as read from the properties or set: why it cannot be chosen (a warning if
+        // it is not valid, else a plain text: the info icon is for the note of the page), or its
+        // range (the multipliers as the tables show them: 1.0)
         accel.addStatus(() => customTableState match {
-            case CustomTableState.NotWritten => Some((NoteKind.Plain, convLang("Not in the properties file")))
+            case CustomTableState.NotWritten => Some((NoteKind.Plain, convLang("Not made yet")))
             case CustomTableState.Invalid(why) => Some((NoteKind.Warning, convLang(why)))
             case CustomTableState.Loaded(t, m) =>
-                val args = Seq(t.length.toString, t.head.toString, t.last.toString, numberText(m.head), numberText(m.last))
+                val num = CustomTableDialog.multiplierText
+                val args = Seq(t.length.toString, t.head.toString, t.last.toString, num(m.head), num(m.last))
                 val text = java.text.MessageFormat.format(
                     convLang("Loaded: {0} steps (thresholds {1} ... {2}, multipliers {3} ... {4})"), args*)
                 Some((NoteKind.Plain, text))
         }, indent = true)
+        accel.addButton("Edit...", () => editCustomTable(dialog), enabled = Some(() => accelUsed() && Accel.table),
+                        tip = Some("Makes the custom table: the multiplier of each threshold of the move"), indent = true)
         accel.addNote("Not used while Real Wheel Mode is enabled")
 
         val realWheel = dialog.addPage("Real Wheel Mode")
@@ -1963,7 +2016,8 @@ object Context {
         setStringOfProperty(DataID.firstTrigger, setTrigger)
     }
 
-    // The custom accel table as read from the properties (shown in the settings dialog)
+    // The custom accel table as read from the properties, or as set in the settings dialog
+    // (setCustomTable): shown there, and why it is not used
     private enum CustomTableState {
         case NotWritten
         case Invalid(why: String)
@@ -1971,6 +2025,29 @@ object Context {
     }
 
     @volatile private var customTableState: CustomTableState = CustomTableState.NotWritten
+
+    // The keys of the custom table in the properties
+    private val CustomTableKeys = List(DataID.customAccelThreshold, DataID.customAccelMultiplier)
+
+    // Why a custom table cannot be used, as its lines are checked: the thresholds are looked up in
+    // ascending order (Windows.getNearestIndex), and a multiplier that is not a number (NaN,
+    // Infinity: parsed without error) would make the delta invalid
+    private[hooktest] enum CustomTableError {
+        case LengthsDiffer, ThresholdsInvalid, MultipliersInvalid
+    }
+
+    private[hooktest] def checkCustomTable(thresholds: Array[Int], multipliers: Array[Double]): Option[CustomTableError] = {
+        val isAscending = thresholds.sliding(2).forall(p => p.length < 2 || p(0) < p(1))
+        if (thresholds.length != multipliers.length) Some(CustomTableError.LengthsDiffer)
+        else if (!(thresholds.forall(_ >= 0) && isAscending)) Some(CustomTableError.ThresholdsInvalid)
+        else if (!multipliers.forall(d => java.lang.Double.isFinite(d) && d >= 0.0)) Some(CustomTableError.MultipliersInvalid)
+        else None
+    }
+
+    // The custom table as written in the file: numbers separated by ", " (as in the Readme), a
+    // multiplier as the settings dialog shows it (CustomTableDialog.multiplierText)
+    private[hooktest] def formatCustomTable(thresholds: Array[Int], multipliers: Array[Double]): (String, String) =
+        (thresholds.mkString(", "), multipliers.map(CustomTableDialog.multiplierText).mkString(", "))
 
     private def setCustomAccelOfProperty: Unit = {
         // Without a valid custom table in this file, do not keep the table of the previous file
@@ -1986,31 +2063,25 @@ object Context {
                 val cat = prop.getIntArray(DataID.customAccelThreshold)
                 val cam = prop.getDoubleArray(DataID.customAccelMultiplier)
 
-                // The thresholds are looked up in ascending order (Windows.getNearestIndex), and a
-                // multiplier that is not a number (NaN, Infinity: parsed without error) would make
-                // the delta invalid
-                val isAscending = cat.sliding(2).forall(p => p.length < 2 || p(0) < p(1))
-                val isValidThreshold = cat.forall(_ >= 0) && isAscending
-                val isValidMultiplier = cam.forall(d => java.lang.Double.isFinite(d) && d >= 0.0)
+                checkCustomTable(cat, cam) match {
+                    case _ if cat.length == 0 && cam.length == 0 =>
+                        // Written without values (e.g. customAccelThreshold=,): shown as not written
+                        // (the state set above), not as numbers that differ
+                        ()
+                    case Some(CustomTableError.LengthsDiffer) =>
+                        customTableState = CustomTableState.Invalid("Not used: the numbers of thresholds and multipliers differ")
+                    case Some(CustomTableError.ThresholdsInvalid) =>
+                        customTableState = CustomTableState.Invalid("Not used: the thresholds must be ascending numbers of 0 or more")
+                    case Some(CustomTableError.MultipliersInvalid) =>
+                        customTableState = CustomTableState.Invalid("Not used: the multipliers must be numbers of 0 or more")
+                    case None =>
+                        logger.debug(s"customAccelThreshold: ${cat.toList}")
+                        logger.debug(s"customAccelMultiplier: ${cam.toList}")
 
-                if (cat.length == 0 && cam.length == 0)
-                    // Written without values (e.g. customAccelThreshold=,): shown as not written
-                    // (the state set above), not as numbers that differ
-                    ()
-                else if (cat.length != cam.length)
-                    customTableState = CustomTableState.Invalid("Not used: the numbers of thresholds and multipliers differ")
-                else if (!isValidThreshold)
-                    customTableState = CustomTableState.Invalid("Not used: the thresholds must be ascending numbers of 0 or more")
-                else if (!isValidMultiplier)
-                    customTableState = CustomTableState.Invalid("Not used: the multipliers must be numbers of 0 or more")
-                else {
-                    logger.debug(s"customAccelThreshold: ${cat.toList}")
-                    logger.debug(s"customAccelMultiplier: ${cam.toList}")
-
-                    Accel.customThreshold = cat
-                    Accel.customMultiplier = cam
-                    Accel.customDisabled = false
-                    customTableState = CustomTableState.Loaded(cat, cam)
+                        Accel.customThreshold = cat
+                        Accel.customMultiplier = cam
+                        Accel.customDisabled = false
+                        customTableState = CustomTableState.Loaded(cat, cam)
                 }
             }
             catch {
@@ -2021,6 +2092,16 @@ object Context {
                     customTableState = CustomTableState.Invalid("Not used: a value is not a number")
             }
         }
+    }
+
+    // The custom table set in the settings dialog (valid: checked there), in prop as its lines are
+    // read, and applied as a load applies them: then stored with the settings (setSettings). On the
+    // hook thread.
+    private def setCustomTable(thresholds: Array[Int], multipliers: Array[Double]): Unit = {
+        val (ts, ms) = formatCustomTable(thresholds, multipliers)
+        prop.setProperty(DataID.customAccelThreshold, ts)
+        prop.setProperty(DataID.customAccelMultiplier, ms)
+        setCustomAccelOfProperty
     }
 
     private def setAccelOfProperty: Unit = {
@@ -2058,7 +2139,9 @@ object Context {
     // The settings before the first load (the default values), written as in a properties file
     private val defaultProp = new Properties.SProperties
 
-    // Write the settings to p (the custom accel table is not written: it is only read)
+    // Write the settings to p. The custom accel table too, if it is valid: its lines as they were
+    // read are not written again (the same numbers, as at the load: storedSettings), only when it is
+    // set (setCustomTable). Not valid or not written: the lines of the file stay as they are.
     private def setSettings(p: Properties.SProperties): Unit = {
         val set = (n: String, v: String) => p.setProperty(n, v)
 
@@ -2072,6 +2155,14 @@ object Context {
 
         BooleanNames.foreach(n => p.setBoolean(n, getBooleanOfName(n)))
         NumberNames.foreach(n => p.setInt(n, getNumberOfName(n)))
+
+        customTableState match {
+            case CustomTableState.Loaded(t, m) =>
+                val (ts, ms) = formatCustomTable(t, m)
+                set(DataID.customAccelThreshold, ts)
+                set(DataID.customAccelMultiplier, ms)
+            case _ => ()
+        }
     }
 
     private def getSelectedPropertiesPath =
@@ -2119,9 +2210,16 @@ object Context {
         p
     }
 
-    // The settings changed since they were loaded or stored (current: as running)
-    private def changedSettings(current: Properties.SProperties): List[String] =
-        current.keys.filter(k => current.getOption(k) != storedSettings.getOption(k))
+    // The settings changed since they were loaded or stored (current: as running). The thresholds and
+    // the multipliers of the custom table together: one written alone could be of another length
+    // than the other in the file (e.g. a row added there, and the multipliers changed in W10Wheel).
+    private def changedSettings(current: Properties.SProperties): List[String] = {
+        val changed = current.keys.filter(k => current.getOption(k) != storedSettings.getOption(k))
+        if (CustomTableKeys.exists(changed.contains))
+            changed ++ CustomTableKeys.filter(k => !changed.contains(k) && current.containsKey(k))
+        else
+            changed
+    }
 
     private def hasUnstoredSettings: Boolean =
         changedSettings(currentSettings).nonEmpty
@@ -2566,10 +2664,10 @@ object Context {
         logger.debug("storeProperties")
 
         // Only the settings changed since they were loaded (or stored) are written, in the file as it
-        // is now: what was edited in it meanwhile (other settings too), its other keys (e.g.
-        // customAccelThreshold), its comments and the order of its lines are kept. A setting changed
-        // in both is written. The file of Default not found is written with all the settings (the
-        // first store). Other properties not found have been renamed or deleted outside W10Wheel
+        // is now: what was edited in it meanwhile (other settings too), its other keys, its comments
+        // and the order of its lines are kept (the custom table: its lines too, until it is set). A
+        // setting changed in both is written. The file of Default not found is written with all the
+        // settings (the first store). Other properties not found have been renamed or deleted outside W10Wheel
         // since they were loaded: not written again (they would come back under the old name); if
         // settings have changed, they are not stored, which is told. Not stored if the properties
         // could not be loaded (the settings would be those of other properties, or defaults). The
@@ -2746,5 +2844,8 @@ object Context {
         // The default values kept as at startup, before any setting is changed (the first load
         // would keep the settings as they are then)
         def saveDefaults(): Unit = saveDefaultsOnce()
+        // The custom table set as by the settings dialog
+        def setCustomTable(thresholds: Array[Int], multipliers: Array[Double]): Unit =
+            Context.setCustomTable(thresholds, multipliers)
     }
 }
