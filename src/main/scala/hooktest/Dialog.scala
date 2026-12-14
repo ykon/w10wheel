@@ -205,7 +205,7 @@ object Dialog {
             restart.setToolTipText(convLang("Windows asks for permission (User Account Control)"))
             val lineHeight = restart.getFontMetrics(restart.getFont).getHeight
             SettingsUI.shieldIcon(lineHeight).foreach(restart.setIcon)
-            val continueWithout = new JButton(convLang("Continue without administrator rights"))
+            val continueWithout = new JButton(convLang("Continue anyway"))
             // Larger than the buttons of the other boxes: the choice of the startup, at a glance
             Seq(restart, continueWithout).foreach(b => {
                 b.putClientProperty(FlatClientProperties.STYLE, "margin: 6,18,6,18")
