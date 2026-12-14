@@ -68,8 +68,10 @@ private[hooktest] object SettingsUI {
     // A note with the icon of its kind before it (getNote: its kind and its text, already converted;
     // None: empty). It keeps the height of a line when empty: the page does not change its size.
     // indent: in the units of the UI (not scaled).
-    def noteRow(getNote: () => Option[(NoteKind, String)], indent: Int): (JComponent, Binding) = {
-        val label = new JLabel(" ")
+    // wrap: the text wraps to the width given (WrapLabel: in a card, on a page), else on one line
+    def noteRow(getNote: () => Option[(NoteKind, String)], indent: Int, wrap: Boolean = false): (JComponent, Binding) = {
+        val label = if (wrap) new WrapLabel(secondary = false) else new JLabel()
+        label.setText(" ")
         val icon = new NoteIcon(NoteKind.Plain, () => label.getFontMetrics(label.getFont).getHeight)
         label.setIcon(icon)
         label.setBorder(new ScaledEmptyBorder(0, indent, 0, 0))
@@ -295,7 +297,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                         heading: Boolean = false, titleIcon: Option[NoteKind] = None): CardParts = {
         val card = new Card
         val t = title.map(engText => {
-            val l = new JLabel()
+            // Wrapped as the explanation: a long name (e.g. a warning before a button) is not cut
+            val l = new WrapLabel(secondary = false)
             if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 120%")
             titleIcon.foreach(kind => {
                 l.setIcon(new NoteIcon(kind, () => l.getFontMetrics(l.getFont).getHeight))
@@ -334,12 +337,6 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             val b = f()
             cs.foreach(_.setEnabled(b))
         }, ignore)))
-
-    private def label(engText: String): JLabel = {
-        val l = new JLabel()
-        register(Binding(ignore, () => l.setText(conv(engText))))
-        l
-    }
 
     private def onChange(set: () => Unit): Unit = {
         if (!isRefreshing()) {
@@ -395,7 +392,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
     // A note out of the cards (e.g. what the settings of the page depend on)
     private def addNote(getNote: () => Option[(NoteKind, String)], indent: Boolean): Unit = {
-        val (c, binding) = noteRow(getNote, if (indent) INDENT else 0)
+        val (c, binding) = noteRow(getNote, if (indent) INDENT else 0, wrap = true)
         register(binding)
         c.setBorder(BorderFactory.createCompoundBorder(c.getBorder, new ScaledEmptyBorder(0, 4, 0, 0)))
         addRow(c, top = 10)
@@ -481,7 +478,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             keyTip(Seq(cb), key)
             cb
         }
-        setControl(parts, row(made, 12), named = made.headOption)
+        setControl(parts, row(made, 12), named = made.headOption, tip = tip)
         enableWith(parts.texts ++ made, enabled)
     }
 
@@ -500,7 +497,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             sw.setEnabled(b)
             cb.setEnabled(b && sw.isSelected)
         }, ignore))
-        keyTip(Seq(cb), key)
+        keyTip(Seq(cb, sw), key)
         setControl(parts, row(Seq(cb, sw), 16), named = Some(sw), tip = tip)
     }
 
@@ -543,7 +540,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     def addStatus(getNote: () => Option[(NoteKind, String)], indent: Boolean = false, inCard: Boolean = true): Unit =
         lastCard match {
             case Some(card) if inCard =>
-                val (c, binding) = noteRow(getNote, 0)
+                val (c, binding) = noteRow(getNote, 0, wrap = true)
                 register(binding)
                 register(Binding(() => c.setVisible(getNote().exists(_._2.nonEmpty)), ignore))
                 card.addText(c)
@@ -939,7 +936,8 @@ final class SettingsDialog(conv: String => String) {
     private def retext(): Unit = {
         withRefreshing(() => {
             frame.setTitle(s"${Context.PROGRAM_NAME} - ${conv("Settings")}")
-            val sel = math.max(0, nav.getSelectedIndex)
+            val sel = pendingPage.getOrElse(math.max(0, nav.getSelectedIndex))
+            pendingPage = None
             navModel.clear()
             pageNames.foreach(n => navModel.addElement(conv(n)))
             nav.setSelectedIndex(sel)
@@ -1070,6 +1068,19 @@ final class SettingsDialog(conv: String => String) {
         scroll.setBorder(BorderFactory.createEmptyBorder())
         scroll.setOpaque(false)
         scroll.getViewport.setOpaque(false)
+        // The height of the page depends on its width (the texts wrap), which the scroll pane
+        // gives only after deciding on its scroll bar (from the height at the width it had, e.g. 0
+        // when first shown, or that of the maximized window): laid out again at the new width
+        var viewportWidth = -1
+        scroll.getViewport.addComponentListener(new java.awt.event.ComponentAdapter {
+            override def componentResized(e: java.awt.event.ComponentEvent): Unit = {
+                val w = scroll.getViewport.getWidth
+                if (w != viewportWidth) {
+                    viewportWidth = w
+                    grid.revalidate()
+                }
+            }
+        })
         val page = new JPanel(new BorderLayout())
         page.add(header, BorderLayout.NORTH)
         page.add(scroll, BorderLayout.CENTER)
@@ -1201,12 +1212,19 @@ final class SettingsDialog(conv: String => String) {
 
     def isVisible: Boolean = frame.isVisible
 
+    // The page chosen before the list of the pages is made (the texts set when the dialog is first
+    // shown, retext)
+    private var pendingPage: Option[Int] = None
+
     // The page of engText (as given to addPage) shown, e.g. About from the tray menu
     def selectPage(engText: String): Unit = {
         val i = pageNames.indexOf(engText)
         if (i >= 0) {
-            nav.setSelectedIndex(i)
-            nav.ensureIndexIsVisible(i)
+            if (i < navModel.size) {
+                nav.setSelectedIndex(i)
+                nav.ensureIndexIsVisible(i)
+            }
+            else pendingPage = Some(i)
         }
     }
 

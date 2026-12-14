@@ -1275,11 +1275,12 @@ object Context {
     private def refreshIfAutoStartNotShown(): Unit =
         if (autoStartKey(autoStartStatus) != autoStartShown) Option(settingsDialog).foreach(_.refreshValues())
 
-    // Read again (later), and the dialog refreshed if it does not show it (or the switch shows what
-    // it was turned to)
-    private def readAutoStartStatus(): Unit = {
+    // Read again (later), and the dialog refreshed if it does not show it. turned: at the end of
+    // turning the switch (registerAutoStart, unregisterAutoStart), which then shows the state again;
+    // not by the other reads meanwhile (e.g. the dialog activated between two questions).
+    private def readAutoStartStatus(turned: Boolean = false): Unit = {
         def refresh(): Unit =
-            if (autoStartTurning.isDefined) {
+            if (turned) {
                 autoStartTurning = None
                 Option(settingsDialog).foreach(_.refreshValues())
             }
@@ -1398,12 +1399,13 @@ object Context {
                 case scala.util.Success(others) =>
                     if (!isAutoStartHere) confirmRegister(owner, exe, others)
             }
-            // The switch shows the state again (confirmRegister reads it too)
-            readAutoStartStatus()
+            // The switch shows the state again
+            readAutoStartStatus(turned = true)
         }))
     })
 
-    // The rest of registerAutoStart, once the other auto starts are found (others)
+    // The rest of registerAutoStart, once the other auto starts are found (others): it reads the
+    // state again after it
     private def confirmRegister(owner: java.awt.Window, exe: String, others: Seq[AutoStart.Found]): Unit = {
         // Registered for another W10Wheel.exe (e.g. W10Wheel.NET, or a copy in another folder): the
         // task is the same (taskName), replaced by the registration. Said as a replacement, with
@@ -1439,7 +1441,6 @@ object Context {
                     Dialog.showError(owner, convLang("The auto start could not be registered"), new Exception(AutoStart.errorMessage(e)))
             }
         }
-        readAutoStartStatus()
     }
 
     // The task of W10Wheel deleted after a confirmation (the other auto starts are left as they
@@ -1454,7 +1455,7 @@ object Context {
                     Dialog.showError(owner, convLang("The auto start could not be unregistered"), new Exception(AutoStart.errorMessage(e)))
             }
         }
-        readAutoStartStatus()
+        readAutoStartStatus(turned = true)
     }
 
     // From the settings dialog (owner). The settings of the selected properties are stored first: if
@@ -1866,10 +1867,8 @@ object Context {
     private val AboutPage = "About"
 
     // From the tray menu: the settings dialog on its last page, About. On the Swing thread.
-    def showAbout(): Unit = {
-        showSettingsDialog()
-        settingsDialog.selectPage(AboutPage)
-    }
+    def showAbout(): Unit =
+        showSettingsDialog(Some(AboutPage))
 
     // The program (.exe) of a file chosen: its full path (normalized, as the list keeps it), a
     // shortcut the dialog has not taken for its target taken for it (through a shortcut to a
@@ -1952,11 +1951,13 @@ object Context {
         })
 
     // From the tray menu, on the Swing thread
-    def showSettingsDialog(): Unit = {
+    // page: shown first (e.g. About), chosen before the dialog is shown (not after another one)
+    def showSettingsDialog(page: Option[String] = None): Unit = {
         if (settingsDialog == null) {
             settingsDialog = createSettingsDialog()
             setDialogOwner()
         }
+        page.foreach(settingsDialog.selectPage)
         settingsDialog.show()
         // Maybe changed outside W10Wheel since it was shown (e.g. in Task Scheduler): also when the
         // dialog is already active (show does not activate it again)

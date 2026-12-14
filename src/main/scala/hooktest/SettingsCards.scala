@@ -69,8 +69,9 @@ private[hooktest] object Cards {
 import Cards._
 
 // A text that wraps to the width it is given, at the spaces and between the characters of Japanese
-// (a line break of the text: a new line). secondary: an explanation, in gray. A label: its text is
-// read by the accessibility, and its font is the theme's.
+// (a line break of the text: a new line), within its border, after its icon (in the middle of the
+// first line, e.g. of a note). secondary: an explanation, in gray. A label: its text is read by the
+// accessibility, and its font is the theme's.
 private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with HeightForWidth {
     setVerticalAlignment(SwingConstants.TOP)
 
@@ -112,14 +113,28 @@ private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with 
         }
     }
 
-    def heightFor(width: Int): Int = linesAt(width).length * lineHeight
+    // The width of the icon and its gap before the text
+    private def iconSpace: Int =
+        Option(getIcon).map(_.getIconWidth).filter(_ > 0).map(_ + getIconTextGap).getOrElse(0)
+
+    private def textWidth(width: Int): Int = {
+        val in = getInsets
+        width - in.left - in.right - iconSpace
+    }
+
+    def heightFor(width: Int): Int = {
+        val in = getInsets
+        val icon = Option(getIcon).map(_.getIconHeight).getOrElse(0)
+        in.top + in.bottom + math.max(linesAt(textWidth(width)).length * lineHeight, icon)
+    }
 
     override def getPreferredSize: Dimension = {
         if (isPreferredSizeSet) super.getPreferredSize
         else {
             val fm = getFontMetrics(getFont)
             val lines = Option(getText).getOrElse("").split("\n", -1)
-            val w = lines.map(fm.stringWidth).maxOption.getOrElse(0)
+            val in = getInsets
+            val w = in.left + in.right + iconSpace + lines.map(fm.stringWidth).maxOption.getOrElse(0)
             new Dimension(w, heightFor(if (getWidth > 0) getWidth else w))
         }
     }
@@ -136,9 +151,12 @@ private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with 
                 else if (isEnabled) getForeground
                 else uiColor("Label.disabledForeground", Color.GRAY))
             val fm = g2.getFontMetrics
-            var y = fm.getAscent
-            linesAt(getWidth).foreach(line => {
-                com.formdev.flatlaf.ui.FlatUIUtils.drawString(this, g2, line, 0, y)
+            val in = getInsets
+            Option(getIcon).foreach(i => i.paintIcon(this, g2, in.left, in.top + (fm.getHeight - i.getIconHeight) / 2))
+            val x = in.left + iconSpace
+            var y = in.top + fm.getAscent
+            linesAt(textWidth(getWidth)).foreach(line => {
+                com.formdev.flatlaf.ui.FlatUIUtils.drawString(this, g2, line, x, y)
                 y += fm.getHeight
             })
         }
@@ -191,7 +209,7 @@ private[hooktest] final class ToggleSwitch extends JCheckBox {
         }
     })
 
-    // The look and feel set again: the knob where the setting is
+    // The look and feel set again: no border (the switch is the icon alone)
     override def updateUI(): Unit = {
         super.updateUI()
         setBorder(BorderFactory.createEmptyBorder())
@@ -225,9 +243,12 @@ private[hooktest] final class ToggleSwitch extends JCheckBox {
                 // The focus ring (as the other controls of FlatLaf have)
                 if (hasFocus) {
                     g2.setColor(uiColor("Component.focusColor", accent))
-                    val r = new java.awt.geom.RoundRectangle2D.Float(x0 - pad + 0.5f, y0 - pad + 0.5f,
-                                                                    w + pad * 2 - 1, h + pad * 2 - 1, h + pad * 2, h + pad * 2)
-                    g2.setStroke(new BasicStroke(scale(2).toFloat))
+                    // Within the icon: the stroke inside by half its width (not cut at a high scale)
+                    val sw = scale(2).toFloat
+                    val r = new java.awt.geom.RoundRectangle2D.Float(x0 - pad + sw / 2, y0 - pad + sw / 2,
+                                                                    w + pad * 2 - sw, h + pad * 2 - sw,
+                                                                    h + pad * 2 - sw, h + pad * 2 - sw)
+                    g2.setStroke(new BasicStroke(sw))
                     g2.draw(r)
                 }
 
@@ -338,7 +359,7 @@ private[hooktest] final class Card extends JPanel(null) with HeightForWidth {
 
     def heightFor(width: Int): Int = {
         val top = math.max(textsHeight(width), control.map(_.getPreferredSize.height).getOrElse(0))
-        val b = body.map(c => heightOf(c, width - padX * 2) + (if (top > 0) bodyGap else 0)).getOrElse(0)
+        val b = body.map(c => heightOf(c, math.max(0, width - padX * 2)) + (if (top > 0) bodyGap else 0)).getOrElse(0)
         padY * 2 + top + b
     }
 
@@ -369,7 +390,7 @@ private[hooktest] final class Card extends JPanel(null) with HeightForWidth {
         })
         body.foreach(c => {
             val by = padY + top + (if (top > 0) bodyGap else 0)
-            val bw = width - padX * 2
+            val bw = math.max(0, width - padX * 2)
             c.setBounds(padX, by, bw, heightOf(c, bw))
         })
     }
