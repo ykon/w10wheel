@@ -10,6 +10,7 @@ import java.util.concurrent.{ CountDownLatch, TimeUnit }
 import javax.swing._
 import javax.swing.event.{ DocumentEvent, DocumentListener }
 
+import com.formdev.flatlaf.FlatClientProperties
 import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
 
 // The message boxes (Swing, JOptionPane), in the language of W10Wheel.
@@ -205,6 +206,12 @@ object Dialog {
             val lineHeight = restart.getFontMetrics(restart.getFont).getHeight
             SettingsUI.shieldIcon(lineHeight).foreach(restart.setIcon)
             val continueWithout = new JButton(convLang("Continue without administrator rights"))
+            // Larger than the buttons of the other boxes: the choice of the startup, at a glance
+            Seq(restart, continueWithout).foreach(b => {
+                b.putClientProperty(FlatClientProperties.STYLE, "margin: 6,18,6,18")
+                b.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(150))
+                b.putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, Integer.valueOf(36))
+            })
 
             val pane = new JOptionPane(panel, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
                                        Array[AnyRef](restart, continueWithout), restart)
