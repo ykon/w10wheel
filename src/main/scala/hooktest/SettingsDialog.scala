@@ -130,6 +130,16 @@ private[hooktest] object SettingsUI {
         w.setLocation(b.x + (b.width - w.getWidth) / 2, b.y + (b.height - w.getHeight) / 2)
     }
 
+    // A button that opens a page in the browser (e.g. GitHub in About)
+    def linkButton(text: String, url: String): JButton = {
+        val b = new JButton(text)
+        b.addActionListener(_ => {
+            try Desktop.getDesktop.browse(new java.net.URI(url))
+            catch { case e: Exception => Logger.getLogger().warn(s"browse: $e") }
+        })
+        b
+    }
+
     // A tooltip in HTML: the lines of the text, and the key on a line of its own
     def tipText(text: String, key: Option[String]): String = {
         def esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -406,6 +416,54 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         enableWith(parts.texts :+ sw, enabled)
     }
 
+    // A switch of an action, not of a setting (e.g. the auto start, registered when it is turned
+    // on): get, what it shows (e.g. registered); toggled, called with what the user turned it to
+    // (nothing stored: the action refreshes the dialog when it is done). enabled: as addCheck.
+    def addSwitch(engText: String, get: () => Boolean, toggled: Boolean => Unit,
+                  enabled: Option[() => Boolean] = None, tip: Option[String] = None): Unit = {
+        val parts = addCard(Some(engText), tip, None, indent = false)
+        val sw = new ToggleSwitch()
+        sw.addActionListener(_ => if (!isRefreshing()) {
+            beforeAction()
+            toggled(sw.isSelected)
+        })
+        register(Binding(() => sw.setSelected(get()), ignore))
+        setControl(parts, sw, tip = tip)
+        enableWith(parts.texts :+ sw, enabled)
+    }
+
+    // A card of facts (e.g. About): its heading, then each name (converted) and its value (read
+    // when the texts are set, e.g. Yes or No in the language); link: a text and the page it opens
+    // in the browser, a button on the right of the heading
+    def addInfo(heading: String, rows: Seq[(String, () => String)], link: Option[(String, String)] = None): Unit = {
+        val parts = addCard(Some(heading), None, None, indent = false, heading = true)
+        val grid = new JPanel(new GridBagLayout())
+        grid.setOpaque(false)
+        rows.zipWithIndex.foreach { case ((name, value), i) =>
+            val n = new JLabel()
+            n.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground")
+            val v = new JLabel()
+            register(Binding(ignore, () => {
+                n.setText(conv(name))
+                v.setText(value())
+            }))
+            val gc = new GridBagConstraints()
+            gc.gridy = i
+            gc.anchor = GridBagConstraints.LINE_START
+            gc.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), UIScale.scale(24))
+            grid.add(n, gc)
+            val gv = new GridBagConstraints()
+            gv.gridy = i
+            gv.gridx = 1
+            gv.weightx = 1
+            gv.anchor = GridBagConstraints.LINE_START
+            gv.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), 0)
+            grid.add(v, gv)
+        }
+        link.foreach { case (text, url) => parts.card.setControl(linkButton(text, url)) }
+        parts.card.setBody(grid)
+    }
+
     // Check boxes side by side (e.g. the modifier keys of the drag triggers), on the card of the
     // label: each its text, how it is read and set. enabled, indent: as addCheck, for all.
     def addChecks(labelText: String, checks: Seq[(String, () => Boolean, Boolean => Unit)],
@@ -465,24 +523,6 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 if (shield) shieldIcon(b.getFontMetrics(b.getFont).getHeight).foreach(b.setIcon)
             }))
         setControl(parts, b, tip = tip)
-    }
-
-    // Buttons of actions side by side (e.g. Register and Unregister), each as addButton without the
-    // shield: its text, its action and whether it is enabled. labelText: the name of the card (e.g.
-    // Auto start).
-    def addButtons(buttons: Seq[(String, () => Unit, () => Boolean)], labelText: Option[String] = None,
-                   tip: Option[String] = None): Unit = {
-        val parts = addCard(labelText, tip, None, indent = false)
-        val made = buttons.map { case (engText, onClick, enabled) =>
-            val b = new JButton()
-            b.addActionListener(_ => {
-                beforeAction()
-                onClick()
-            })
-            register(Binding(() => b.setEnabled(enabled()), () => b.setText(conv(engText))))
-            b
-        }
-        setControl(parts, row(made), named = made.headOption, tip = tip)
     }
 
     // A short note (e.g. what a setting of the page depends on), out of the cards
@@ -584,7 +624,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // next item whose text shown starts with the keys typed (SearchedList).
     def addList(get: () => Seq[String], set: Seq[String] => Unit, adds: Seq[(String, () => Seq[String])],
                 removeText: String, sameItem: (String, String) => Boolean, describe: String => (String, Boolean),
-                tip: Option[String] = None, key: Option[String] = None): Unit = {
+                tip: Option[String] = None, key: Option[String] = None, missingNote: Option[String] = None): Unit = {
         val model = new DefaultListModel[ListRow]()
         val list = new SearchedList(model)
         list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
@@ -616,6 +656,11 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             def paintIcon(c: Component, g: Graphics, x: Int, y: Int): Unit = ()
         }
         var someNotFound = false
+        // What the warning icon means (missingNote), under the list while some items are not found
+        val (missingRow, missingBinding) = noteRow(() => missingNote.map(t => (NoteKind.Plain, conv(t))), 0)
+        register(missingBinding)
+        missingRow.setVisible(false)
+        def showMissing(): Unit = missingRow.setVisible(missingNote.isDefined && someNotFound)
         list.setCellRenderer(new DefaultListCellRenderer {
             override def getListCellRendererComponent(l: JList[?], value: Any, index: Int,
                                                       isSelected: Boolean, cellHasFocus: Boolean): Component = {
@@ -660,6 +705,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             shown = items
             showing = items.toSet
             someNotFound = rows.exists(!_.found)
+            showMissing()
             updateRemove()
             describeLater()
         }
@@ -671,6 +717,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             val changed = (0 until model.size).filter(i => model.get(i).item == item && model.get(i) != row)
             if (changed.nonEmpty) {
                 someNotFound = rows.exists(r => if (r.item == item) !found else !r.found)
+                showMissing()
                 changed.foreach(i => model.set(i, row))
                 list.repaint()
             }
@@ -764,7 +811,11 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val body = new JPanel(new BorderLayout(0, UIScale.scale(8)))
         body.setOpaque(false)
         body.add(scroll, BorderLayout.CENTER)
-        body.add(buttons, BorderLayout.SOUTH)
+        val under = new JPanel(new BorderLayout(0, UIScale.scale(8)))
+        under.setOpaque(false)
+        under.add(missingRow, BorderLayout.NORTH)
+        under.add(buttons, BorderLayout.SOUTH)
+        body.add(under, BorderLayout.SOUTH)
         card.setBody(body)
     }
 
@@ -1141,6 +1192,15 @@ final class SettingsDialog(conv: String => String) {
     def retextLater(): Unit = SwingUtilities.invokeLater(() => if (frame.isDisplayable) retext())
 
     def isVisible: Boolean = frame.isVisible
+
+    // The page of engText (as given to addPage) shown, e.g. About from the tray menu
+    def selectPage(engText: String): Unit = {
+        val i = pageNames.indexOf(engText)
+        if (i >= 0) {
+            nav.setSelectedIndex(i)
+            nav.ensureIndexIsVisible(i)
+        }
+    }
 
     def show(): Unit = {
         if (!frame.isVisible) {

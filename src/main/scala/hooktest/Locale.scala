@@ -47,14 +47,14 @@ private object LocaleData {
             "復帰時にフックを登録し直す他のソフト (X-Mouse Button Control など) より先に、W10Wheel がマウスの入力を受け取ります\nオフにすると、W10Wheel より後に起動したソフトが先のままになります (PowerToys のつかんで移動など)",
 
         "Auto start" -> "自動起動",
-        "Registered for another W10Wheel.exe" -> "別の W10Wheel.exe で登録済み",
-        "Disabled in Task Scheduler (Register enables it)" -> "タスクスケジューラーで無効になっています (「登録」で有効化)",
-        "Changed in Task Scheduler (Register repairs it)" -> "タスクスケジューラーで変更されています (「登録」で修復)",
+        "Registered for another W10Wheel.exe (turned on, it is replaced)" -> "別の W10Wheel.exe で登録済みです (オンにすると置き換え)",
+        "Disabled in Task Scheduler (turned on, it is enabled)" -> "タスクスケジューラーで無効になっています (オンにすると有効化)",
+        "Changed in Task Scheduler (turned on, it is repaired)" -> "タスクスケジューラーで変更されています (オンにすると修復)",
         "The task could not be read" -> "タスクを読み取れません",
         "Register" -> "登録",
         "Unregister" -> "解除",
-        "A task of Task Scheduler: W10Wheel starts as administrator when you sign in, without the confirmation of User Account Control" ->
-            "タスクスケジューラーのタスクとして登録し、サインイン時に W10Wheel を管理者として起動します (UAC の確認なし)",
+        "W10Wheel starts as administrator when you sign in, without the confirmation of User Account Control\nRegistered as a task of Task Scheduler" ->
+            "サインイン時に W10Wheel を管理者として起動します (UAC の確認なし)\nタスクスケジューラーのタスクとして登録します",
         "Available when W10Wheel is running as administrator" -> "管理者として実行中のみ登録・解除できます",
         "Register the auto start?" -> "自動起動を登録しますか？",
         "W10Wheel starts as administrator when this user signs in (a task of Task Scheduler)." ->
@@ -295,8 +295,10 @@ private object LocaleData {
         "Add from Window..." -> "ウィンドウから追加...",
         "Browse..." -> "参照...",
         "Remove" -> "削除",
-        "The programs whose windows have scrolling disabled\nJudged by the window under the cursor when a trigger is pressed\nAdd from Window: a program or app of an open window (UWP apps too)\nBrowse: a program (.exe)\nA warning icon: not found (e.g. uninstalled, or updated to another folder)" ->
-            "スクロール機能を無効にするプログラムを登録します\nトリガー操作時にカーソル下にあるウィンドウで判定されます\nウィンドウから追加: 開いているウィンドウのプログラムやアプリ (UWP アプリも可)\n参照: プログラム (.exe) のファイル\n警告アイコン: 見つからないもの (アンインストール済み、更新で別のフォルダーに移ったものなど)",
+        "The programs whose windows have scrolling disabled\nJudged by the window under the cursor when a trigger is pressed" ->
+            "スクロールを無効にするプログラムです\nトリガーを押したときにカーソル下にあるウィンドウで判定します",
+        "A warning icon: not found (e.g. uninstalled, or updated to another folder)" ->
+            "警告アイコン: 見つからないもの (アンインストール済み、更新で別のフォルダーに移ったものなど)",
         "Select windows to exclude" -> "除外するウィンドウの選択",
         "Filter:" -> "絞り込み:",
         "Window" -> "ウィンドウ",
@@ -315,8 +317,8 @@ private object LocaleData {
         "Horizontal Scroll by Scroll Bar" -> "スクロールバーで横スクロール",
         "Select windows for H-Scroll Compatibility" -> "横スクロール互換にするウィンドウの選択",
         "Select programs for H-Scroll Compatibility" -> "横スクロール互換にするプログラムの選択",
-        "The programs that do not scroll horizontally with the horizontal wheel (e.g. Explorer)\nThe horizontal scroll is sent to their scroll bars (WM_HSCROLL)\nJudged by the window under the cursor when scrolling starts\nUsed when Horizontal Scroll is enabled\nAdd from Window: a program or app of an open window (UWP apps too)\nBrowse: a program (.exe)\nA warning icon: not found (e.g. uninstalled, or updated to another folder)" ->
-            "横ホイールで横スクロールしないプログラム (エクスプローラーなど) を登録します\n横スクロールをスクロールバーの操作 (WM_HSCROLL) として送ります\nスクロール開始時にカーソル下にあるウィンドウで判定されます\n横スクロールが有効な場合に使われます\nウィンドウから追加: 開いているウィンドウのプログラムやアプリ (UWP アプリも可)\n参照: プログラム (.exe) のファイル\n警告アイコン: 見つからないもの (アンインストール済み、更新で別のフォルダーに移ったものなど)",
+        "The programs that do not scroll horizontally with the horizontal wheel (e.g. Explorer)\nThe horizontal scroll is sent to their scroll bars (WM_HSCROLL)" ->
+            "横ホイールで横スクロールしないプログラムです (エクスプローラーなど)\n横スクロールをスクロールバーの操作 (WM_HSCROLL) として送ります",
         "The H-Scroll Compatibility file could not be read: changes are not saved" -> "横スクロール互換のファイルを読み込めませんでした (変更は保存されません)",
         "The changes could not be saved to the H-Scroll Compatibility file" -> "横スクロール互換のファイルに保存できませんでした",
 
@@ -339,6 +341,8 @@ private object LocaleData {
 
         "About" -> "バージョン情報",
         "Version" -> "バージョン",
+        "License" -> "ライセンス",
+        "Libraries" -> "ライブラリ",
 
         "Delete these properties?" -> "この設定ファイルを削除しますか？",
         "Reset all the settings to their defaults?" -> "すべての設定を既定値に戻しますか？",

@@ -1253,8 +1253,18 @@ object Context {
     // read, the dialog refreshed only if it does not show it
     private var autoStartShown: Option[Option[AutoStart.Status]] = None
 
-    // Set while the other auto starts are searched (a second or so): the buttons grayed
+    // Set while the other auto starts are searched (a second or so): the switch grayed
     private var autoStartBusy = false
+
+    // What the switch was turned to, shown until the state is read again after it (the search, the
+    // questions): it does not go back meanwhile
+    private var autoStartTurning: Option[Boolean] = None
+
+    private def turnAutoStart(owner: java.awt.Window, on: Boolean): Unit = {
+        autoStartTurning = Some(on)
+        Option(settingsDialog).foreach(_.refreshValues())
+        if (on) registerAutoStart(owner) else unregisterAutoStart(owner)
+    }
 
     private def autoStartExe: Option[String] =
         Admin.appPath.filter(_ => Admin.isAdmin)
@@ -1265,48 +1275,51 @@ object Context {
     private def refreshIfAutoStartNotShown(): Unit =
         if (autoStartKey(autoStartStatus) != autoStartShown) Option(settingsDialog).foreach(_.refreshValues())
 
-    // Read again (later), and the dialog refreshed if it does not show it
+    // Read again (later), and the dialog refreshed if it does not show it (or the switch shows what
+    // it was turned to)
     private def readAutoStartStatus(): Unit = {
+        def refresh(): Unit =
+            if (autoStartTurning.isDefined) {
+                autoStartTurning = None
+                Option(settingsDialog).foreach(_.refreshValues())
+            }
+            else refreshIfAutoStartNotShown()
         autoStartExe match {
             case None =>
                 autoStartStatus = None
-                refreshIfAutoStartNotShown()
+                refresh()
             case Some(exe) =>
                 AutoStart.inBackground(AutoStart.getStatus(exe))(res => javax.swing.SwingUtilities.invokeLater(() => {
                     res.failed.foreach(e => logger.warn(s"readAutoStartStatus: $e"))
                     autoStartStatus = Some(res)
-                    refreshIfAutoStartNotShown()
+                    refresh()
                 }))
         }
     }
 
-    // Registered for this program and started at sign-in (else Register repairs or updates it)
-    // Not until it is read (e.g. the dialog just shown): Register would be enabled a moment, also
-    // when it is registered
+    // Registered for this program and started at sign-in (else turning it on repairs or updates it)
+    // Not until it is read (e.g. the dialog just shown): the switch would be off a moment, also when
+    // it is registered
     private def isAutoStartRead: Boolean =
         autoStartStatus.isDefined
 
     private def isAutoStartHere: Boolean =
         autoStartStatus.exists(_.toOption.contains(AutoStart.Status.Registered))
 
-    // Registered, maybe for another program, disabled or changed (Unregister deletes it)
-    private def isAutoStartRegistered: Boolean =
-        autoStartStatus.exists(_.toOption.exists(_ != AutoStart.Status.NotRegistered))
-
-    // The note under the buttons, only when needed: the state is told by the buttons (Register
-    // grayed once registered, Unregister while not). Why the buttons are grayed first (not
-    // administrator: the state is not read), else a warning.
+    // The note under the switch, only when needed: the state is told by the switch (on while
+    // registered here). Why the switch is grayed first (not administrator: the state is not read),
+    // else a warning.
     private def autoStartNote(): Option[(NoteKind, String)] = {
         // Called at each refresh: what the dialog shows now (refreshIfAutoStartNotShown)
         autoStartShown = autoStartKey(autoStartStatus)
         val note = autoStartStatus match {
             case _ if !Admin.isAdmin => Some((NoteKind.Info, "Available when W10Wheel is running as administrator"))
             case Some(scala.util.Success(AutoStart.Status.OtherW10Wheel(_))) =>
-                Some((NoteKind.Warning, "Registered for another W10Wheel.exe"))
+                Some((NoteKind.Warning, "Registered for another W10Wheel.exe (turned on, it is replaced)"))
             case Some(scala.util.Success(AutoStart.Status.Disabled)) =>
-                Some((NoteKind.Warning, "Disabled in Task Scheduler (Register enables it)"))
+                Some((NoteKind.Warning, "Disabled in Task Scheduler (turned on, it is enabled)"))
             case Some(scala.util.Success(AutoStart.Status.Changed)) =>
-                Some((NoteKind.Warning, "Changed in Task Scheduler (Register repairs it)"))
+                Some((NoteKind.Warning, "Changed in Task Scheduler (turned on, it is repaired)"))
             case Some(scala.util.Failure(_)) => Some((NoteKind.Warning, "The task could not be read"))
             case _ => None
         }
@@ -1350,7 +1363,7 @@ object Context {
     }
 
     // Registered for this program (a task of Task Scheduler) after a confirmation. The other auto
-    // starts of W10Wheel are searched first (a second or so, the buttons grayed meanwhile): if any,
+    // starts of W10Wheel are searched first (a second or so, the switch grayed meanwhile): if any,
     // they are deleted before (deleteExisting). The state is read again with them: the
     // confirmation says what it does as it is now (e.g. a replacement, after a read that failed).
     private def registerAutoStart(owner: java.awt.Window): Unit = autoStartExe.foreach(exe => {
@@ -1374,10 +1387,10 @@ object Context {
             Option(settingsDialog).foreach(_.refreshValues())
             // Either not read: what Register would do cannot be told (e.g. replace the task of
             // another W10Wheel), nor which ones would start W10Wheel twice. Stopped before deleting
-            // or confirming anything; Register stays enabled, to try again.
+            // or confirming anything; the switch can be turned on again, to try again.
             val found = res.flatMap((status, others) => status.flatMap(_ => others))
             found.failed.foreach(e => logger.warn(s"registerAutoStart: $e"))
-            // Closed meanwhile (e.g. Esc after Register): no box after the dialog has gone. Not if
+            // Closed meanwhile (e.g. Esc after turning it on): no box after the dialog has gone. Not if
             // it is registered here now (e.g. by another W10Wheel meanwhile): nothing to do.
             if (owner.isVisible) found match {
                 case scala.util.Failure(e) =>
@@ -1385,6 +1398,8 @@ object Context {
                 case scala.util.Success(others) =>
                     if (!isAutoStartHere) confirmRegister(owner, exe, others)
             }
+            // The switch shows the state again (confirmRegister reads it too)
+            readAutoStartStatus()
         }))
     })
 
@@ -1427,7 +1442,8 @@ object Context {
         readAutoStartStatus()
     }
 
-    // The task of W10Wheel deleted after a confirmation (the other auto starts are left as they are)
+    // The task of W10Wheel deleted after a confirmation (the other auto starts are left as they
+    // are). The state read again also if it is canceled: the switch shows it.
     private def unregisterAutoStart(owner: java.awt.Window): Unit = {
         if (Dialog.confirm(owner, convLang("Unregister the auto start?"),
                            convLang("The task of W10Wheel is deleted from Task Scheduler: W10Wheel is no longer started at sign-in."),
@@ -1437,8 +1453,8 @@ object Context {
                 case e: Exception =>
                     Dialog.showError(owner, convLang("The auto start could not be unregistered"), new Exception(AutoStart.errorMessage(e)))
             }
-            readAutoStartStatus()
         }
+        readAutoStartStatus()
     }
 
     // From the settings dialog (owner). The settings of the selected properties are stored first: if
@@ -1627,11 +1643,11 @@ object Context {
         // The auto start: registered and unregistered as administrator only (the task runs with the
         // highest privileges)
         general.addGap()
-        general.addButtons(
-            Seq(("Register", () => registerAutoStart(owner), () => canChangeAutoStart && isAutoStartRead && !isAutoStartHere),
-                ("Unregister", () => unregisterAutoStart(owner), () => canChangeAutoStart && isAutoStartRegistered)),
-            labelText = Some("Auto start"),
-            tip = Some("A task of Task Scheduler: W10Wheel starts as administrator when you sign in, without the confirmation of User Account Control"))
+        // A switch: on while registered for this program; turned on, registered (a task disabled,
+        // changed or of another W10Wheel.exe repaired or replaced), turned off, unregistered
+        general.addSwitch("Auto start", () => autoStartTurning.getOrElse(isAutoStartHere), on => turnAutoStart(owner, on),
+                          enabled = Some(() => canChangeAutoStart && isAutoStartRead),
+                          tip = Some("W10Wheel starts as administrator when you sign in, without the confirmation of User Account Control\nRegistered as a task of Task Scheduler"))
         general.addStatus(() => autoStartNote())
 
         val trigger = dialog.addPage("Trigger")
@@ -1821,7 +1837,8 @@ object Context {
                          Seq("Add from Window..." -> (() => askWindows(windowsTitle, owner)),
                              "Browse..." -> (() => askPrograms(programsTitle, owner))),
                          "Remove", isSameProgram, item => Apps.withCom(Apps.describeEntry(item)),
-                         tip = Some(tip))
+                         tip = Some(tip),
+                         missingNote = Some("A warning icon: not found (e.g. uninstalled, or updated to another folder)"))
         }
 
         addProgramListPage("Excluded Programs", "Scrolling Disabled", exclusions,
@@ -1830,7 +1847,28 @@ object Context {
                            "Select windows for H-Scroll Compatibility", "Select programs for H-Scroll Compatibility",
                            HSCROLL_PROGRAMS_TIP)
 
+        // About, the last page (not a dialog of its own): the version, as administrator or not, the
+        // Java runtime, the license, and the libraries with theirs
+        val about = dialog.addPage(AboutPage)
+        about.addInfo(PROGRAM_NAME,
+                      Seq("Version" -> (() => PROGRAM_VERSION),
+                          "Running as administrator" -> (() => convLang(if (Admin.isAdmin) "Yes" else "No")),
+                          "Java" -> (() => s"${System.getProperty("java.version")} (${System.getProperty("os.arch")})"),
+                          "License" -> (() => "MIT")),
+                      link = Some("GitHub" -> PROJECT_URL))
+        about.addInfo("Libraries", Seq("Scala" -> (() => "Apache-2.0"),
+                                       "Java Native Access (JNA)" -> (() => "Apache-2.0 / LGPL-2.1"),
+                                       "FlatLaf" -> (() => "Apache-2.0")))
+
         dialog
+    }
+
+    private val AboutPage = "About"
+
+    // From the tray menu: the settings dialog on its last page, About. On the Swing thread.
+    def showAbout(): Unit = {
+        showSettingsDialog()
+        settingsDialog.selectPage(AboutPage)
     }
 
     // The program (.exe) of a file chosen: its full path (normalized, as the list keeps it), a
@@ -1861,10 +1899,10 @@ object Context {
     }
 
     private val EXCLUDED_PROGRAMS_TIP =
-        "The programs whose windows have scrolling disabled\nJudged by the window under the cursor when a trigger is pressed\nAdd from Window: a program or app of an open window (UWP apps too)\nBrowse: a program (.exe)\nA warning icon: not found (e.g. uninstalled, or updated to another folder)"
+        "The programs whose windows have scrolling disabled\nJudged by the window under the cursor when a trigger is pressed"
 
     private val HSCROLL_PROGRAMS_TIP =
-        "The programs that do not scroll horizontally with the horizontal wheel (e.g. Explorer)\nThe horizontal scroll is sent to their scroll bars (WM_HSCROLL)\nJudged by the window under the cursor when scrolling starts\nUsed when Horizontal Scroll is enabled\nAdd from Window: a program or app of an open window (UWP apps too)\nBrowse: a program (.exe)\nA warning icon: not found (e.g. uninstalled, or updated to another folder)"
+        "The programs that do not scroll horizontally with the horizontal wheel (e.g. Explorer)\nThe horizontal scroll is sent to their scroll bars (WM_HSCROLL)"
 
     // The programs to add to a list chosen among the open windows (Apps.openWindows), in a dialog
     // titled title, modal to owner (the settings dialog): their entries, an app (UWP, or a packaged

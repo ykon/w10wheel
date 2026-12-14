@@ -90,7 +90,7 @@ object Tray {
         m.add(pauseItem)
         m.addSeparator()
 
-        m.add(menuItem("About", () => Dialog.showAbout()))
+        m.add(menuItem("About", () => Context.showAbout()))
         m.add(menuItem("Exit", () => Context.exitAction()))
 
         m.addPopupMenuListener(new PopupMenuListener {
