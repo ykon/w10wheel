@@ -1442,18 +1442,21 @@ final class SettingsDialog(conv: String => String) {
     def isVisible: Boolean = frame.isVisible
 
     // The page of engText (as given to addPage) shown, e.g. About from the tray menu. The search is
-    // ended: it may not have found the page.
+    // ended: it may not have found the page. The focus on the list: the control that had it may be
+    // hidden now (shown again by show, if the dialog is not active).
     def selectPage(engText: String): Unit = {
         val i = pageNames.indexOf(engText)
         if (i >= 0) {
             endSearch()
             chosenPage = i
             listPages(listedPages, Some(i))
+            nav.requestFocusInWindow()
         }
     }
 
     def show(): Unit = {
-        if (!frame.isVisible) {
+        val opening = !frame.isVisible
+        if (opening) {
             val first = !frame.isDisplayable
             // The settings may have been changed (e.g. Reload) or the language since it was shown
             retext()
@@ -1468,13 +1471,15 @@ final class SettingsDialog(conv: String => String) {
             }
             moveIntoWorkingArea(frame)
             frame.setVisible(true)
-            // The focus on the list of the pages, not on the properties (the first control)
-            nav.requestFocusInWindow()
         }
 
         if ((frame.getExtendedState & Frame.ICONIFIED) != 0)
             frame.setExtendedState(frame.getExtendedState & ~Frame.ICONIFIED)
         frame.toFront()
-        frame.requestFocus()
+        // Opened: the focus on the list of the pages, not on the properties (the first control). Shown
+        // already: on the control that had it. Not on the frame itself: no control would have the
+        // focus.
+        val last = if (opening) None else Option(frame.getMostRecentFocusOwner).filter(_ ne frame)
+        last.getOrElse(nav).requestFocus()
     }
 }
