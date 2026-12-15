@@ -16,6 +16,12 @@ class LineBreakSuite extends munit.FunSuite {
         assertEquals(lines(80, "トリガーにせずボタンを"), Seq("トリガーにせず", "ボタンを"))
     }
 
+    test("not inside a compound word of two kanji, but after a particle between them") {
+        assertEquals(lines(60, "キー 割り当て"), Seq("キー", "割り当て"))
+        assertEquals(lines(80, "移動で方向を切り替えます"), Seq("移動で方向を", "切り替えます"))
+        assertEquals(lines(50, "初回に移動した"), Seq("初回に", "移動した"))
+    }
+
     test("a phrase longer than a line is broken inside it, not before a long vowel") {
         assertEquals(lines(30, "スクロールモード"), Seq("スク", "ロール", "モード"))
     }

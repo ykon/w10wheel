@@ -14,9 +14,9 @@ private[hooktest] object LineBreak {
     private val NO_START = "、。，．,.)）」』ー・ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ!?！？:：;；%％"
     private val NO_END = "(（「『"
 
-    private def isHiragana(c: Char) = c >= 'ぁ' && c <= 'ゟ'
-    private def isKatakana(c: Char) = (c >= '゠' && c <= 'ヿ') || (c >= 'ㇰ' && c <= 'ㇿ')
-    private def isKanji(c: Char) = (c >= '一' && c <= '\u9fff') || (c >= '㐀' && c <= '\u4dbf') || c == '々'
+    private def isHiragana(c: Char) = c >= '\u3041' && c <= '\u309f'
+    private def isKatakana(c: Char) = (c >= '\u30a0' && c <= '\u30ff') || (c >= '\u31f0' && c <= '\u31ff')
+    private def isKanji(c: Char) = (c >= '\u4e00' && c <= '\u9fff') || (c >= '\u3400' && c <= '\u4dbf') || c == '々'
 
     // Japanese (and the full width forms): no spaces between its words
     private def isJapanese(c: Char) =
@@ -24,22 +24,30 @@ private[hooktest] object LineBreak {
 
     private def allowed(a: Char, b: Char) = !NO_START.contains(b) && !NO_END.contains(a)
 
-    // Whether a line may break between a and b at the end of a phrase: after a space, after 、 or 。,
-    // after the hiragana that ends a Japanese phrase (its particle or its inflection) before the
-    // kanji or katakana of the next, before a parenthesis after Japanese
-    private def phraseBreak(a: Char, b: Char): Boolean =
+    // The hiragana that joins two kanji in a compound word (e.g. り of 切り替え and 割り当て): the
+    // endings of the verbs in it, not the particles (に, で...)
+    private val JOINING = "いきぎしじちびみりえけげせぜべめれ"
+
+    // Whether a line may break between a (after before) and b at the end of a phrase: after a space,
+    // after 、 or 。, after the hiragana that ends a Japanese phrase (its particle or its inflection)
+    // before the kanji or katakana of the next (not inside a compound word: JOINING), before a
+    // parenthesis after Japanese
+    private def phraseBreak(before: Char, a: Char, b: Char): Boolean =
         allowed(a, b) &&
-            (a == ' ' || a == '、' || a == '。' || (isHiragana(a) && (isKanji(b) || isKatakana(b))) ||
+            (a == ' ' || a == '、' || a == '。' ||
+                (isHiragana(a) && (isKanji(b) || isKatakana(b)) &&
+                    !(isKanji(before) && JOINING.contains(a) && isKanji(b))) ||
                 ((b == '(' || b == '（' || b == '「') && isJapanese(a)))
 
     // Whether a line may break between a and b inside a phrase longer than a line: not inside a word
     // of a language with spaces
-    private def charBreak(a: Char, b: Char): Boolean =
+    private def charBreak(before: Char, a: Char, b: Char): Boolean =
         allowed(a, b) && (a == ' ' || isJapanese(a) || isJapanese(b))
 
-    // The parts of s that a line may end after (breakAt: between two characters)
-    private def pieces(s: String, breakAt: (Char, Char) => Boolean): Seq[String] = {
-        val ends = (1 until s.length).filter(i => breakAt(s(i - 1), s(i))) :+ s.length
+    // The parts of s that a line may end after (breakAt: between two characters, after the one
+    // before them, a space if none)
+    private def pieces(s: String, breakAt: (Char, Char, Char) => Boolean): Seq[String] = {
+        val ends = (1 until s.length).filter(i => breakAt(if (i > 1) s(i - 2) else ' ', s(i - 1), s(i))) :+ s.length
         (0 +: ends).zip(ends).map { case (from, to) => s.substring(from, to) }.filter(_.nonEmpty)
     }
 
