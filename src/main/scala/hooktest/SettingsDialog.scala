@@ -1025,6 +1025,8 @@ final class SettingsDialog(conv: String => String) {
     private val searchBox = new JTextField(1)
     // Whether a text of an input method is being composed in the search box: searched once committed
     private var composing = false
+    // The text searched last (what the pages show)
+    private var searched = ""
     private val bottomLeft = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0))
     private val closeButton = new JButton()
 
@@ -1089,7 +1091,8 @@ final class SettingsDialog(conv: String => String) {
     // else the first found, from its top. Only when the text changes: a setting found stays shown
     // while it is changed (e.g. the language).
     private def search(): Unit = {
-        val query = new SettingsSearch(searchBox.getText)
+        searched = searchBox.getText
+        val query = new SettingsSearch(searched)
         val found = pages.indices.filter(i =>
             pages(i)._1.search(query, whole = query.isEmpty || query.matches(conv(pageNames(i)))))
         found.foreach(i => pages(i)._2.getViewport.setViewPosition(new Point(0, 0)))
@@ -1226,8 +1229,15 @@ final class SettingsDialog(conv: String => String) {
                                         new com.formdev.flatlaf.icons.FlatSearchIcon())
         setSearchIcon()
         Theme.addListener(() => setSearchIcon())
-        // Later: a text typed over another is a removal, then an insertion
-        def searchLater(): Unit = SwingUtilities.invokeLater(() => if (!composing) search())
+        // Later, and only if the text is another one: a text typed over another is a removal, then an
+        // insertion, and endSearch has searched already
+        def searchLater(): Unit = SwingUtilities.invokeLater(() => {
+            val text = searchBox.getText
+            // Nothing is being composed in an empty box: emptied by its clear button meanwhile, which
+            // the input method does not tell
+            if (text.isEmpty) composing = false
+            if (!composing && text != searched) search()
+        })
         searchBox.getDocument.addDocumentListener(new DocumentListener {
             def insertUpdate(e: DocumentEvent): Unit = searchLater()
             def removeUpdate(e: DocumentEvent): Unit = searchLater()

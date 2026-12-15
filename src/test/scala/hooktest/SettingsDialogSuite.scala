@@ -14,6 +14,7 @@ import java.awt.event.{ InputMethodEvent, KeyEvent }
 import java.awt.font.TextHitInfo
 import java.text.AttributedString
 import javax.swing._
+import javax.swing.event.{ ListDataEvent, ListDataListener }
 
 import com.formdev.flatlaf.{ FlatClientProperties, FlatLightLaf }
 
@@ -303,20 +304,61 @@ class SettingsDialogSuite extends munit.FunSuite {
         }
     }
 
+    // A text of an input method in the search box, the first characters of it committed
+    private def compose(d: Dialog, text: String, committed: Int): Unit = {
+        onEdt(d.box.dispatchEvent(new InputMethodEvent(d.box, InputMethodEvent.INPUT_METHOD_TEXT_CHANGED,
+                                                       new AttributedString(text).getIterator, committed,
+                                                       TextHitInfo.leading(0), null)))
+        // Searched later
+        onEdt(())
+    }
+
     test("a text being composed by an input method is searched once committed") {
         withDialog(identity)(searchPages) { d =>
-            def compose(text: String, committed: Int): Unit = {
-                onEdt(d.box.dispatchEvent(new InputMethodEvent(d.box, InputMethodEvent.INPUT_METHOD_TEXT_CHANGED,
-                                                               new AttributedString(text).getIterator, committed,
-                                                               TextHitInfo.leading(0), null)))
-                onEdt(())
-            }
-            compose("あk", 0)
+            compose(d, "あk", 0)
             assertEquals(onEdt(d.box.getText), "あk")
             assertEquals(d.listed, PAGES)
-            compose("あくせる", 4)
+            compose(d, "あくせる", 4)
             assertEquals(onEdt(d.box.getText), "あくせる")
             assertEquals(d.listed, Seq(TABLE))
+        }
+    }
+
+    // The input method tells nothing then
+    test("the clear button ends the search while a text is being composed") {
+        withDialog(identity)(searchPages) { d =>
+            d.search("wheelDelta")
+            compose(d, "あk", 0)
+            assertEquals(d.listed, Seq("Real Wheel Mode"))
+            onEdt(d.box.getComponents.collectFirst { case b: JButton => b }.get.doClick())
+            assertEquals(onEdt(d.box.getText), "")
+            assertEquals(d.listed, PAGES)
+            // A text typed without the input method after it
+            d.search("uiLanguage")
+            assertEquals(d.listed, Seq("General"))
+        }
+    }
+
+    test("the settings are searched once for a change of the text") {
+        withDialog(identity)(searchPages) { d =>
+            // The list of the pages is filled again by each search
+            var count = 0
+            onEdt(d.nav.getModel.addListDataListener(new ListDataListener {
+                def intervalAdded(e: ListDataEvent): Unit = ()
+                def intervalRemoved(e: ListDataEvent): Unit = count += 1
+                def contentsChanged(e: ListDataEvent): Unit = ()
+            }))
+            def searches(f: => Unit): Int = {
+                onEdt { count = 0 }
+                onEdt(f)
+                onEdt(count)
+            }
+            assertEquals(searches(d.box.setText("e")), 1)
+            // Typed over: a removal, then an insertion
+            assertEquals(searches(d.box.setText("wheel")), 1)
+            assertEquals(searches(d.d.escape()), 1)
+            d.search("e")
+            assertEquals(searches(d.d.close()), 1)
         }
     }
 }
