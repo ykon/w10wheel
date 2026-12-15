@@ -6,10 +6,10 @@ package hooktest
  */
 
 import java.awt._
-import java.awt.event.{ WindowAdapter, WindowEvent }
+import java.awt.event.{ InputMethodEvent, InputMethodListener, WindowAdapter, WindowEvent }
 import java.util.concurrent.{ LinkedBlockingQueue, ThreadPoolExecutor, TimeUnit }
 import javax.swing._
-import javax.swing.event.{ PopupMenuEvent, PopupMenuListener }
+import javax.swing.event.{ DocumentEvent, DocumentListener, PopupMenuEvent, PopupMenuListener }
 
 import scala.collection.mutable.ArrayBuffer
 
@@ -250,6 +250,25 @@ private final class SearchedList(model: DefaultListModel[ListRow]) extends JList
     }
 }
 
+// The text typed in the search of the dialog
+private[hooktest] final class SettingsSearch(typed: String) {
+    import SettingsSearch.fold
+
+    private val query = fold(typed.strip)
+
+    def isEmpty: Boolean = query.isEmpty
+
+    def matches(text: String): Boolean = fold(text).contains(query)
+}
+
+private[hooktest] object SettingsSearch {
+    // A text as it is compared: in any case, full or half width (NFKC), hiragana or katakana
+    private def fold(text: String): String =
+        java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+            .toLowerCase(java.util.Locale.ROOT)
+            .map(c => if (c >= '\u30a1' && c <= '\u30f6') (c - 0x60).toChar else c)
+}
+
 // A page: a card for each setting (Card), one under another: its name and its explanation (tip: an
 // English text, converted as the other texts) on the left, its control on the right (a switch for
 // an on/off setting). A change by the user sets the setting and calls changed (changedLater for a
@@ -262,12 +281,18 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                                             changedLater: () => Unit, setTip: (JComponent, String, Option[String]) => Unit,
                                             isReloading: () => Boolean, spinners: ArrayBuffer[JSpinner],
                                             beforeAction: () => Unit) {
-    if (!grid.getLayout.isInstanceOf[StackLayout]) grid.setLayout(new StackLayout)
+    private val layout = grid.getLayout match {
+        case l: StackLayout => l
+        case _ =>
+            val l = new StackLayout
+            grid.setLayout(l)
+            l
+    }
 
-    private var first = true
     private var gap = false
     // The card added last: a status follows its setting in it (addStatus), a list its heading
-    private var lastCard: Option[Card] = None
+    private var lastCard: Option[CardParts] = None
+    private val cards = ArrayBuffer.empty[CardParts]
 
     // In the units of the UI (not scaled): the indent of an option of the setting above, the spaces
     // between the cards, and between the groups of settings (addGap)
@@ -276,17 +301,35 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     private val GROUP_GAP = 20
 
     private def addRow(c: JComponent, indent: Boolean = false, top: Int = CARD_GAP): Unit = {
-        val t = if (first) 0 else if (gap) GROUP_GAP else top
-        first = false
+        grid.add(c, RowPlace(top, if (indent) INDENT else 0, if (gap) Some(GROUP_GAP) else None))
         gap = false
-        grid.add(c, (t, if (indent) INDENT else 0))
+    }
+
+    // The search of the dialog: the cards found shown, the others hidden (all shown if whole, e.g.
+    // the page found by its name). Whether any is found: if none, the page is left as it is (it is
+    // not shown). The notes out of the cards are shown with any of them.
+    private[hooktest] def search(query: SettingsSearch, whole: Boolean): Boolean = {
+        val found = cards.map(c => whole || c.words.exists(w => query.matches(conv(w))) || c.keys.exists(query.matches))
+        val any = whole || found.contains(true)
+        if (any) {
+            cards.zip(found).foreach { case (c, b) => c.card.setVisible(b) }
+            layout.grouped = !found.contains(false)
+            grid.revalidate()
+            grid.repaint()
+        }
+        any
     }
 
     private def keyTip(cs: Seq[JComponent], key: Option[String]): Unit =
         key.foreach(k => cs.foreach(_.setToolTipText(k)))
 
-    // The parts of a card that are enabled and disabled with its setting
-    private final case class CardParts(card: Card, title: Option[JLabel], desc: Option[WrapLabel]) {
+    // A card and its parts that are enabled and disabled with its setting (texts). What the search
+    // finds it by: words, its texts (English, converted when they are searched); keys, its names in
+    // the properties file.
+    private final class CardParts(val card: Card, val title: Option[JLabel], val desc: Option[WrapLabel]) {
+        val words = ArrayBuffer.empty[String]
+        val keys = ArrayBuffer.empty[String]
+
         def texts: Seq[JComponent] = title.toSeq ++ desc.toSeq
     }
 
@@ -318,8 +361,12 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         })
         keyTip(Seq(card) ++ t.toSeq ++ d.toSeq, key)
         addRow(card, indent)
-        lastCard = Some(card)
-        CardParts(card, t, d)
+        val parts = new CardParts(card, t, d)
+        parts.words ++= title ++ tip
+        parts.keys ++= key
+        cards += parts
+        lastCard = Some(parts)
+        parts
     }
 
     // The control of a card: on its right, named by the card's name (the accessibility reads it) and
@@ -468,6 +515,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             gv.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), 0)
             grid.add(v, gv)
         }
+        parts.words ++= rows.map(_._1) ++ link.map(_._1)
         link.foreach { case (text, url) => parts.card.setControl(linkButton(text, url)) }
         parts.card.setBody(grid)
     }
@@ -485,6 +533,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             cb
         }
         val parts = addCard(Some(labelText), tip, key, indent, beside = Some(row(made, 12)))
+        parts.words ++= checks.map(_._1)
         made.headOption.foreach(describe(parts, _, tip))
         enableWith(parts.texts ++ made, enabled)
     }
@@ -498,6 +547,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                          enabled: Option[() => Boolean] = None,
                          tip: Option[String] = None, key: Option[String] = None): Unit = {
         val parts = addCard(Some(engText), tip, key, indent = false)
+        parts.words ++= choiceText +: items.map(_._2)
         val sw = toggle(get, set)
         val cb = comboBox(items, isCurrent, setItem)
         cb.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(160))
@@ -523,11 +573,13 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // card with its explanation (tip). enabled: as addCheck (e.g. not while the action is in
     // progress); indent: as addCheck (e.g. an action of the choice above). warning: the name of
     // the card, after the warning icon (what the button is for, e.g. not running as administrator),
-    // shown as it is while the button is disabled.
+    // shown as it is while the button is disabled. key: the settings that the action makes (e.g.
+    // those of the custom table).
     def addButton(engText: String, onClick: () => Unit, shield: Boolean = false,
                   enabled: Option[() => Boolean] = None, tip: Option[String] = None, indent: Boolean = false,
-                  warning: Option[String] = None): Unit = {
-        val parts = addCard(warning, tip, None, indent, titleIcon = warning.map(_ => NoteKind.Warning))
+                  warning: Option[String] = None, key: Option[String] = None): Unit = {
+        val parts = addCard(warning, tip, key, indent, titleIcon = warning.map(_ => NoteKind.Warning))
+        parts.words += engText
         val b = new JButton()
         // A number waiting to be stored first, as the buttons of the dialog do
         b.addActionListener(_ => {
@@ -556,11 +608,11 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // there is none), else out of the cards (e.g. why the page's settings do nothing).
     def addStatus(getNote: () => Option[(NoteKind, String)], indent: Boolean = false, inCard: Boolean = true): Unit =
         lastCard match {
-            case Some(card) if inCard =>
+            case Some(parts) if inCard =>
                 val (c, binding) = noteRow(getNote, 0, wrap = true)
                 register(binding)
                 register(Binding(() => c.setVisible(getNote().exists(_._2.nonEmpty)), ignore))
-                card.addText(c)
+                parts.card.addText(c)
             case _ =>
                 addNote(getNote, indent)
         }
@@ -624,6 +676,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     def addComboBox(engText: String, items: Seq[(String, String)], isCurrent: String => Boolean, set: String => Unit,
                     tip: Option[String] = None, key: Option[String] = None): Unit = {
         val parts = addCard(Some(engText), tip, key, indent = false)
+        parts.words ++= items.map(_._2)
         val cb = comboBox(items, isCurrent, set)
         cb.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(160))
         setControl(parts, cb, tip = tip)
@@ -828,7 +881,9 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 remove.setText(conv(removeText))
             }))
         // On the card of its heading (addHeading), else on a card of its own
-        val card = lastCard.filter(_.isOpen).getOrElse(addCard(None, tip, key, indent = false).card)
+        val parts = lastCard.filter(_.card.isOpen).getOrElse(addCard(None, tip, key, indent = false))
+        parts.words ++= adds.map(_._1) :+ removeText
+        parts.keys ++= key
         keyTip(Seq(list), key)
         val body = new JPanel(new BorderLayout(0, UIScale.scale(8)))
         body.setOpaque(false)
@@ -838,7 +893,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         under.add(missingRow, BorderLayout.NORTH)
         under.add(buttons, BorderLayout.SOUTH)
         body.add(under, BorderLayout.SOUTH)
-        card.setBody(body)
+        parts.card.setBody(body)
     }
 
     // A group of its own: the other radio buttons of the page are not unchecked. enabled: as addCheck.
@@ -850,6 +905,12 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                         key: Option[String] = None, itemEnabled: Option[String => Boolean] = None,
                         itemTip: Option[String => Option[(String, String)]] = None): Unit = {
         val parts = addCard(None, tip, key, indent = true)
+        parts.words ++= items.map(_._2)
+        // The tooltips of the choices too
+        for ((id, _) <- items; (t, k) <- itemTip.flatMap(_(id))) {
+            parts.words += t
+            parts.keys += k
+        }
         val panel = new JPanel()
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS))
         panel.setOpaque(false)
@@ -879,8 +940,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 }
 
 // The dialog: the properties at the top (addPropertiesComboBox, addPropertiesButton), the pages
-// (addPage) with their list on the left, and Close. Closing hides it: it is made once, and shown
-// again (show).
+// (addPage) with their list and the search of the settings on the left, and Close. Closing hides it:
+// it is made once, and shown again (show).
 final class SettingsDialog(conv: String => String) {
     private val bindings = ArrayBuffer.empty[Binding]
     private var refreshing = false
@@ -929,10 +990,38 @@ final class SettingsDialog(conv: String => String) {
             super.updateUI()
             setBackground(Theme.color("Panel.background", getBackground))
         }
+
+        // As wide as all the pages need, also while the search lists some of them
+        override def getPreferredSize: Dimension = {
+            val d = super.getPreferredSize
+            // Measured in the list, as the list does: a text may be a pixel narrower out of it
+            val pane = getComponents.collectFirst { case p: CellRendererPane => p }
+            val widths = pageNames.map(n => {
+                val c = getCellRenderer.getListCellRendererComponent(this, conv(n), 0, false, false)
+                pane.foreach(_.add(c))
+                c.getPreferredSize.width
+            })
+            new Dimension(math.max(d.width, widths.maxOption.getOrElse(0)), d.height)
+        }
     }
     private val cards = new CardLayout()
     private val content = new JPanel(cards)
     private val pageNames = ArrayBuffer.empty[String]
+    private val pages = ArrayBuffer.empty[(SettingsPage, JScrollPane)]
+    // The pages in the list (their indices): all of them, or those the search has found
+    private var listedPages = Seq.empty[Int]
+    // The page shown: None if the search has found nothing
+    private var shownPage: Option[Int] = Some(0)
+    // The page chosen in the list (or by selectPage): shown again once the search finds it, or ends
+    private var chosenPage = 0
+    // Set while listPages fills the list: the selection is not the user's
+    private var listing = false
+    // The name (in cards) of what is shown instead of a page when the search has found nothing
+    private val NOTHING_FOUND = "nothing found"
+    // The search of the settings, above the list
+    private val searchBox = new JTextField(1)
+    // Whether a text of an input method is being composed in the search box: searched once committed
+    private var composing = false
     private val bottomLeft = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0))
     private val closeButton = new JButton()
 
@@ -950,17 +1039,92 @@ final class SettingsDialog(conv: String => String) {
     private def refresh(): Unit =
         withRefreshing(() => bindings.foreach(_.refresh()))
 
-    private def retext(): Unit = {
+    private[hooktest] def retext(): Unit = {
         withRefreshing(() => {
             frame.setTitle(s"${Context.PROGRAM_NAME} - ${conv("Settings")}")
-            val sel = pendingPage.getOrElse(math.max(0, nav.getSelectedIndex))
-            pendingPage = None
-            navModel.clear()
-            pageNames.foreach(n => navModel.addElement(conv(n)))
-            nav.setSelectedIndex(sel)
+            listPages(listedPages, shownPage)
             bindings.foreach(_.retext())
             bindings.foreach(_.refresh())
         })
+    }
+
+    // The pages (their indices) in the list, and the one shown (None: nothing found)
+    private def listPages(listed: Seq[Int], shown: Option[Int]): Unit = {
+        listing = true
+        try {
+            listedPages = listed
+            navModel.clear()
+            listed.foreach(i => navModel.addElement(conv(pageNames(i))))
+            shown.map(listed.indexOf(_)).filter(_ >= 0).foreach(i => {
+                nav.setSelectedIndex(i)
+                nav.ensureIndexIsVisible(i)
+            })
+        }
+        finally {
+            listing = false
+        }
+        showPage(shown)
+    }
+
+    private def showPage(page: Option[Int]): Unit = {
+        shownPage = page
+        cards.show(content, page.map(_.toString).getOrElse(NOTHING_FOUND))
+    }
+
+    // The page selected in the list by the user
+    private def choosePage(): Unit = {
+        val i = nav.getSelectedIndex
+        if (!listing && i >= 0) {
+            chosenPage = listedPages(i)
+            showPage(Some(chosenPage))
+        }
+    }
+
+    // The settings found by the text of the search box (SettingsSearch), and the pages that have some
+    // in the list; all of them if it is empty. A page found by its name is shown whole (e.g. Real
+    // Wheel Mode: the name of its switch is only Enabled). The page chosen is shown if it is found,
+    // else the first found, from its top. Only when the text changes: a setting found stays shown
+    // while it is changed (e.g. the language).
+    private def search(): Unit = {
+        val query = new SettingsSearch(searchBox.getText)
+        val found = pages.indices.filter(i =>
+            pages(i)._1.search(query, whole = query.isEmpty || query.matches(conv(pageNames(i)))))
+        found.foreach(i => pages(i)._2.getViewport.setViewPosition(new Point(0, 0)))
+        listPages(found, if (found.contains(chosenPage)) Some(chosenPage) else found.headOption)
+
+        // The tooltip of a setting now hidden would stay (hidden by setEnabled)
+        val tips = ToolTipManager.sharedInstance
+        if (tips.isEnabled) {
+            tips.setEnabled(false)
+            tips.setEnabled(true)
+        }
+    }
+
+    // All the settings shown again (nothing if there is no search)
+    private def endSearch(): Unit = {
+        if (!searchBox.getText.isEmpty) {
+            searchBox.setText("")
+            search()
+        }
+    }
+
+    // Esc: ends the search, also from a setting found; with no search, closes the dialog. A number
+    // being typed is set first, as when the dialog is closed. The focus goes to the search box (the
+    // control that has it may be hidden), after the pages have changed: a control hidden gives its
+    // focus to the next one.
+    private[hooktest] def escape(): Unit = {
+        if (searchBox.getText.isEmpty) close()
+        else {
+            commitNumbers()
+            endSearch()
+            searchBox.requestFocusInWindow()
+        }
+    }
+
+    // Ctrl+F: the text of the last search selected, to be typed over
+    private def goToSearch(): Unit = {
+        searchBox.requestFocusInWindow()
+        searchBox.selectAll()
     }
 
     // The numbers being typed are set (as leaving their box would)
@@ -985,6 +1149,8 @@ final class SettingsDialog(conv: String => String) {
         commitNumbers()
         flushChanged()
         frame.setVisible(false)
+        // Opened again with all the settings
+        endSearch()
     }
 
     // At exit: a number being typed, or waiting to be stored, is stored
@@ -1001,7 +1167,9 @@ final class SettingsDialog(conv: String => String) {
         })
         frame.setResizable(true)
         frame.setIconImages(Tray.appIcons)
-        frame.getRootPane.registerKeyboardAction(_ => close(), KeyStroke.getKeyStroke("ESCAPE"),
+        frame.getRootPane.registerKeyboardAction(_ => escape(), KeyStroke.getKeyStroke("ESCAPE"),
+                                                 JComponent.WHEN_IN_FOCUSED_WINDOW)
+        frame.getRootPane.registerKeyboardAction(_ => goToSearch(), KeyStroke.getKeyStroke("ctrl F"),
                                                  JComponent.WHEN_IN_FOCUSED_WINDOW)
 
         val (hint, hintBinding) = noteRow(() => status() match {
@@ -1042,20 +1210,61 @@ final class SettingsDialog(conv: String => String) {
                 c
             }
         })
-        nav.addListSelectionListener(e => {
-            val i = nav.getSelectedIndex
-            if (i >= 0) cards.show(content, i.toString)
+        nav.addListSelectionListener(_ => choosePage())
+        // Also a click on the page selected by the search (the selection does not change)
+        nav.addMouseListener(new java.awt.event.MouseAdapter {
+            override def mouseReleased(e: java.awt.event.MouseEvent): Unit = choosePage()
         })
+
+        searchBox.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true)
+        // The icon takes the colors of the theme when it is made
+        def setSearchIcon(): Unit =
+            searchBox.putClientProperty(FlatClientProperties.TEXT_FIELD_LEADING_ICON,
+                                        new com.formdev.flatlaf.icons.FlatSearchIcon())
+        setSearchIcon()
+        Theme.addListener(() => setSearchIcon())
+        // Later: a text typed over another is a removal, then an insertion
+        def searchLater(): Unit = SwingUtilities.invokeLater(() => if (!composing) search())
+        searchBox.getDocument.addDocumentListener(new DocumentListener {
+            def insertUpdate(e: DocumentEvent): Unit = searchLater()
+            def removeUpdate(e: DocumentEvent): Unit = searchLater()
+            def changedUpdate(e: DocumentEvent): Unit = ()
+        })
+        // Called before the box changes its text
+        searchBox.addInputMethodListener(new InputMethodListener {
+            def inputMethodTextChanged(e: InputMethodEvent): Unit = {
+                val length = Option(e.getText).map(t => t.getEndIndex - t.getBeginIndex).getOrElse(0)
+                composing = length > e.getCommittedCharacterCount
+            }
+            def caretPositionChanged(e: InputMethodEvent): Unit = ()
+        })
+        val nothingFound = new JLabel()
+        nothingFound.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground")
+        nothingFound.setVerticalAlignment(SwingConstants.TOP)
+        nothingFound.setBorder(new ScaledEmptyBorder(22, 24, 12, 24))
+        content.add(nothingFound, NOTHING_FOUND)
+        register(Binding(ignore, () => {
+            searchBox.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, conv("Find a setting"))
+            searchBox.getAccessibleContext.setAccessibleName(conv("Find a setting"))
+            nothingFound.setText(conv("No settings found"))
+        }))
 
         val navPanel = new JPanel(new BorderLayout())
         navPanel.add(nav, BorderLayout.NORTH)
-        navPanel.setBorder(new SideLine(false, false, false, true, new Insets(12, 10, 12, 10)))
+        navPanel.setBorder(new ScaledEmptyBorder(8, 10, 12, 10))
         val navScroll = new JScrollPane(navPanel, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                                         ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
         navScroll.setBorder(BorderFactory.createEmptyBorder())
 
         val middle = new JPanel(new BorderLayout())
-        middle.add(navScroll, BorderLayout.WEST)
+        val searchPanel = new JPanel(new BorderLayout())
+        searchPanel.add(searchBox, BorderLayout.CENTER)
+        searchPanel.setBorder(new ScaledEmptyBorder(12, 10, 0, 10))
+        val left = new JPanel(new BorderLayout())
+        left.add(searchPanel, BorderLayout.NORTH)
+        left.add(navScroll, BorderLayout.CENTER)
+        left.setBorder(new SideLine(false, false, false, true, new Insets(0, 0, 0, 0)))
+        middle.add(left, BorderLayout.WEST)
         middle.add(content, BorderLayout.CENTER)
 
         val root = new JPanel(new BorderLayout())
@@ -1072,6 +1281,7 @@ final class SettingsDialog(conv: String => String) {
     def addPage(engText: String): SettingsPage = {
         val index = pageNames.length
         pageNames += engText
+        listedPages :+= index
 
         // The name of the page above it, the cards under it (they scroll)
         val header = new JLabel()
@@ -1103,8 +1313,10 @@ final class SettingsDialog(conv: String => String) {
         page.add(scroll, BorderLayout.CENTER)
         content.add(page, index.toString)
 
-        new SettingsPage(conv, grid, register, () => refreshing, () => changed(), () => changedLater(),
-                         setTip, () => readLists, spinners, () => { commitNumbers(); flushChanged() })
+        val added = new SettingsPage(conv, grid, register, () => refreshing, () => changed(), () => changedLater(),
+                                     setTip, () => readLists, spinners, () => { commitNumbers(); flushChanged() })
+        pages += ((added, scroll))
+        added
     }
 
     def addPropertiesLabel(engText: String): Unit = {
@@ -1229,19 +1441,14 @@ final class SettingsDialog(conv: String => String) {
 
     def isVisible: Boolean = frame.isVisible
 
-    // The page chosen before the list of the pages is made (the texts set when the dialog is first
-    // shown, retext)
-    private var pendingPage: Option[Int] = None
-
-    // The page of engText (as given to addPage) shown, e.g. About from the tray menu
+    // The page of engText (as given to addPage) shown, e.g. About from the tray menu. The search is
+    // ended: it may not have found the page.
     def selectPage(engText: String): Unit = {
         val i = pageNames.indexOf(engText)
         if (i >= 0) {
-            if (i < navModel.size) {
-                nav.setSelectedIndex(i)
-                nav.ensureIndexIsVisible(i)
-            }
-            else pendingPage = Some(i)
+            endSearch()
+            chosenPage = i
+            listPages(listedPages, Some(i))
         }
     }
 

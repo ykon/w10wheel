@@ -1757,7 +1757,8 @@ object Context {
                 Some((NoteKind.Plain, text))
         }, indent = true)
         accel.addButton("Edit...", () => editCustomTable(dialog), enabled = Some(() => accelUsed() && Accel.table),
-                        tip = Some("Makes the custom table: the multiplier of each threshold of the move"), indent = true)
+                        tip = Some("Makes the custom table: the multiplier of each threshold of the move"), indent = true,
+                        key = Some(s"${DataID.customAccelThreshold}, ${DataID.customAccelMultiplier}"))
         accel.addNote("Not used while Real Wheel Mode is enabled")
 
         val realWheel = dialog.addPage("Real Wheel Mode")

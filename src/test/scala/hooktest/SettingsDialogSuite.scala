@@ -1,0 +1,308 @@
+package hooktest
+
+/*
+ * Copyright (c) 2016 Yuki Ono
+ * Licensed under the MIT License.
+ */
+
+// The search of the settings dialog (SettingsDialog), as W10Wheel.NET tests it
+// (SettingsDialogTests.fs). The dialog is built and laid out, not shown: the text of its search box
+// set in code, on the event dispatch thread.
+
+import java.awt.{ Component, Container, Dimension, Window }
+import java.awt.event.InputMethodEvent
+import java.awt.font.TextHitInfo
+import java.text.AttributedString
+import javax.swing._
+
+import com.formdev.flatlaf.{ FlatClientProperties, FlatLightLaf }
+
+class SettingsDialogSuite extends munit.FunSuite {
+    private var before: LookAndFeel = null
+
+    override def beforeAll(): Unit = {
+        before = UIManager.getLookAndFeel
+        SwingUtilities.invokeAndWait(() => FlatLightLaf.setup())
+    }
+
+    override def afterAll(): Unit =
+        SwingUtilities.invokeAndWait(() => UIManager.setLookAndFeel(before))
+
+    private def onEdt[A](f: => A): A = {
+        var res: Option[A] = None
+        SwingUtilities.invokeAndWait(() => res = Some(f))
+        res.get
+    }
+
+    private def all(c: Component): Seq[Component] = c match {
+        case parent: Container => c +: parent.getComponents.toSeq.flatMap(all)
+        case _ => Seq(c)
+    }
+
+    private final class Dialog(val d: SettingsDialog) {
+        private def components = all(d.frame.getContentPane)
+
+        // Shown if the dialog were: the component and what it is in visible
+        private def isShown(c: Component): Boolean =
+            c.isVisible && (c.getParent == null || c.getParent.isInstanceOf[Window] || isShown(c.getParent))
+
+        val box: JTextField = components.collectFirst {
+            case t: JTextField if t.getClientProperty(FlatClientProperties.PLACEHOLDER_TEXT) != null => t
+        }.get
+        val nav: JList[?] = components.collectFirst { case l: JList[?] if !l.isInstanceOf[SearchedList] => l }.get
+
+        def search(text: String): Unit = {
+            onEdt(box.setText(text))
+            // Searched later
+            onEdt(d.frame.validate())
+        }
+        def listed: Seq[String] = onEdt((0 until nav.getModel.getSize).map(i => nav.getModel.getElementAt(i).toString))
+        def selected: Option[String] = onEdt(Option(nav.getSelectedValue).map(_.toString))
+        def choose(i: Int): Unit = onEdt(nav.setSelectedIndex(i))
+        def shows(text: String): Boolean =
+            onEdt(components.exists { case l: JLabel => l.getText == text && isShown(l); case _ => false })
+        def showsList: Boolean = onEdt(components.exists(c => c.isInstanceOf[SearchedList] && isShown(c)))
+        def cards: Seq[Card] = components.collect { case c: Card => c }
+        def spinner: JSpinner = components.collectFirst { case s: JSpinner => s }.get
+    }
+
+    private def withDialog(conv: String => String)(make: SettingsDialog => Unit)(test: Dialog => Unit): Unit = {
+        val dialog = onEdt {
+            val d = new SettingsDialog(conv)
+            make(d)
+            d.frame.addNotify()
+            d.frame.setSize(new Dimension(940, 700))
+            d.retext()
+            d.frame.validate()
+            new Dialog(d)
+        }
+        try test(dialog)
+        finally onEdt(dialog.d.frame.dispose())
+    }
+
+    private val EXPLANATION = "W10Wheel starts when you sign in\nRegistered as a task"
+    private val TABLE = "アクセルテーブル"
+    private val PAGES = Seq("General", "Real Wheel Mode", TABLE, "Excluded Programs")
+
+    private def searchPages(d: SettingsDialog): Unit = {
+        val general = d.addPage("General")
+        general.addComboBox("Language", Seq("en" -> "English", "ja" -> "Japanese"), _ == "en", _ => (),
+                            tip = Some("The language of the menu"), key = Some("uiLanguage"))
+        general.addSwitch("Auto start", () => false, _ => (), tip = Some(EXPLANATION))
+        general.addStatus(() => Some((NoteKind.Plain, "Not registered")))
+        val real = d.addPage("Real Wheel Mode")
+        real.addCheck("Enabled", () => true, _ => (), tip = Some("Scrolls a notch at a time"), key = Some("realWheelMode"))
+        real.addNumber("Wheel delta", 10, 500, () => 120, _ => (), tip = Some("The value of a notch"), key = Some("wheelDelta"))
+        real.addNote("A note of the page")
+        val table = d.addPage(TABLE)
+        table.addRadioButtons(Seq("a" -> "Table A", "c" -> "Custom Table"), _ == "a", _ => (), key = Some("accelMultiplier"),
+                              itemTip = Some(id => if (id == "c") Some(("Made with Edit", "customAccelTable")) else None))
+        table.addButton("Edit...", () => (), tip = Some("Makes it"), key = Some("customAccelThreshold"))
+        val list = d.addPage("Excluded Programs")
+        list.addHeading("Scrolling Disabled", tip = Some("The programs to exclude"))
+        list.addList(() => Seq.empty, _ => (), Seq("Browse..." -> (() => Seq.empty)), "Remove", _ == _, s => (s, true))
+    }
+
+    test("the texts are compared in any case, width and kana") {
+        def matches(typed: String, text: String) = new SettingsSearch(typed).matches(text)
+        assert(matches("WHEELdelta", "wheelDelta"))
+        assert(matches("ｗｈｅｅｌ", "wheelDelta"))
+        for (typed <- Seq("アクセル", "あくせる", "ｱｸｾﾙ", "　あくせる "))
+            assert(matches(typed, TABLE), typed)
+        assert(matches("ﾎﾞﾀﾝ", "マウスのボタン"))
+        assert(!matches("ハタン", "マウスのボタン"))
+        assert(new SettingsSearch(" 　").isEmpty)
+    }
+
+    test("the search shows the settings found and their pages only") {
+        withDialog(identity)(searchPages) { d =>
+            assertEquals(d.listed, PAGES)
+            // By a key: the page of the setting shown, the other settings of it not, the note of the
+            // page with it
+            d.search("WHEELdelta")
+            assertEquals(d.listed, Seq("Real Wheel Mode"))
+            assertEquals(d.selected, Some("Real Wheel Mode"))
+            assert(d.shows("Wheel delta"))
+            assert(!d.shows("Enabled"))
+            assert(d.shows("A note of the page"))
+            // By the name of the page: all of it
+            d.search(" real wheel mode ")
+            assert(d.shows("Wheel delta"))
+            assert(d.shows("Enabled"))
+            // By the explanation; the state of the setting with it
+            d.search("as a TASK")
+            assertEquals(d.listed, Seq("General"))
+            assert(d.shows("Auto start"))
+            assert(d.shows("Not registered"))
+            assert(!d.shows("Language"))
+            // By a choice of a box
+            d.search("japanese")
+            assert(d.shows("Language"))
+            assert(!d.shows("Not registered"))
+            // By the key of a choice and of a button, and the name of a page in another kana
+            for (text <- Seq("customAccelTable", "customAccelThreshold", "あくせる", "ｱｸｾﾙ")) {
+                d.search(text)
+                assertEquals(d.listed, Seq(TABLE), text)
+            }
+            // A list with its heading
+            d.search("browse")
+            assertEquals(d.listed, Seq("Excluded Programs"))
+            assert(d.shows("Scrolling Disabled"))
+            assert(d.showsList)
+            // Nothing found, then all again: the first page, the one chosen before the search
+            d.search("no such setting")
+            assertEquals(d.listed, Seq.empty)
+            assertEquals(d.selected, None)
+            assert(d.shows("No settings found"))
+            assert(!d.shows("Scrolling Disabled"))
+            d.search("")
+            assertEquals(d.listed, PAGES)
+            assertEquals(d.selected, Some("General"))
+            assert(!d.shows("No settings found"))
+            for (text <- Seq("Language", "Auto start", "Not registered")) assert(d.shows(text), text)
+            d.choose(1)
+            for (text <- Seq("Enabled", "Wheel delta", "A note of the page")) assert(d.shows(text), text)
+            d.choose(3)
+            assert(d.shows("Scrolling Disabled"))
+        }
+    }
+
+    test("the page chosen is shown again after the search") {
+        withDialog(identity)(searchPages) { d =>
+            d.choose(1)
+            // Found on another page only, then also on the page chosen
+            d.search("uiLanguage")
+            assertEquals(d.selected, Some("General"))
+            d.search("e")
+            assertEquals(d.selected, Some("Real Wheel Mode"))
+            // Another page chosen among those found: kept
+            d.choose(d.listed.indexOf("Excluded Programs"))
+            assert(d.shows("Scrolling Disabled"))
+            d.search("")
+            assertEquals(d.selected, Some("Excluded Programs"))
+            // Also the page selected by the search, clicked
+            d.search("customAccel")
+            assertEquals(d.selected, Some(TABLE))
+            onEdt(d.nav.dispatchEvent(new java.awt.event.MouseEvent(d.nav, java.awt.event.MouseEvent.MOUSE_RELEASED, 0,
+                                                                   0, 5, 5, 1, false, java.awt.event.MouseEvent.BUTTON1)))
+            d.search("")
+            assertEquals(d.selected, Some(TABLE))
+        }
+    }
+
+    // Also the first of a group of settings (addGap)
+    test("the setting found is at the top of its page") {
+        withDialog(identity)(d => {
+            val page = d.addPage("Page")
+            for (name <- Seq("First", "Second", "Third")) {
+                page.addGap()
+                page.addCheck(name, () => true, _ => (), tip = Some("Explanation"), key = Some(name))
+            }
+        }) { d =>
+            def tops = onEdt(d.cards.map(_.getY))
+            val all = tops
+            assertEquals(all.distinct.size, 3)
+            for ((name, i) <- Seq("second" -> 1, "third" -> 2, "first" -> 0)) {
+                d.search(name)
+                assertEquals(onEdt(d.cards.map(_.isVisible)), Seq(0, 1, 2).map(_ == i))
+                assertEquals(tops(i), all.head)
+            }
+            d.search("")
+            assertEquals(tops, all)
+        }
+    }
+
+    test("the list of the pages keeps its width") {
+        withDialog(identity)(searchPages) { d =>
+            def widths = onEdt((d.nav.getWidth, d.box.getWidth))
+            val all = widths
+            for (text <- Seq("uiLanguage", "no such setting", "")) {
+                d.search(text)
+                assertEquals(widths, all, text)
+            }
+        }
+    }
+
+    test("Esc ends the search, then closes the dialog") {
+        withDialog(identity)(searchPages) { d =>
+            d.search("uiLanguage")
+            onEdt(d.d.escape())
+            assertEquals(onEdt(d.box.getText), "")
+            assertEquals(d.listed, PAGES)
+            // Closed with a search: opened again without it
+            d.search("wheelDelta")
+            onEdt(d.d.close())
+            assertEquals(onEdt(d.box.getText), "")
+            assertEquals(d.listed, PAGES)
+        }
+    }
+
+    test("Esc on a setting found keeps the number typed") {
+        var delta = 120
+        withDialog(identity)(d => {
+            d.addPage("General").addCheck("Setting", () => true, _ => ())
+            d.addPage("Wheel").addNumber("Wheel delta", 10, 500, () => delta, delta = _, key = Some("wheelDelta"))
+        }) { d =>
+            d.search("wheelDelta")
+            onEdt {
+                d.spinner.getEditor.asInstanceOf[JSpinner.DefaultEditor].getTextField.setText("200")
+                d.d.escape()
+            }
+            assertEquals(onEdt(delta), 200)
+            assertEquals(d.selected, Some("General"))
+        }
+    }
+
+    test("a page selected (About from the tray menu) ends the search") {
+        withDialog(identity)(searchPages) { d =>
+            d.search("uiLanguage")
+            onEdt(d.d.selectPage("Excluded Programs"))
+            assertEquals(onEdt(d.box.getText), "")
+            assertEquals(d.listed, PAGES)
+            assertEquals(d.selected, Some("Excluded Programs"))
+            assert(d.shows("Scrolling Disabled"))
+        }
+    }
+
+    test("a page selected before the dialog is first shown is shown") {
+        withDialog(identity)(d => { searchPages(d); d.selectPage("Excluded Programs") }) { d =>
+            assertEquals(d.selected, Some("Excluded Programs"))
+            assert(d.shows("Scrolling Disabled"))
+        }
+    }
+
+    test("the language changed on a setting found keeps it shown") {
+        var ja = false
+        withDialog(s => if (ja) s"ja:$s" else s)(searchPages) { d =>
+            d.search("the language of")
+            onEdt {
+                ja = true
+                d.d.retext()
+            }
+            assertEquals(d.listed, Seq("ja:General"))
+            assertEquals(d.selected, Some("ja:General"))
+            assert(d.shows("ja:Language"))
+            assert(!d.shows("ja:Auto start"))
+            // Searched in the language
+            d.search("ja:wheel delta")
+            assertEquals(d.listed, Seq("ja:Real Wheel Mode"))
+        }
+    }
+
+    test("a text being composed by an input method is searched once committed") {
+        withDialog(identity)(searchPages) { d =>
+            def compose(text: String, committed: Int): Unit = {
+                onEdt(d.box.dispatchEvent(new InputMethodEvent(d.box, InputMethodEvent.INPUT_METHOD_TEXT_CHANGED,
+                                                               new AttributedString(text).getIterator, committed,
+                                                               TextHitInfo.leading(0), null)))
+                onEdt(())
+            }
+            compose("あk", 0)
+            assertEquals(onEdt(d.box.getText), "あk")
+            assertEquals(d.listed, PAGES)
+            compose("あくせる", 4)
+            assertEquals(onEdt(d.box.getText), "あくせる")
+            assertEquals(d.listed, Seq(TABLE))
+        }
+    }
+}
