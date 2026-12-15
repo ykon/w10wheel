@@ -1253,11 +1253,9 @@ object Context {
     // read, the dialog refreshed only if it does not show it
     private var autoStartShown: Option[Option[AutoStart.Status]] = None
 
-    // Set while the other auto starts are searched (a second or so): the switch grayed
-    private var autoStartBusy = false
-
-    // What the switch was turned to, shown until the state is read again after it (the search, the
-    // questions): it does not go back meanwhile
+    // What the switch was turned to, shown until the state is read again after it (the search of the
+    // other auto starts, a second or so, the questions, the read): it does not go back meanwhile,
+    // and is grayed (turned again before the read, it would ask about a state that is not the one)
     private var autoStartTurning: Option[Boolean] = None
 
     private def turnAutoStart(owner: java.awt.Window, on: Boolean): Unit = {
@@ -1270,7 +1268,7 @@ object Context {
         Admin.appPath.filter(_ => Admin.isAdmin)
 
     private def canChangeAutoStart: Boolean =
-        autoStartExe.isDefined && !restarting && !autoStartBusy
+        autoStartExe.isDefined && !restarting && autoStartTurning.isEmpty
 
     private def refreshIfAutoStartNotShown(): Unit =
         if (autoStartKey(autoStartStatus) != autoStartShown) Option(settingsDialog).foreach(_.refreshValues())
@@ -1368,9 +1366,7 @@ object Context {
     // they are deleted before (deleteExisting). The state is read again with them: the
     // confirmation says what it does as it is now (e.g. a replacement, after a read that failed).
     private def registerAutoStart(owner: java.awt.Window): Unit = autoStartExe.foreach(exe => {
-        autoStartBusy = true
         owner.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR))
-        Option(settingsDialog).foreach(_.refreshValues())
         // Not searched if it is not needed (a second or so): the state could not be read (the
         // registration stops), or it is registered here now (nothing to do)
         val read = () => {
@@ -1382,7 +1378,6 @@ object Context {
             (status, others)
         }
         AutoStart.inBackground(read())(res => javax.swing.SwingUtilities.invokeLater(() => {
-            autoStartBusy = false
             owner.setCursor(java.awt.Cursor.getDefaultCursor)
             res.foreach((status, _) => autoStartStatus = Some(status))
             Option(settingsDialog).foreach(_.refreshValues())
