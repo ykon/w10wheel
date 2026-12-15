@@ -387,24 +387,31 @@ private[hooktest] final class Card extends JPanel(null) with HeightForWidth {
     }
 }
 
-// The rows of a page one under another, each as wide as the page (less its indent), after its space
-// above
-private[hooktest] final class StackLayout extends LayoutManager2 {
-    private val places = mutable.Map.empty[Component, (Int, Int)]
+// The place of a row in StackLayout: the space above it (groupTop: instead of top, the first row of a
+// group), and its indent. In the units of the UI (not scaled).
+private[hooktest] final case class RowPlace(top: Int = 0, indent: Int = 0, groupTop: Option[Int] = None)
 
-    // top, indent: in the units of the UI (not scaled)
+// The rows of a page one under another, each as wide as the page (less its indent), after its space
+// above (none above the first one shown)
+private[hooktest] final class StackLayout extends LayoutManager2 {
+    private val places = mutable.Map.empty[Component, RowPlace]
+
+    // Whether the groups are apart (groupTop): not while the search shows some of the rows only
+    var grouped = true
+
     def addLayoutComponent(c: Component, constraints: AnyRef): Unit = constraints match {
-        case (top: Int, indent: Int) => places(c) = (top, indent)
-        case _ => places(c) = (0, 0)
+        case place: RowPlace => places(c) = place
+        case _ => places(c) = RowPlace()
     }
-    def addLayoutComponent(name: String, c: Component): Unit = places(c) = (0, 0)
+    def addLayoutComponent(name: String, c: Component): Unit = places(c) = RowPlace()
     def removeLayoutComponent(c: Component): Unit = places -= c
 
     private def rows(parent: Container): Seq[(Component, Int, Int)] =
-        parent.getComponents.toSeq.filter(_.isVisible).map(c => {
-            val (top, indent) = places.getOrElse(c, (0, 0))
-            (c, scale(top), scale(indent))
-        })
+        parent.getComponents.toSeq.filter(_.isVisible).zipWithIndex.map { case (c, i) =>
+            val place = places.getOrElse(c, RowPlace())
+            val top = if (i == 0) 0 else place.groupTop.filter(_ => grouped).getOrElse(place.top)
+            (c, scale(top), scale(place.indent))
+        }
 
     def heightFor(parent: Container, width: Int): Int = {
         val in = parent.getInsets
