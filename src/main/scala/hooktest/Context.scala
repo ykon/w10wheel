@@ -1640,7 +1640,7 @@ object Context {
                 "Asked when W10Wheel is not running as administrator")
         // SessionEvents.scheduleReinstall
         addBool(general, "Install the hooks again after a resume or an unlock", DataID.reinstallHooks,
-                "W10Wheel gets the mouse input first again, before other software that installs its hook again then (e.g. X-Mouse Button Control)\nOff: the software started after W10Wheel stays first (e.g. PowerToys Grab and Move)")
+                "Helps prevent the triggers from stopping working after them")
         // The auto start: registered and unregistered as administrator only (the task runs with the
         // highest privileges)
         general.addGap()
@@ -1658,7 +1658,7 @@ object Context {
         // Mouse unchecked is the trigger None, as Keyboard unchecked is the keyboard hook off
         trigger.addCheckComboBox("Mouse", () => !isNoneTrigger,
                                  b => onHook(setTrigger(if (b) lastMouseTrigger.name else DataID.None)),
-                                 triggerItems, id => Mouse.getTrigger(id) == getShownMouseTrigger, id => onHook(setTrigger(id)),
+                                 "Mouse trigger", triggerItems, id => Mouse.getTrigger(id) == getShownMouseTrigger, id => onHook(setTrigger(id)),
                                  tip = Some("The mouse buttons that start scroll mode\nOff: no mouse trigger (the keyboard trigger only)"),
                                  key = Some(DataID.firstTrigger))
         trigger.addCheck("Send MiddleClick", getBool(DataID.sendMiddleClick), setBool(DataID.sendMiddleClick),
@@ -1685,7 +1685,7 @@ object Context {
                                      setBooleanOfName(DataID.keyboardHook, b)
                                      setKeyboardHookOf(b)
                                  },
-                                 keyboardItems, id => Keyboard.getVKCode(id) == targetVKCode, id => onHook(setTargetVKCode(id)),
+                                 "Trigger key", keyboardItems, id => Keyboard.getVKCode(id) == targetVKCode, id => onHook(setTargetVKCode(id)),
                                  tip = Some("The key that starts scroll mode\nThe keys sent by other software (autofill, macros, key remapping tools) are not triggers"),
                                  key = Some(s"${DataID.keyboardHook}, ${DataID.targetVKCode}"))
         trigger.addGap()
@@ -1789,7 +1789,7 @@ object Context {
                                        setBool(DataID.notchSound)(b)
                                        if (b) NotchSound.preview()
                                    },
-                                   Seq(DataID.Ratchet -> "Ratchet", DataID.Click -> "Click", DataID.Plastic -> "Plastic"),
+                                   "Sound", Seq(DataID.Ratchet -> "Ratchet", DataID.Click -> "Click", DataID.Plastic -> "Plastic"),
                                    id => NotchSound.getKindOfName(id) == NotchSound.getKind,
                                    id => {
                                        onHook(setNotchSoundType(id))

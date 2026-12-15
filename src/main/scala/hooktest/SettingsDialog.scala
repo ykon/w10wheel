@@ -292,20 +292,22 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
     // A card added to the page: its name (none: the explanation alone, e.g. of a button), its
     // explanation in gray under it. heading: the name larger and bold (what a list is for);
-    // titleIcon: the icon of a note before the name (e.g. a warning that the button answers).
+    // titleIcon: the icon of a note before the name (e.g. a warning that the button answers);
+    // beside: controls after the name, on its line (the explanation as wide as the card).
     private def addCard(title: Option[String], tip: Option[String], key: Option[String], indent: Boolean,
-                        heading: Boolean = false, titleIcon: Option[NoteKind] = None): CardParts = {
+                        heading: Boolean = false, titleIcon: Option[NoteKind] = None,
+                        beside: Option[JComponent] = None): CardParts = {
         val card = new Card
         val t = title.map(engText => {
             // Wrapped as the explanation: a long name (e.g. a warning before a button) is not cut
-            val l = new WrapLabel(secondary = false)
+            val l = if (beside.isEmpty) new WrapLabel(secondary = false) else new JLabel()
             if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 120%")
             titleIcon.foreach(kind => {
                 l.setIcon(new NoteIcon(kind, () => l.getFontMetrics(l.getFont).getHeight))
                 l.setIconTextGap(UIScale.scale(4))
             })
             register(Binding(ignore, () => l.setText(conv(engText))))
-            card.addText(l)
+            card.addText(beside.map(c => row(Seq(l, c), 16)).getOrElse(l))
             l
         })
         val d = tip.map(engText => {
@@ -325,11 +327,15 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     private def setControl(parts: CardParts, control: JComponent, named: Option[JComponent] = None,
                            tip: Option[String] = None): Unit = {
         parts.card.setControl(control)
-        val target = named.getOrElse(control)
+        describe(parts, named.getOrElse(control), tip)
+        keyTip(Seq(control), Option(parts.card.getToolTipText))
+    }
+
+    // The control that the name and the explanation of a card are of (for the accessibility)
+    private def describe(parts: CardParts, target: JComponent, tip: Option[String]): Unit = {
         parts.title.foreach(_.setLabelFor(target))
         tip.foreach(engText => register(Binding(ignore,
             () => target.getAccessibleContext.setAccessibleDescription(conv(engText)))))
-        keyTip(Seq(control), Option(parts.card.getToolTipText))
     }
 
     private def enableWith(cs: Seq[JComponent], enabled: Option[() => Boolean]): Unit =
@@ -466,39 +472,50 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         parts.card.setBody(grid)
     }
 
-    // Check boxes side by side (e.g. the modifier keys of the drag triggers), on the card of the
-    // label: each its text, how it is read and set. enabled, indent: as addCheck, for all.
+    // Check boxes side by side after the label, on its line in its card (e.g. the modifier keys of
+    // the drag triggers; the explanation under them as wide as the card): each its text, how it is
+    // read and set. enabled, indent: as addCheck, for all.
     def addChecks(labelText: String, checks: Seq[(String, () => Boolean, Boolean => Unit)],
                   enabled: Option[() => Boolean] = None, indent: Boolean = false,
                   tip: Option[String] = None, key: Option[String] = None): Unit = {
-        val parts = addCard(Some(labelText), tip, key, indent)
         val made = checks.map { case (engText, get, set) =>
             val cb = checkBox(engText, get, set)
             cb.setOpaque(false)
             keyTip(Seq(cb), key)
             cb
         }
-        setControl(parts, row(made, 12), named = made.headOption, tip = tip)
+        val parts = addCard(Some(labelText), tip, key, indent, beside = Some(row(made, 12)))
+        made.headOption.foreach(describe(parts, _, tip))
         enableWith(parts.texts ++ made, enabled)
     }
 
-    // A setting turned on and off, with the box of its choice before its switch, enabled while it is
-    // on (e.g. the keyboard trigger and its key). enabled: as addCheck, for both.
-    def addCheckComboBox(engText: String, get: () => Boolean, set: Boolean => Unit,
+    // A setting turned on and off, with the box of its choice, enabled while it is on (e.g. the
+    // keyboard trigger and its key): the switch on the right of the name and the explanation, the
+    // box on a line under them after choiceText, its name (as in the settings of Windows: the
+    // explanation is not narrowed by the box). enabled: as addCheck, for both.
+    def addCheckComboBox(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
                          items: Seq[(String, String)], isCurrent: String => Boolean, setItem: String => Unit,
                          enabled: Option[() => Boolean] = None,
                          tip: Option[String] = None, key: Option[String] = None): Unit = {
         val parts = addCard(Some(engText), tip, key, indent = false)
         val sw = toggle(get, set)
         val cb = comboBox(items, isCurrent, setItem)
+        cb.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(160))
+        val choice = new JLabel()
+        choice.setLabelFor(cb)
         register(Binding(() => {
             val b = enabled.forall(f => f())
             parts.texts.foreach(_.setEnabled(b))
             sw.setEnabled(b)
-            cb.setEnabled(b && sw.isSelected)
-        }, ignore))
-        keyTip(Seq(cb, sw), key)
-        setControl(parts, row(Seq(cb, sw), 16), named = Some(sw), tip = tip)
+            Seq(choice, cb).foreach(_.setEnabled(b && sw.isSelected))
+        }, () => choice.setText(conv(choiceText))))
+        setControl(parts, sw, tip = tip)
+        val body = new JPanel(new BorderLayout(UIScale.scale(16), 0))
+        body.setOpaque(false)
+        body.add(choice, BorderLayout.CENTER)
+        body.add(cb, BorderLayout.EAST)
+        keyTip(Seq(choice, cb), key)
+        parts.card.setBody(body)
     }
 
     // A button of an action (e.g. Restart as administrator), with the shield of UAC before its text

@@ -43,8 +43,7 @@ private object LocaleData {
         "Ask to restart as administrator at startup" -> "起動時に管理者として再起動するか確認する",
         "Asked when W10Wheel is not running as administrator" -> "W10Wheel が管理者として実行されていない場合に確認します",
         "Install the hooks again after a resume or an unlock" -> "スリープ復帰とロック解除の後にフックを登録し直す",
-        "W10Wheel gets the mouse input first again, before other software that installs its hook again then (e.g. X-Mouse Button Control)\nOff: the software started after W10Wheel stays first (e.g. PowerToys Grab and Move)" ->
-            "復帰時にフックを登録し直す他のソフト (X-Mouse Button Control など) より先に、W10Wheel がマウスの入力を受け取ります\nオフにすると、W10Wheel より後に起動したソフトが先のままになります (PowerToys のつかんで移動など)",
+        "Helps prevent the triggers from stopping working after them" -> "復帰後にトリガーが効かなくなる問題を防ぎます",
 
         "Auto start" -> "自動起動",
         "Registered for another W10Wheel.exe (turned on, it is replaced)" -> "別の W10Wheel.exe で登録済みです (オンにすると置き換え)",
@@ -148,6 +147,7 @@ private object LocaleData {
         "General" -> "全般",
         "Scroll" -> "スクロール",
         "Mouse" -> "マウス",
+        "Mouse trigger" -> "マウスのトリガー",
         "Enabled" -> "有効",
         "Changes are applied and saved at once" -> "変更はすぐに反映・保存されます",
         "The properties file could not be read: changes are not saved" -> "設定ファイルを読み込めませんでした (変更は保存されません)",
@@ -233,6 +233,7 @@ private object LocaleData {
         "Not with" -> "無効にするキー",
 
         "Keyboard" -> "キーボード",
+        "Trigger key" -> "トリガーのキー",
         "VK_CONVERT (Henkan)" -> "VK_CONVERT (変換)",
         "VK_NONCONVERT (Muhenkan)" -> "VK_NONCONVERT (無変換)",
         "VK_LWIN (Left Windows)" -> "VK_LWIN (左 Windows)",
@@ -278,6 +279,7 @@ private object LocaleData {
         "Quick first response" -> "初回の反応を速くする",
         "Quick turn response" -> "折り返しの反応を速くする",
         "Notch Sound" -> "ノッチ音",
+        "Sound" -> "音",
         "Ratchet" -> "ラチェット",
         "Click" -> "クリック",
         "Plastic" -> "プラスチック",

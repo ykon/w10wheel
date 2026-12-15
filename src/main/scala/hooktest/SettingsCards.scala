@@ -68,10 +68,10 @@ private[hooktest] object Cards {
 
 import Cards._
 
-// A text that wraps to the width it is given, at the spaces and between the characters of Japanese
-// (a line break of the text: a new line), within its border, after its icon (in the middle of the
-// first line, e.g. of a note). secondary: an explanation, in gray. A label: its text is read by the
-// accessibility, and its font is the theme's.
+// A text that wraps to the width it is given, at the spaces and between the phrases of Japanese
+// (LineBreak; a line break of the text: a new line), within its border, after its icon (in the
+// middle of the first line, e.g. of a note). secondary: an explanation, in gray. A label: its text
+// is read by the accessibility, and its font is the theme's.
 private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with HeightForWidth {
     setVerticalAlignment(SwingConstants.TOP)
 
@@ -84,32 +84,7 @@ private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with 
         else {
             val fm = getFontMetrics(getFont)
             val w = math.max(1, width)
-            text.split("\n", -1).toSeq.flatMap(par => wrap(par, fm, w))
-        }
-    }
-
-    // A paragraph broken where a line may break (java.text.BreakIterator: at the spaces, between
-    // the characters of Japanese), else within a word longer than the width
-    private def wrap(par: String, fm: FontMetrics, width: Int): Seq[String] = {
-        if (fm.stringWidth(par) <= width) Seq(par)
-        else {
-            val it = java.text.BreakIterator.getLineInstance(java.util.Locale.ROOT)
-            it.setText(par)
-            val breaks = Iterator.iterate(it.first())(_ => it.next()).takeWhile(_ != java.text.BreakIterator.DONE).toVector
-            def fits(from: Int, to: Int) = fm.stringWidth(par.substring(from, to).stripTrailing()) <= width
-            val lines = mutable.ArrayBuffer.empty[String]
-            var start = 0
-            while (start < par.length) {
-                val end = breaks.dropWhile(_ <= start).takeWhile(fits(start, _)).lastOption.getOrElse {
-                    // A word longer than the line: as many characters as fit (one at least)
-                    var i = start + 1
-                    while (i < par.length && fits(start, i + 1)) i += 1
-                    i
-                }
-                lines += par.substring(start, end).stripTrailing()
-                start = end
-            }
-            lines.toSeq
+            text.split("\n", -1).toSeq.flatMap(LineBreak.breakLines(fm.stringWidth, w, _))
         }
     }
 
