@@ -28,13 +28,15 @@ private[hooktest] object LineBreak {
     // endings of the verbs in it, not the particles (に, で...)
     private val JOINING = "いきぎしじちびみりえけげせぜべめれ"
 
-    // Whether a line may break between a (after before) and b at the end of a phrase: after a space,
-    // after 、 or 。, after the hiragana that ends a Japanese phrase (its particle or its inflection)
-    // before the kanji or katakana of the next (not inside a compound word: JOINING), before a
-    // parenthesis after Japanese
+    // Whether a line may break between a (after before) and b at the end of a phrase: after a space
+    // (but not before the particle of the word before it, e.g. "W10Wheel の", "(...) は": hiragana
+    // after a space, unless a mark ends a phrase before it, e.g. "切り替え: さらに"), after 、 or 。,
+    // after the hiragana that ends a Japanese phrase (its particle or its inflection) before the
+    // kanji or katakana of the next (not inside a compound word: JOINING), before a parenthesis
+    // after Japanese
     private def phraseBreak(before: Char, a: Char, b: Char): Boolean =
         allowed(a, b) &&
-            (a == ' ' || a == '、' || a == '。' ||
+            ((a == ' ' && (!isHiragana(b) || ":;,.!?".contains(before))) || a == '、' || a == '。' ||
                 (isHiragana(a) && (isKanji(b) || isKatakana(b)) &&
                     !(isKanji(before) && JOINING.contains(a) && isKanji(b))) ||
                 ((b == '(' || b == '（' || b == '「') && isJapanese(a)))

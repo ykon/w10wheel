@@ -16,6 +16,12 @@ class LineBreakSuite extends munit.FunSuite {
         assertEquals(lines(80, "トリガーにせずボタンを"), Seq("トリガーにせず", "ボタンを"))
     }
 
+    test("not before a particle after a space, but after a colon") {
+        assertEquals(lines(100, "キー (ツールなど) はトリガーです"), Seq("キー", "(ツールなど) は", "トリガーです"))
+        assertEquals(lines(120, "管理者の W10Wheel の優先度です"), Seq("管理者の", "W10Wheel の", "優先度です"))
+        assertEquals(lines(80, "切り替え: さらに移動で"), Seq("切り替え:", "さらに移動で"))
+    }
+
     test("not inside a compound word of two kanji, but after a particle between them") {
         assertEquals(lines(60, "キー 割り当て"), Seq("キー", "割り当て"))
         assertEquals(lines(80, "移動で方向を切り替えます"), Seq("移動で方向を", "切り替えます"))
