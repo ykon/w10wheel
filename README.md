@@ -17,7 +17,7 @@ Download one of these from [Releases](https://github.com/ykon/w10wheel/releases)
 ### Installer
 Run `setup.exe`: W10Wheel is installed in Program Files and added to the Start menu (administrator rights required).
 To update, run the new `setup.exe` (a running W10Wheel, the zip too, is closed).
-If you registered the auto start from the zip, run the installed W10Wheel as administrator and register it again in the General page of the settings (the old registration is replaced).
+If you registered the auto start from the zip, run the installed W10Wheel as administrator and turn the auto start on in the General page of the settings (the old registration is replaced).
 Uninstall it from Settings > Apps; the auto start registered by W10Wheel is removed too.
 Your settings files (`.W10Wheel.properties` etc.) stay in your user folder. To remove them, open `%USERPROFILE%` in File Explorer after uninstalling and delete the `.W10Wheel.*` files.
 ### Zip
@@ -34,7 +34,7 @@ In Microsoft Edge, the download of `setup.exe` may be blocked as "not commonly d
 ## Usage
 Right-click the tray icon and choose Settings... to open the settings dialog: a change is applied and saved at once.  
 Double-click the tray icon (or choose Pause) to pause W10Wheel. The dialog and the menu follow the light or dark mode of Windows apps.  
-Mouse software that installs its hook after W10Wheel (e.g. X-Mouse Button Control, which remaps buttons) stops the mouse triggers: W10Wheel installs its hooks again after a resume from sleep and an unlock (unless "Install the hooks again after a resume or an unlock" is unchecked in the settings dialog, General: `reinstallHooks`). If the triggers stop otherwise (e.g. that software turned off and on), pause W10Wheel and resume it: this installs the hooks again. The keyboard hook is removed while paused.  
+Mouse software that installs its hook after W10Wheel (e.g. X-Mouse Button Control, which remaps buttons) stops the mouse triggers: W10Wheel installs its hooks again after a resume from sleep and an unlock (unless "Install the hooks again after a resume or an unlock" is turned off in the settings dialog, General: `reinstallHooks`). If the triggers stop otherwise (e.g. that software turned off and on), pause W10Wheel and resume it: this installs the hooks again. The keyboard hook is removed while paused.  
 A Drag trigger pressed with a key checked in Not with (settings dialog, Trigger: `ignoreDragWithShift`, `ignoreDragWithCtrl`, `ignoreDragWithAlt`, `ignoreDragWithWin`) is not a trigger: the button works as it is, e.g. for the Alt + right drag of another tool.  
 Not running as administrator, W10Wheel does not work in the windows of programs that run as administrator: it asks at startup to restart as administrator (also in the settings dialog, General).  
 Properties file is stored in the user directory.  

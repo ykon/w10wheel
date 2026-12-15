@@ -5,13 +5,12 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import java.awt.{ BorderLayout, Component, Cursor, Desktop, Dimension, FlowLayout, Window }
-import java.awt.event.{ MouseAdapter, MouseEvent => AwtMouseEvent }
-import java.net.URI
+import java.awt.{ BorderLayout, Component, Dimension, FlowLayout, Window }
 import java.util.concurrent.{ CountDownLatch, TimeUnit }
 import javax.swing._
 import javax.swing.event.{ DocumentEvent, DocumentListener }
 
+import com.formdev.flatlaf.FlatClientProperties
 import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
 
 // The message boxes (Swing, JOptionPane), in the language of W10Wheel.
@@ -206,7 +205,13 @@ object Dialog {
             restart.setToolTipText(convLang("Windows asks for permission (User Account Control)"))
             val lineHeight = restart.getFontMetrics(restart.getFont).getHeight
             SettingsUI.shieldIcon(lineHeight).foreach(restart.setIcon)
-            val continueWithout = new JButton(convLang("Continue without administrator rights"))
+            val continueWithout = new JButton(convLang("Continue anyway"))
+            // Larger than the buttons of the other boxes: the choice of the startup, at a glance
+            Seq(restart, continueWithout).foreach(b => {
+                b.putClientProperty(FlatClientProperties.STYLE, "margin: 6,18,6,18")
+                b.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(150))
+                b.putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, Integer.valueOf(36))
+            })
 
             val pane = new JOptionPane(panel, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
                                        Array[AnyRef](restart, continueWithout), restart)
@@ -223,40 +228,6 @@ object Dialog {
     // Why W10Wheel should run as administrator (as in W10Wheel.NET)
     val AdminMessage =
         "So it won't work in the windows of some programs (those running as administrator). It's highly recommended to run it as administrator."
-
-    // A link (e.g. in About): opened in the browser
-    private def link(text: String, url: String): JLabel = {
-        val l = new JLabel(s"<html><a href=''>$text</a></html>")
-        l.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR))
-        l.addMouseListener(new MouseAdapter {
-            override def mouseClicked(e: AwtMouseEvent): Unit = {
-                try {
-                    Desktop.getDesktop.browse(new URI(url))
-                }
-                catch {
-                    case ex: Exception => logger.warn(s"browse: $ex")
-                }
-            }
-        })
-        l
-    }
-
-    // The version of W10Wheel and of Java. On the Swing thread.
-    def showAbout(): Unit = {
-        val text = new JLabel(
-            s"<html><b>${Context.PROGRAM_NAME}</b><br><br>" +
-            s"${convLang("Version")}: ${Context.PROGRAM_VERSION}<br>" +
-            s"${convLang("Running as administrator")}: ${convLang(if (Admin.isAdmin) "Yes" else "No")}<br>" +
-            s"Java: ${System.getProperty("java.version")} (${System.getProperty("os.arch")})</html>")
-        val panel = new JPanel(new BorderLayout(0, UIScale.scale(8)))
-        panel.add(text, BorderLayout.CENTER)
-        panel.add(link("GitHub", Context.PROJECT_URL), BorderLayout.SOUTH)
-
-        val icon = new ImageIcon(Tray.appIcon(48))
-        val pane = new JOptionPane(panel, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, icon)
-        pane.setOptions(Array[AnyRef](convLang("OK")))
-        show(None, pane, convLang("About"))
-    }
 
     // Waits (at most timeoutMs) for f run on the Swing thread: at exit, the main thread. Not if the
     // Swing thread does not answer (e.g. blocked): W10Wheel exits anyway.
