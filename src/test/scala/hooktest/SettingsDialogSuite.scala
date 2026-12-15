@@ -10,7 +10,7 @@ package hooktest
 // set in code, on the event dispatch thread.
 
 import java.awt.{ Component, Container, Dimension, Window }
-import java.awt.event.InputMethodEvent
+import java.awt.event.{ InputMethodEvent, KeyEvent }
 import java.awt.font.TextHitInfo
 import java.text.AttributedString
 import javax.swing._
@@ -250,6 +250,20 @@ class SettingsDialogSuite extends munit.FunSuite {
             }
             assertEquals(onEdt(delta), 200)
             assertEquals(d.selected, Some("General"))
+        }
+    }
+
+    // The box of a number has a key binding of its own for Esc (the number typed dropped), before that
+    // of the dialog, which is not called here (the dialog is not shown)
+    test("Esc in the box of a number is left to the dialog") {
+        withDialog(identity)(searchPages) { d =>
+            val taken = onEdt {
+                val field = d.spinner.getEditor.asInstanceOf[JSpinner.DefaultEditor].getTextField
+                field.setText("200")
+                SwingUtilities.processKeyBindings(new KeyEvent(field, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE,
+                                                               KeyEvent.VK_ESCAPE.toChar))
+            }
+            assert(!taken)
         }
     }
 
