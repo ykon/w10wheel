@@ -37,14 +37,13 @@ private[hooktest] object Cards {
 
     def cardBackground: Color = {
         val bg = pageBackground
-        if (FlatLaf.isLafDark) ColorFunctions.lighten(bg, 0.04f)
+        if (FlatLaf.isLafDark) ColorFunctions.lighten(bg, 0.045f)
         else uiColor("TextField.background", Color.WHITE)
     }
 
-    def cardBorder: Color = {
-        val bg = pageBackground
-        if (FlatLaf.isLafDark) ColorFunctions.lighten(bg, 0.09f) else ColorFunctions.darken(bg, 0.05f)
-    }
+    // Darker than the page in both themes, as Windows (hardly seen in the dark one)
+    def cardBorder: Color =
+        ColorFunctions.darken(pageBackground, if (FlatLaf.isLafDark) 0.012f else 0.05f)
 
     // The color of the explanations: between the texts and the cards (gray), and of the disabled
     // texts when the setting is disabled

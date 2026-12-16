@@ -45,9 +45,18 @@ object Theme {
         listeners = listeners :+ f
     }
 
+    // The dark theme in the colors of Windows 11 (its settings): the colors of FlatDarkLaf, lighter
+    // and bluish, are made from its background. The menus are lighter than the windows, as those of
+    // Windows (FlatDarkLaf makes them darker: almost black from this background).
+    private[hooktest] def darkLaf: FlatLaf = {
+        val laf = new FlatDarkLaf
+        laf.setExtraDefaults(java.util.Map.of("@background", "#202020", "@menuBackground", "#2c2c2c"))
+        laf
+    }
+
     private def install(d: Boolean): Unit = {
         dark = d
-        if (d) FlatDarkLaf.setup() else FlatLightLaf.setup()
+        FlatLaf.setup(if (d) darkLaf else new FlatLightLaf)
     }
 
     // Once, before any Swing component is made (the first dialog or the tray icon). Any thread.
