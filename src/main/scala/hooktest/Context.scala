@@ -1616,7 +1616,8 @@ object Context {
         dialog.activated = () => readAutoStartStatus()
 
         val general = dialog.addPage("General")
-        general.addComboBox("Language", Seq(DataID.English -> "English", DataID.Japanese -> "Japanese"),
+        // Each language by its own name (not translated): found by those who read only it
+        general.addComboBox("Language", Seq(DataID.English -> "English", DataID.Japanese -> "日本語"),
                             id => id == getUILanguage, id => onHook(setUILanguage(id)),
                             tip = Some("The language of the menu and the dialogs"), key = Some(DataID.uiLanguage))
         general.addComboBox("Priority", Seq(DataID.High -> "High", DataID.AboveNormal -> "Above Normal", DataID.Normal -> "Normal"),

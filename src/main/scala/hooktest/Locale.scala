@@ -340,8 +340,6 @@ private object LocaleData {
         "Pause" -> "一時停止",
 
         "Language" -> "言語",
-        "English" -> "英語",
-        "Japanese" -> "日本語",
 
         "About" -> "バージョン情報",
         "Version" -> "バージョン",
