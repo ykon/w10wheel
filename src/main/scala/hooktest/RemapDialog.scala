@@ -41,12 +41,10 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
     private val enabledCheck = new JCheckBox()
     private val buttonLabels = Vector.fill(BUTTON_COUNT)(new JLabel())
     private val combos = Vector.fill(BUTTON_COUNT)(new JComboBox[String]())
-    // In the color of the lists, as the pages of the settings dialog
+    // As the cards of the settings dialog
     private val card = new JPanel(new GridBagLayout()) {
-        override def updateUI(): Unit = {
-            super.updateUI()
-            setBackground(Theme.color("List.background", Color.WHITE))
-        }
+        setOpaque(false)
+        override def paintComponent(g: Graphics): Unit = Cards.paintCard(g, this)
     }
     private val clearButton = new JButton()
     private val applyButton = new JButton()
@@ -293,9 +291,7 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
             cb.addActionListener(_ => if (!refreshing) updateState())
             card.add(cb, c)
         }
-        card.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(Theme.color("Component.borderColor", Color.LIGHT_GRAY)),
-            new ScaledEmptyBorder(margin, 16, margin, 16)))
+        card.setBorder(new ScaledEmptyBorder(margin, 16, margin, 16))
         addRow(card, UIScale.scale(4), fill = true)
 
         addRow(statusRow, gap, fill = true)
@@ -313,11 +309,8 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
 
         frame.setContentPane(root)
 
-        // The colors set from the look and feel (the notes, the border of the card): set again
+        // The colors set from the look and feel (the notes): set again
         Theme.addListener(() => {
-            card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.color("Component.borderColor", Color.LIGHT_GRAY)),
-                card.getBorder.asInstanceOf[javax.swing.border.CompoundBorder].getInsideBorder))
             if (frame.isDisplayable) {
                 statusBinding.refresh()
                 fit(frame)

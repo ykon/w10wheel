@@ -45,6 +45,23 @@ private[hooktest] object Cards {
     def cardBorder: Color =
         ColorFunctions.darken(pageBackground, if (FlatLaf.isLafDark) 0.012f else 0.05f)
 
+    // A component (not opaque) painted as a card: a rounded box
+    def paintCard(g: Graphics, c: Component): Unit = {
+        val g2 = g.create().asInstanceOf[Graphics2D]
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+            val arc = scale(8).toFloat
+            g2.setColor(cardBackground)
+            g2.fill(new java.awt.geom.RoundRectangle2D.Float(0f, 0f, c.getWidth.toFloat, c.getHeight.toFloat, arc, arc))
+            g2.setColor(cardBorder)
+            g2.draw(new java.awt.geom.RoundRectangle2D.Float(0.5f, 0.5f, c.getWidth - 1f, c.getHeight - 1f, arc, arc))
+        }
+        finally {
+            g2.dispose()
+        }
+    }
+
     // The color of the explanations: between the texts and the cards (gray), and of the disabled
     // texts when the setting is disabled
     def secondaryForeground(enabled: Boolean): Color = {
@@ -369,21 +386,7 @@ private[hooktest] final class Card extends JPanel(null) with HeightForWidth {
         })
     }
 
-    override def paintComponent(g: Graphics): Unit = {
-        val g2 = g.create().asInstanceOf[Graphics2D]
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-            val arc = scale(8).toFloat
-            g2.setColor(cardBackground)
-            g2.fill(new java.awt.geom.RoundRectangle2D.Float(0f, 0f, getWidth.toFloat, getHeight.toFloat, arc, arc))
-            g2.setColor(cardBorder)
-            g2.draw(new java.awt.geom.RoundRectangle2D.Float(0.5f, 0.5f, getWidth - 1f, getHeight - 1f, arc, arc))
-        }
-        finally {
-            g2.dispose()
-        }
-    }
+    override def paintComponent(g: Graphics): Unit = paintCard(g, this)
 }
 
 // The place of a row in StackLayout: the space above it (groupTop: instead of top, the first row of a
