@@ -47,10 +47,18 @@ object Theme {
 
     // The dark theme in the colors of Windows 11 (its settings): the colors of FlatDarkLaf, lighter
     // and bluish, are made from its background. The menus are lighter than the windows, as those of
-    // Windows (FlatDarkLaf makes them darker: almost black from this background).
+    // Windows (FlatDarkLaf makes them darker: almost black from this background), and the tool tips
+    // as the menus (with a border: they are shown on the cards, of about the same color). The
+    // disabled texts are darker than those of FlatDarkLaf (#a6a6a6: lighter than the explanations
+    // of the settings enabled, on this background), as readable as they are on its own.
     private[hooktest] def darkLaf: FlatLaf = {
         val laf = new FlatDarkLaf
-        laf.setExtraDefaults(java.util.Map.of("@background", "#202020", "@menuBackground", "#2c2c2c"))
+        laf.setExtraDefaults(java.util.Map.of(
+            "@background", "#202020",
+            "@menuBackground", "#2c2c2c",
+            "@disabledForeground", "#848484",
+            "ToolTip.background", "@menuBackground",
+            "ToolTip.border", "4,6,4,6,$PopupMenu.borderColor"))
         laf
     }
 

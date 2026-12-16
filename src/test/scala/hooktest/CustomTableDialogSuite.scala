@@ -11,7 +11,7 @@ package hooktest
 
 import javax.swing.{ LookAndFeel, SwingUtilities, UIManager }
 
-import com.formdev.flatlaf.{ FlatDarkLaf, FlatLightLaf }
+import com.formdev.flatlaf.FlatLightLaf
 
 class CustomTableDialogSuite extends munit.FunSuite {
     private def onEdt[A](f: => A): A = {
@@ -142,7 +142,7 @@ class CustomTableDialogSuite extends munit.FunSuite {
             (Array("2", "1"), Array("1.0", "2.0")), // not ascending
             (Array("1", "2"), Array("1.0", "-1")))  // a negative multiplier
         // In the look and feel of the tests, and in those of W10Wheel (Theme), set back after
-        val lafs = Seq[Option[() => LookAndFeel]](None, Some(() => new FlatLightLaf), Some(() => new FlatDarkLaf))
+        val lafs = Seq[Option[() => LookAndFeel]](None, Some(() => new FlatLightLaf), Some(() => Theme.darkLaf))
         val original = onEdt(UIManager.getLookAndFeel)
         try {
             for (laf <- lafs; conv <- Seq[String => String](identity, s => Locale.convLang(DataID.Japanese, s))) onEdt {
