@@ -1701,12 +1701,20 @@ object Context {
         // The drag triggers only (EventHandler.dragStart)
         addNumberIf(trigger, DataID.dragThreshold, 0, 500, () => isDragTrigger, always,
                     "A move of a Drag trigger up to this is not a drag: it does not scroll, and its release sends a click")
-        // Neither trigger: nothing starts scroll mode
-        trigger.addStatus(() =>
-            if (isNoneTrigger && !isKeyboardTrigger()) Some((NoteKind.Warning, convLang("Scrolling is disabled")))
-            // The mouse trigger takes a button mapped to Left or Right: remapping is paused
-            else if (Host.isAdmin()) Remap.getPausedMessage.map(msg => (NoteKind.Warning, convLang(msg)))
-            else None, inCard = false)
+        // Neither trigger: nothing starts scroll mode; or the mouse trigger takes a button mapped to Left
+        // or Right: remapping is paused; or LeftDrag with no threshold: any move of a left click makes
+        // it a drag, and the click is lost in all the programs. The setting named: the note is also
+        // shown when the search has found others of the page only.
+        trigger.addStatus(() => {
+            val message =
+                if (isNoneTrigger && !isKeyboardTrigger()) Some("Scrolling is disabled")
+                else
+                    (if (Host.isAdmin()) Remap.getPausedMessage else None).orElse(
+                        if (isTrigger(LeftDragTrigger) && getDragThreshold == 0)
+                            Some("A left click is lost if the mouse moves even slightly (Drag threshold: 3 or more is recommended)")
+                        else None)
+            message.map(msg => (NoteKind.Warning, convLang(msg)))
+        }, inCard = false)
 
         val scroll = dialog.addPage("Scroll")
         addBool(scroll, "Cursor Change", DataID.cursorChange, "Changes the cursor in scroll mode")
