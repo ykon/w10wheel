@@ -1568,12 +1568,9 @@ object Context {
     private def createSettingsDialog(): SettingsDialog = {
         val dialog = new SettingsDialog(convLang)
         val owner = dialog.frame
-        dialog.changed = () => {
-            storeProperties
-            // The settings depending on it (e.g. Dragged Lock is shown for a drag trigger only, the
-            // keyboard hook is off again if it could not be installed)
-            dialog.refreshValues()
-        }
+        // After the dialog has shown the settings depending on the change (e.g. Dragged Lock is shown for
+        // a drag trigger only, the keyboard hook is off again if it could not be installed)
+        dialog.changed = () => storeProperties
 
         def setBool(id: String): Boolean => Unit = b => onHook(setBooleanOfName(id, b))
         def getBool(id: String): () => Boolean = () => getBooleanOfName(id)

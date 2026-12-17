@@ -442,4 +442,94 @@ class SettingsDialogSuite extends munit.FunSuite {
             }
         }
     }
+
+    // What the dialog has stored (its changed), and how many before the click
+    private val stored = scala.collection.mutable.ArrayBuffer.empty[String]
+    private var storedBefore = 0
+
+    // The first switch of the dialog clicked
+    private def click(d: Dialog): Unit = onEdt {
+        d.components.collectFirst { case s: ToggleSwitch => s }.get.doClick()
+        // Not yet: after the repaint
+        assertEquals(stored.size, storedBefore)
+    }
+
+    // The write of the file may take a while: a change is stored after the dialog shows it, and the
+    // dialog is refreshed again only if what it tells of the store has changed
+    test("a change is stored once the dialog shows it") {
+        var on = false
+        var refreshed = 0
+        var fails = false
+        var failed = false
+        stored.clear()
+        withDialog(identity)(d => {
+            val page = d.addPage("Page")
+            page.addCheck("Switch", () => { refreshed += 1; on }, on = _)
+            page.addCheck("Option", () => false, _ => (), shownIf = Some(() => on))
+            d.status = () => if (failed) Some((NoteKind.Warning, "Not stored")) else None
+            d.changed = () => {
+                stored += s"$on, $refreshed refreshed"
+                failed = fails
+            }
+        }) { d =>
+            def change(): Unit = {
+                storedBefore = stored.size
+                click(d)
+                assertEquals(onEdt(stored.size), storedBefore + 1)
+            }
+            refreshed = 0
+            change()
+            assertEquals(stored.last, "true, 1 refreshed")
+            assert(d.shows("Option"))
+            assertEquals(refreshed, 1)
+            // The store fails: told at once
+            fails = true
+            change()
+            assertEquals(stored.last, "false, 2 refreshed")
+            assertEquals(refreshed, 3)
+            assert(d.shows("Not stored"))
+            // Stored again: the warning ends
+            fails = false
+            change()
+            assert(!d.shows("Not stored"))
+            // Closed before: stored then, once
+            storedBefore = stored.size
+            onEdt {
+                d.components.collectFirst { case s: ToggleSwitch => s }.get.doClick()
+                d.d.close()
+                assertEquals(stored.size, storedBefore + 1)
+            }
+            assertEquals(onEdt(stored.size), storedBefore + 1)
+        }
+    }
+
+    // Refreshed with its texts once (not in the language before first), then stored
+    test("a change of the language is shown once, then stored, also when closed before") {
+        var ja = false
+        var refreshed = 0
+        stored.clear()
+        withDialog(s => if (ja) s"ja:$s" else s)(d => {
+            d.addPage("Page").addCheck("Japanese", () => { refreshed += 1; ja }, b => {
+                ja = b
+                d.retextLater()
+            })
+            d.changed = () => stored += s"$ja, $refreshed refreshed"
+        }) { d =>
+            refreshed = 0
+            storedBefore = 0
+            click(d)
+            // The texts set, then stored
+            onEdt(())
+            assertEquals(onEdt(stored.toSeq), Seq("true, 1 refreshed"))
+            assert(d.shows("ja:Japanese"))
+            onEdt {
+                d.components.collectFirst { case s: ToggleSwitch => s }.get.doClick()
+                d.d.close()
+                assertEquals(stored.size, 2)
+            }
+            assert(stored.last.startsWith("false"))
+            onEdt(())
+            assertEquals(onEdt(stored.size), 2)
+        }
+    }
 }

@@ -1003,7 +1003,8 @@ final class SettingsDialog(conv: String => String) {
     private var readLists = false
     private val spinners = ArrayBuffer.empty[JSpinner]
 
-    // Called after a setting has been changed in the dialog (not after a properties switch)
+    // Called to store after a setting has been changed in the dialog (not after a properties switch),
+    // once the dialog shows it
     var changed: () => Unit = () => ()
     // Why the changes are not stored (its kind and its text, converted), None if they are: shown at
     // the bottom instead of the hint that they are
@@ -1012,10 +1013,40 @@ final class SettingsDialog(conv: String => String) {
     // read again what may have changed outside W10Wheel (e.g. the task of the auto start)
     var activated: () => Unit = () => ()
 
-    // A change of a number calls changed 300 ms after the last one (changedLater): changed stores
-    // the properties, which a button held on a number box would do many times. Called at once
-    // (flushChanged) before the dialog is closed and before the buttons act.
-    private val changedTimer = new javax.swing.Timer(300, _ => changed())
+    // A change by the user is not stored yet (storeChanged)
+    private var unstored = false
+    // A change of the language waits for its texts to be set (retextLater, from any thread)
+    @volatile private var retextWaiting = false
+
+    // A change by the user stored (changed) once the dialog shows it: the write of the file waits for
+    // the disk (some milliseconds, at times a hundred or more, e.g. while it is busy or the file is
+    // scanned), and the dialog looked slow. Refreshed again only if what is told of the store has
+    // changed (status, e.g. a read-only file).
+    private def storeChanged(): Unit = {
+        if (unstored) {
+            unstored = false
+            val before = status()
+            changed()
+            if (status() != before) refresh()
+        }
+    }
+
+    // After the repaint of what has just been refreshed (an event already in the queue)
+    private def storeOncePainted(): Unit =
+        SwingUtilities.invokeLater(() => storeChanged())
+
+    // After a change by the user: one of the language is stored after its texts are shown
+    // (retextLater)
+    private def applyChanged(): Unit = {
+        unstored = true
+        refresh()
+        if (!retextWaiting) storeOncePainted()
+    }
+
+    // A change of a number is shown and stored 300 ms after the last one (changedLater), not each
+    // time while a button of its box is held. What is not stored yet is stored at once (flushChanged)
+    // before the dialog is closed and before the buttons act.
+    private val changedTimer = new javax.swing.Timer(300, _ => applyChanged())
     changedTimer.setRepeats(false)
 
     private def changedLater(): Unit =
@@ -1024,8 +1055,9 @@ final class SettingsDialog(conv: String => String) {
     def flushChanged(): Unit = {
         if (changedTimer.isRunning) {
             changedTimer.stop()
-            changed()
+            applyChanged()
         }
+        storeChanged()
     }
 
     // A change waiting to be stored, dropped by the button being clicked (dropPending): it waits
@@ -1098,8 +1130,10 @@ final class SettingsDialog(conv: String => String) {
         if (pages.map(_._1.showUsed()).contains(true)) hideToolTip()
     }
 
+    // Not while a change of the language waits (retextLater): all is refreshed with its texts, not
+    // twice (but if the lists are to be read again)
     private def refresh(): Unit =
-        withRefreshing(() => refreshControls())
+        if (readLists || !retextWaiting) withRefreshing(() => refreshControls())
 
     // The tooltip of a setting now hidden would stay (hidden by setEnabled)
     private def hideToolTip(): Unit = {
@@ -1387,7 +1421,7 @@ final class SettingsDialog(conv: String => String) {
         page.add(scroll, BorderLayout.CENTER)
         content.add(page, index.toString)
 
-        val added = new SettingsPage(conv, grid, register, () => refreshing, () => changed(), () => changedLater(),
+        val added = new SettingsPage(conv, grid, register, () => refreshing, () => applyChanged(), () => changedLater(),
                                      setTip, () => readLists, spinners, () => { commitNumbers(); flushChanged() })
         pages += ((added, scroll))
         added
@@ -1511,7 +1545,14 @@ final class SettingsDialog(conv: String => String) {
 
     // The language has changed. Later: maybe called from the handler of a control that retext
     // changes (the language box). Any thread.
-    def retextLater(): Unit = SwingUtilities.invokeLater(() => if (frame.isDisplayable) retext())
+    def retextLater(): Unit = {
+        retextWaiting = true
+        SwingUtilities.invokeLater(() => {
+            retextWaiting = false
+            if (frame.isDisplayable) retext()
+            storeOncePainted()
+        })
+    }
 
     def isVisible: Boolean = frame.isVisible
 
