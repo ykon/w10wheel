@@ -41,10 +41,10 @@ class SettingsDialogSuite extends munit.FunSuite {
     }
 
     private final class Dialog(val d: SettingsDialog) {
-        private def components = all(d.frame.getContentPane)
+        def components: Seq[Component] = all(d.frame.getContentPane)
 
         // Shown if the dialog were: the component and what it is in visible
-        private def isShown(c: Component): Boolean =
+        def isShown(c: Component): Boolean =
             c.isVisible && (c.getParent == null || c.getParent.isInstanceOf[Window] || isShown(c.getParent))
 
         val box: JTextField = components.collectFirst {
@@ -359,6 +359,231 @@ class SettingsDialogSuite extends munit.FunSuite {
             assertEquals(searches(d.d.escape()), 1)
             d.search("e")
             assertEquals(searches(d.d.close()), 1)
+        }
+    }
+
+    // The settings without a use (shownIf: e.g. Dragged Lock for a drag trigger only): a page with a mode
+    // (a setting turned on elsewhere in it), what depends on it between and after the settings always
+    // shown, each group apart (addGap)
+    private def modePage(mode: () => Boolean, sound: () => Boolean)(d: SettingsDialog): Unit = {
+        val page = d.addPage("Page")
+        page.addCheck("Mode", mode, _ => (), key = Some("mode"))
+        page.addGap()
+        page.addNumber("Move", 10, 500, () => 120, _ => (), shownIf = Some(mode), enabled = Some(() => false), key = Some("move"))
+        page.addStatus(() => Some((NoteKind.Plain, "State of the move")))
+        page.addGap()
+        page.addCheckComboBox("Sound", sound, _ => (), "Kind", Seq("a" -> "Ratchet", "b" -> "Click"), _ == "a", _ => (),
+                              shownIf = Some(mode), key = Some("sound"))
+        page.addGap()
+        page.addCheck("Last", () => true, _ => (), key = Some("last"))
+        page.addGap()
+        page.addCheck("Option", () => true, _ => (), shownIf = Some(mode), key = Some("option"))
+        page.addNote("Note")
+    }
+
+    private val MODE_TEXTS = Seq("Mode", "Move", "State of the move", "Sound", "Kind", "Last", "Option", "Note")
+
+    private def refresh(d: Dialog): Unit = onEdt {
+        d.d.refreshValues()
+        d.d.frame.validate()
+    }
+
+    test("a setting without a use is not shown until it has one") {
+        var mode = false
+        var sound = false
+        withDialog(identity)(modePage(() => mode, () => sound)) { d =>
+            def shown = MODE_TEXTS.filter(d.shows)
+            val cards = onEdt(d.cards)
+            val note = onEdt(d.components.collectFirst { case l: JLabel if l.getText == "Note" => l }.get)
+            def space(a: Component, b: Component) = onEdt(b.getY - a.getY - a.getHeight)
+            assertEquals(shown, Seq("Mode", "Last", "Note"))
+            // The spaces of the groups not shown are not added up, nor left before the note
+            val apart = space(cards(0), cards(3))
+            val beforeNote = space(cards(3), note)
+            assert(beforeNote < apart)
+            mode = true
+            refresh(d)
+            // The choice of the sound only while its switch is on
+            assertEquals(shown, MODE_TEXTS.filter(_ != "Kind"))
+            for (i <- 0 to 3) assertEquals(space(cards(i), cards(i + 1)), apart)
+            assertEquals(space(cards(4), note), beforeNote)
+            val low = onEdt(cards(2).getHeight)
+            sound = true
+            refresh(d)
+            assertEquals(shown, MODE_TEXTS)
+            assert(onEdt(cards(2).getHeight) > low)
+            // Shown, but disabled for another reason
+            assert(!onEdt(d.spinner.isEnabled))
+            assert(onEdt(d.components.collectFirst { case c: JComboBox[?] => c }.get.isEnabled))
+            mode = false
+            refresh(d)
+            assertEquals(shown, Seq("Mode", "Last", "Note"))
+            assertEquals(space(cards(0), cards(3)), apart)
+        }
+    }
+
+    // Looked for, it is there: disabled, not missing. With the name of its page, as without a search.
+    test("the search shows also a setting without a use, disabled") {
+        withDialog(identity)(modePage(() => false, () => false)) { d =>
+            def shown = MODE_TEXTS.filter(d.shows)
+            def enabled = onEdt(d.components.filter(c => (c.isInstanceOf[JComboBox[?]] || c.isInstanceOf[ToggleSwitch]) &&
+                                                         d.isShown(c) && c.isEnabled).size)
+            d.search("move")
+            assertEquals(shown, Seq("Move", "State of the move", "Note"))
+            d.search("ratchet")
+            assertEquals(shown, Seq("Sound", "Kind", "Note"))
+            assertEquals(enabled, 0)
+            // Refreshed (e.g. another setting changed): still shown
+            refresh(d)
+            assertEquals(shown, Seq("Sound", "Kind", "Note"))
+            for (text <- Seq("page", "")) {
+                d.search(text)
+                assertEquals(shown, Seq("Mode", "Last", "Note"), text)
+            }
+        }
+    }
+
+    // What the dialog has stored (its changed), and how many before the click
+    private val stored = scala.collection.mutable.ArrayBuffer.empty[String]
+    private var storedBefore = 0
+
+    // The first switch of the dialog clicked
+    private def click(d: Dialog): Unit = onEdt {
+        d.components.collectFirst { case s: ToggleSwitch => s }.get.doClick()
+        // Not yet: after the repaint
+        assertEquals(stored.size, storedBefore)
+    }
+
+    // The write of the file may take a while: a change is stored after the dialog shows it, and the
+    // dialog is refreshed again only if what it tells of the store has changed
+    test("a change is stored once the dialog shows it") {
+        var on = false
+        var refreshed = 0
+        var fails = false
+        var failed = false
+        stored.clear()
+        withDialog(identity)(d => {
+            val page = d.addPage("Page")
+            page.addCheck("Switch", () => { refreshed += 1; on }, on = _)
+            page.addCheck("Option", () => false, _ => (), shownIf = Some(() => on))
+            d.status = () => if (failed) Some((NoteKind.Warning, "Not stored")) else None
+            d.changed = () => {
+                stored += s"$on, $refreshed refreshed"
+                failed = fails
+            }
+        }) { d =>
+            def change(): Unit = {
+                storedBefore = stored.size
+                click(d)
+                assertEquals(onEdt(stored.size), storedBefore + 1)
+            }
+            refreshed = 0
+            change()
+            assertEquals(stored.last, "true, 1 refreshed")
+            assert(d.shows("Option"))
+            assertEquals(refreshed, 1)
+            // The store fails: told at once
+            fails = true
+            change()
+            assertEquals(stored.last, "false, 2 refreshed")
+            assertEquals(refreshed, 3)
+            assert(d.shows("Not stored"))
+            // Stored again: the warning ends
+            fails = false
+            change()
+            assert(!d.shows("Not stored"))
+            // Closed before: stored then, once
+            storedBefore = stored.size
+            onEdt {
+                d.components.collectFirst { case s: ToggleSwitch => s }.get.doClick()
+                d.d.close()
+                assertEquals(stored.size, storedBefore + 1)
+            }
+            assertEquals(onEdt(stored.size), storedBefore + 1)
+        }
+    }
+
+    // Clicked before the repaint (e.g. both clicks made while the dialog was busy): the change is not
+    // lost by the Reload. A number waiting to be stored is dropped, as without a change before it.
+    test("a change is stored before a Reload that follows it at once") {
+        stored.clear()
+        var on = false
+        withDialog(identity)(d => {
+            val page = d.addPage("Page")
+            page.addCheck("Switch", () => on, on = _)
+            page.addNumber("Number", 10, 500, () => 120, _ => ())
+            d.changed = () => stored += s"stored $on"
+            d.addPropertiesButton("Reload", () => stored += "reload", dropPending = true)
+        }) { d =>
+            def reload(): Unit = d.components.collectFirst { case b: JButton if b.getText == "Reload" => b }.get.doClick()
+            onEdt {
+                d.components.collectFirst { case s: ToggleSwitch => s }.get.doClick()
+                reload()
+            }
+            assertEquals(onEdt(stored.toSeq), Seq("stored true", "reload"))
+            onEdt {
+                d.spinner.setValue(200)
+                reload()
+            }
+            Thread.sleep(400)
+            assertEquals(onEdt(stored.toSeq), Seq("stored true", "reload", "reload"))
+        }
+    }
+
+    // Told to the dialog, which ends the tooltip shown: it would stay over what is hidden
+    test("a page tells when a card, or the choice in one, is hidden") {
+        var mode = true
+        var sound = true
+        var page: SettingsPage = null
+        withDialog(identity)(d => {
+            page = d.addPage("Page")
+            page.addCheckComboBox("Sound", () => sound, sound = _, "Kind", Seq("a" -> "Ratchet"), _ == "a", _ => ())
+            page.addCheck("Option", () => true, _ => (), shownIf = Some(() => mode))
+        }) { d =>
+            val switch = onEdt(d.components.collectFirst { case s: ToggleSwitch => s }.get)
+            // Before the dialog is refreshed
+            def hides: Boolean = onEdt {
+                switch.setSelected(sound)
+                page.showUsed()
+            }
+            assert(!hides)
+            sound = false
+            assert(hides)
+            assert(!hides)
+            sound = true
+            assert(!hides)
+            mode = false
+            assert(hides)
+        }
+    }
+
+    // Refreshed with its texts once (not in the language before first), then stored
+    test("a change of the language is shown once, then stored, also when closed before") {
+        var ja = false
+        var refreshed = 0
+        stored.clear()
+        withDialog(s => if (ja) s"ja:$s" else s)(d => {
+            d.addPage("Page").addCheck("Japanese", () => { refreshed += 1; ja }, b => {
+                ja = b
+                d.retextLater()
+            })
+            d.changed = () => stored += s"$ja, $refreshed refreshed"
+        }) { d =>
+            refreshed = 0
+            storedBefore = 0
+            click(d)
+            // The texts set, then stored
+            onEdt(())
+            assertEquals(onEdt(stored.toSeq), Seq("true, 1 refreshed"))
+            assert(d.shows("ja:Japanese"))
+            onEdt {
+                d.components.collectFirst { case s: ToggleSwitch => s }.get.doClick()
+                d.d.close()
+                assertEquals(stored.size, 2)
+            }
+            assert(stored.last.startsWith("false"))
+            onEdt(())
+            assertEquals(onEdt(stored.size), 2)
         }
     }
 }

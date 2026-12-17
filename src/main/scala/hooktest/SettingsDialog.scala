@@ -305,19 +305,41 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         gap = false
     }
 
-    // The search of the dialog: the cards found shown, the others hidden (all shown if whole, e.g.
-    // the page found by its name). Whether any is found: if none, the page is left as it is (it is
-    // not shown). The notes out of the cards are shown with any of them.
-    private[hooktest] def search(query: SettingsSearch, whole: Boolean): Boolean = {
-        val found = cards.map(c => whole || c.words.exists(w => query.matches(conv(w))) || c.keys.exists(query.matches))
+    // The search of the dialog: the cards found listed, the others not (all listed if the search is
+    // empty, or has found the page by its name: pageFound). Whether any is: if none, the page is left
+    // as it is (it is not shown). The notes out of the cards are shown with any of them.
+    private[hooktest] def search(query: SettingsSearch, pageFound: Boolean): Boolean = {
+        val found = cards.map(c => !query.isEmpty &&
+                                   (c.words.exists(w => query.matches(conv(w))) || c.keys.exists(query.matches)))
+        val whole = query.isEmpty || pageFound
         val any = whole || found.contains(true)
         if (any) {
-            cards.zip(found).foreach { case (c, b) => c.card.setVisible(b) }
-            layout.grouped = !found.contains(false)
+            cards.zip(found).foreach { case (c, b) =>
+                c.found = b
+                c.listed = whole || b
+            }
+            showUsed()
+        }
+        any
+    }
+
+    // Shows the cards listed that have a use (CardParts.used) or were found, and the others not: after
+    // a search, and after the controls have been refreshed. Whether one shown, or its body, is not any
+    // more.
+    private[hooktest] def showUsed(): Boolean = {
+        def parts = cards.flatMap(c => c.card +: c.body.map(_._1).toSeq)
+        val before = parts.filter(_.isVisible)
+        cards.foreach(c => {
+            c.card.setVisible(c.listed && (c.found || c.used()))
+            c.body.foreach { case (body, used) => body.setVisible(c.found || used()) }
+        })
+        val grouped = cards.forall(_.listed)
+        if (layout.grouped != grouped) {
+            layout.grouped = grouped
             grid.revalidate()
             grid.repaint()
         }
-        any
+        before.exists(!_.isVisible)
     }
 
     private def keyTip(cs: Seq[JComponent], key: Option[String]): Unit =
@@ -329,6 +351,16 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     private final class CardParts(val card: Card, val title: Option[JLabel], val desc: Option[WrapLabel]) {
         val words = ArrayBuffer.empty[String]
         val keys = ArrayBuffer.empty[String]
+
+        // Whether the setting has a use with the others of its page (shownIf of the add methods), and
+        // the body of the card that has one only with it (e.g. the keys of the keyboard trigger while
+        // it is on): else not shown
+        var used: () => Boolean = () => true
+        var body: Option[(JComponent, () => Boolean)] = None
+        // Set by the search: whether it is one of those listed, and whether it was found itself (not
+        // only the name of its page): shown then also without a use (disabled), as it was looked for
+        var listed = true
+        var found = false
 
         def texts: Seq[JComponent] = title.toSeq ++ desc.toSeq
     }
@@ -383,6 +415,17 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         parts.title.foreach(_.setLabelFor(target))
         tip.foreach(engText => register(Binding(ignore,
             () => target.getAccessibleContext.setAccessibleDescription(conv(engText)))))
+    }
+
+    // The card shown only while its setting has a use with the others of its page (shownIf: e.g. Dragged
+    // Lock for a drag trigger), and what is returned: whether the setting can be changed (also enabled:
+    // what does not depend on its page, e.g. a setting of another page); None: always. The search shows
+    // it also without a use, disabled.
+    private def usedIf(parts: CardParts, shownIf: Option[() => Boolean],
+                       enabled: Option[() => Boolean]): Option[() => Boolean] = {
+        shownIf.foreach(f => parts.used = f)
+        val conditions = shownIf.toSeq ++ enabled
+        if (conditions.isEmpty) None else Some(() => conditions.forall(_()))
     }
 
     private def enableWith(cs: Seq[JComponent], enabled: Option[() => Boolean]): Unit =
@@ -461,14 +504,17 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     def addHeading(engText: String, tip: Option[String] = None): Unit =
         addCard(Some(engText), tip, None, indent = false, heading = true)
 
-    // enabled: whether it can be changed (e.g. Dragged Lock for a drag trigger only); indent: an
-    // option of the setting above (e.g. of the mouse trigger)
+    // shownIf: whether it has a use with the other settings of its page (e.g. Dragged Lock for a drag
+    // trigger only), else its card is not shown; enabled: whether it can be changed, for a reason not
+    // on its page (e.g. a setting of another page), else its card is grayed, a text of the page telling
+    // why; indent: an option of the setting above (e.g. of the mouse trigger)
     def addCheck(engText: String, get: () => Boolean, set: Boolean => Unit, enabled: Option[() => Boolean] = None,
-                 indent: Boolean = false, tip: Option[String] = None, key: Option[String] = None): Unit = {
+                 shownIf: Option[() => Boolean] = None, indent: Boolean = false, tip: Option[String] = None,
+                 key: Option[String] = None): Unit = {
         val parts = addCard(Some(engText), tip, key, indent)
         val sw = toggle(get, set)
         setControl(parts, sw, tip = tip)
-        enableWith(parts.texts :+ sw, enabled)
+        enableWith(parts.texts :+ sw, usedIf(parts, shownIf, enabled))
     }
 
     // A switch of an action, not of a setting (e.g. the auto start, registered when it is turned
@@ -522,10 +568,10 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
     // Check boxes side by side after the label, on its line in its card (e.g. the modifier keys of
     // the drag triggers; the explanation under them as wide as the card): each its text, how it is
-    // read and set. enabled, indent: as addCheck, for all.
+    // read and set. enabled, shownIf, indent: as addCheck, for all.
     def addChecks(labelText: String, checks: Seq[(String, () => Boolean, Boolean => Unit)],
-                  enabled: Option[() => Boolean] = None, indent: Boolean = false,
-                  tip: Option[String] = None, key: Option[String] = None): Unit = {
+                  enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
+                  indent: Boolean = false, tip: Option[String] = None, key: Option[String] = None): Unit = {
         val made = checks.map { case (engText, get, set) =>
             val cb = checkBox(engText, get, set)
             cb.setOpaque(false)
@@ -535,26 +581,28 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val parts = addCard(Some(labelText), tip, key, indent, beside = Some(row(made, 12)))
         parts.words ++= checks.map(_._1)
         made.headOption.foreach(describe(parts, _, tip))
-        enableWith(parts.texts ++ made, enabled)
+        enableWith(parts.texts ++ made, usedIf(parts, shownIf, enabled))
     }
 
-    // A setting turned on and off, with the box of its choice, enabled while it is on (e.g. the
+    // A setting turned on and off, with the box of its choice, shown while it is on (e.g. the
     // keyboard trigger and its key): the switch on the right of the name and the explanation, the
     // box on a line under them after choiceText, its name (as in the settings of Windows: the
-    // explanation is not narrowed by the box). enabled: as addCheck, for both.
+    // explanation is not narrowed by the box). enabled, shownIf: as addCheck, for both.
     def addCheckComboBox(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
                          items: Seq[(String, String)], isCurrent: String => Boolean, setItem: String => Unit,
-                         enabled: Option[() => Boolean] = None,
+                         enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
                          tip: Option[String] = None, key: Option[String] = None): Unit = {
         val parts = addCard(Some(engText), tip, key, indent = false)
+        val usable = usedIf(parts, shownIf, enabled)
         parts.words ++= choiceText +: items.map(_._2)
         val sw = toggle(get, set)
         val cb = comboBox(items, isCurrent, setItem)
         cb.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(160))
         val choice = new JLabel()
         choice.setLabelFor(cb)
+        // The box enabled while the switch is on: the search shows it also while it is off
         register(Binding(() => {
-            val b = enabled.forall(f => f())
+            val b = usable.forall(_())
             parts.texts.foreach(_.setEnabled(b))
             sw.setEnabled(b)
             Seq(choice, cb).foreach(_.setEnabled(b && sw.isSelected))
@@ -566,19 +614,22 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         body.add(cb, BorderLayout.EAST)
         keyTip(Seq(choice, cb), key)
         parts.card.setBody(body)
+        parts.body = Some((body, () => sw.isSelected))
     }
 
     // A button of an action (e.g. Restart as administrator), with the shield of UAC before its text
     // if shield (as high as a line of its text, drawn by Windows at the scale of the display), on a
     // card with its explanation (tip). enabled: as addCheck (e.g. not while the action is in
-    // progress); indent: as addCheck (e.g. an action of the choice above). warning: the name of
-    // the card, after the warning icon (what the button is for, e.g. not running as administrator),
+    // progress); shownIf: as addCheck; indent: as addCheck (e.g. an action of the choice above).
+    // warning: the name of the card, after the warning icon (what the button is for, e.g. not running as administrator),
     // shown as it is while the button is disabled. key: the settings that the action makes (e.g.
     // those of the custom table).
     def addButton(engText: String, onClick: () => Unit, shield: Boolean = false,
-                  enabled: Option[() => Boolean] = None, tip: Option[String] = None, indent: Boolean = false,
+                  enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
+                  tip: Option[String] = None, indent: Boolean = false,
                   warning: Option[String] = None, key: Option[String] = None): Unit = {
         val parts = addCard(warning, tip, key, indent, titleIcon = warning.map(_ => NoteKind.Warning))
+        val usable = usedIf(parts, shownIf, enabled)
         parts.words += engText
         val b = new JButton()
         // A number waiting to be stored first, as the buttons of the dialog do
@@ -587,7 +638,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             onClick()
         })
         register(Binding(
-            () => enabled.foreach(f => {
+            () => usable.foreach(f => {
                 val e = f()
                 b.setEnabled(e)
                 parts.desc.foreach(_.setEnabled(e))
@@ -605,7 +656,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
     // A note that follows the settings (its kind and its text, already converted; None if none):
     // e.g. the state of the custom table. inCard: in the card of the setting above (not shown when
-    // there is none), else out of the cards (e.g. why the page's settings do nothing).
+    // there is none, nor while the card is not), else out of the cards (e.g. why the page's settings do nothing).
     def addStatus(getNote: () => Option[(NoteKind, String)], indent: Boolean = false, inCard: Boolean = true): Unit =
         lastCard match {
             case Some(parts) if inCard =>
@@ -617,11 +668,11 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 addNote(getNote, indent)
         }
 
-    // A number out of its range cannot be entered (the box goes back to the number). enabled: as
-    // addCheck; unit: shown after the range (e.g. ms), under the box.
+    // A number out of its range cannot be entered (the box goes back to the number). enabled, shownIf:
+    // as addCheck; unit: shown after the range (e.g. ms), under the box.
     def addNumber(name: String, low: Int, up: Int, get: () => Int, set: Int => Unit,
-                  enabled: Option[() => Boolean] = None, unit: Option[String] = None,
-                  tip: Option[String] = None, key: Option[String] = None): Unit = {
+                  enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
+                  unit: Option[String] = None, tip: Option[String] = None, key: Option[String] = None): Unit = {
         val parts = addCard(Some(name), tip, key, indent = false)
         val model = new SpinnerNumberModel(low, low, up, 1)
         val sp = new JSpinner(model)
@@ -671,7 +722,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         box.setOpaque(false)
         box.add(sp, BorderLayout.CENTER)
         box.add(range, BorderLayout.SOUTH)
-        enableWith(parts.texts ++ Seq[JComponent](sp, range), enabled)
+        enableWith(parts.texts ++ Seq[JComponent](sp, range), usedIf(parts, shownIf, enabled))
         keyTip(Seq(sp, field), key)
         setControl(parts, box, named = Some(field), tip = tip)
     }
@@ -899,15 +950,16 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         parts.card.setBody(body)
     }
 
-    // A group of its own: the other radio buttons of the page are not unchecked. enabled: as addCheck.
-    // itemEnabled: whether a choice (its ID) can be chosen (e.g. the custom table only if it is
+    // A group of its own: the other radio buttons of the page are not unchecked. enabled, shownIf: as
+    // addCheck. itemEnabled: whether a choice (its ID) can be chosen (e.g. the custom table only if it is
     // valid). itemTip: the tip and the key of a choice instead of tip and key (e.g. the custom table,
     // of another setting).
     def addRadioButtons(items: Seq[(String, String)], isCurrent: String => Boolean, set: String => Unit,
-                        enabled: Option[() => Boolean] = None, tip: Option[String] = None,
-                        key: Option[String] = None, itemEnabled: Option[String => Boolean] = None,
+                        enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
+                        tip: Option[String] = None, key: Option[String] = None, itemEnabled: Option[String => Boolean] = None,
                         itemTip: Option[String => Option[(String, String)]] = None): Unit = {
         val parts = addCard(None, tip, key, indent = true)
+        val usable = usedIf(parts, shownIf, enabled)
         parts.words ++= items.map(_._2)
         // The tooltips of the choices too
         for ((id, _) <- items; (t, k) <- itemTip.flatMap(_(id))) {
@@ -932,9 +984,9 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             panel.add(rb)
             id -> rb
         }
-        if (enabled.isDefined || itemEnabled.isDefined)
+        if (usable.isDefined || itemEnabled.isDefined)
             register(Binding(() => {
-                val b = enabled.forall(_())
+                val b = usable.forall(_())
                 parts.texts.foreach(_.setEnabled(b))
                 buttons.foreach { case (id, rb) => rb.setEnabled(b && itemEnabled.forall(_(id))) }
             }, ignore))
@@ -953,7 +1005,8 @@ final class SettingsDialog(conv: String => String) {
     private var readLists = false
     private val spinners = ArrayBuffer.empty[JSpinner]
 
-    // Called after a setting has been changed in the dialog (not after a properties switch)
+    // Called to store after a setting has been changed in the dialog (not after a properties switch),
+    // once the dialog shows it
     var changed: () => Unit = () => ()
     // Why the changes are not stored (its kind and its text, converted), None if they are: shown at
     // the bottom instead of the hint that they are
@@ -962,10 +1015,40 @@ final class SettingsDialog(conv: String => String) {
     // read again what may have changed outside W10Wheel (e.g. the task of the auto start)
     var activated: () => Unit = () => ()
 
-    // A change of a number calls changed 300 ms after the last one (changedLater): changed stores
-    // the properties, which a button held on a number box would do many times. Called at once
-    // (flushChanged) before the dialog is closed and before the buttons act.
-    private val changedTimer = new javax.swing.Timer(300, _ => changed())
+    // A change by the user is not stored yet (storeChanged)
+    private var unstored = false
+    // A change of the language waits for its texts to be set (retextLater, from any thread)
+    @volatile private var retextWaiting = false
+
+    // A change by the user stored (changed) once the dialog shows it: the write of the file waits for
+    // the disk (some milliseconds, at times a hundred or more, e.g. while it is busy or the file is
+    // scanned), and the dialog looked slow. Refreshed again only if what is told of the store has
+    // changed (status, e.g. a read-only file).
+    private def storeChanged(): Unit = {
+        if (unstored) {
+            unstored = false
+            val before = status()
+            changed()
+            if (status() != before) refresh()
+        }
+    }
+
+    // After the repaint of what has just been refreshed (an event already in the queue)
+    private def storeOncePainted(): Unit =
+        SwingUtilities.invokeLater(() => storeChanged())
+
+    // After a change by the user: one of the language is stored after its texts are shown
+    // (retextLater)
+    private def applyChanged(): Unit = {
+        unstored = true
+        refresh()
+        if (!retextWaiting) storeOncePainted()
+    }
+
+    // A change of a number is shown and stored 300 ms after the last one (changedLater), not each
+    // time while a button of its box is held. What is not stored yet is stored at once (flushChanged)
+    // before the dialog is closed and before the buttons act.
+    private val changedTimer = new javax.swing.Timer(300, _ => applyChanged())
     changedTimer.setRepeats(false)
 
     private def changedLater(): Unit =
@@ -974,8 +1057,9 @@ final class SettingsDialog(conv: String => String) {
     def flushChanged(): Unit = {
         if (changedTimer.isRunning) {
             changedTimer.stop()
-            changed()
+            applyChanged()
         }
+        storeChanged()
     }
 
     // A change waiting to be stored, dropped by the button being clicked (dropPending): it waits
@@ -1041,15 +1125,33 @@ final class SettingsDialog(conv: String => String) {
         try f() finally refreshing = false
     }
 
+    // The controls set from the settings, then the cards that have a use now shown, the others not
+    private def refreshControls(): Unit = {
+        bindings.foreach(_.refresh())
+        // All the pages, not up to the first one with something hidden
+        if (pages.map(_._1.showUsed()).contains(true)) hideToolTip()
+    }
+
+    // Not while a change of the language waits (retextLater): all is refreshed with its texts, not
+    // twice (but if the lists are to be read again)
     private def refresh(): Unit =
-        withRefreshing(() => bindings.foreach(_.refresh()))
+        if (readLists || !retextWaiting) withRefreshing(() => refreshControls())
+
+    // The tooltip of a setting now hidden would stay (hidden by setEnabled)
+    private def hideToolTip(): Unit = {
+        val tips = ToolTipManager.sharedInstance
+        if (tips.isEnabled) {
+            tips.setEnabled(false)
+            tips.setEnabled(true)
+        }
+    }
 
     private[hooktest] def retext(): Unit = {
         withRefreshing(() => {
             frame.setTitle(s"${Context.PROGRAM_NAME} - ${conv("Settings")}")
             listPages(listedPages, shownPage)
             bindings.foreach(_.retext())
-            bindings.foreach(_.refresh())
+            refreshControls()
         })
     }
 
@@ -1086,24 +1188,19 @@ final class SettingsDialog(conv: String => String) {
     }
 
     // The settings found by the text of the search box (SettingsSearch), and the pages that have some
-    // in the list; all of them if it is empty. A page found by its name is shown whole (e.g. Real
-    // Wheel Mode: the name of its switch is only Enabled). The page chosen is shown if it is found,
-    // else the first found, from its top. Only when the text changes: a setting found stays shown
-    // while it is changed (e.g. the language).
+    // in the list; all of them if it is empty (those that have a use: SettingsPage.showUsed). A page
+    // found by its name is shown as without a search (e.g. Real Wheel Mode: the name of its switch is
+    // only Enabled), a setting found also if it has no use now (disabled). The page chosen is shown if
+    // it is found, else the first found, from its top. Only when the text changes: a setting found
+    // stays shown while it is changed (e.g. the language).
     private def search(): Unit = {
         searched = searchBox.getText
         val query = new SettingsSearch(searched)
         val found = pages.indices.filter(i =>
-            pages(i)._1.search(query, whole = query.isEmpty || query.matches(conv(pageNames(i)))))
+            pages(i)._1.search(query, pageFound = query.matches(conv(pageNames(i)))))
         found.foreach(i => pages(i)._2.getViewport.setViewPosition(new Point(0, 0)))
         listPages(found, if (found.contains(chosenPage)) Some(chosenPage) else found.headOption)
-
-        // The tooltip of a setting now hidden would stay (hidden by setEnabled)
-        val tips = ToolTipManager.sharedInstance
-        if (tips.isEnabled) {
-            tips.setEnabled(false)
-            tips.setEnabled(true)
-        }
+        hideToolTip()
     }
 
     // All the settings shown again (nothing if there is no search)
@@ -1326,7 +1423,7 @@ final class SettingsDialog(conv: String => String) {
         page.add(scroll, BorderLayout.CENTER)
         content.add(page, index.toString)
 
-        val added = new SettingsPage(conv, grid, register, () => refreshing, () => changed(), () => changedLater(),
+        val added = new SettingsPage(conv, grid, register, () => refreshing, () => applyChanged(), () => changedLater(),
                                      setTip, () => readLists, spinners, () => { commitNumbers(); flushChanged() })
         pages += ((added, scroll))
         added
@@ -1396,6 +1493,8 @@ final class SettingsDialog(conv: String => String) {
         val b = new JButton()
         b.addActionListener(_ => {
             if (dropPending) {
+                // Another change, still to be stored once painted, is not dropped: stored before
+                storeChanged()
                 commitNumbers()
                 dropped = changedTimer.isRunning
                 changedTimer.stop()
@@ -1450,7 +1549,14 @@ final class SettingsDialog(conv: String => String) {
 
     // The language has changed. Later: maybe called from the handler of a control that retext
     // changes (the language box). Any thread.
-    def retextLater(): Unit = SwingUtilities.invokeLater(() => if (frame.isDisplayable) retext())
+    def retextLater(): Unit = {
+        retextWaiting = true
+        SwingUtilities.invokeLater(() => {
+            retextWaiting = false
+            if (frame.isDisplayable) retext()
+            storeOncePainted()
+        })
+    }
 
     def isVisible: Boolean = frame.isVisible
 

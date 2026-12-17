@@ -338,6 +338,8 @@ private[hooktest] final class Card extends JPanel(null) with HeightForWidth {
     def isOpen: Boolean = control.isEmpty && body.isEmpty
 
     private def shownTexts = texts.filter(_.isVisible)
+    // Not while it has no use (e.g. the keys of the keyboard trigger while it is off)
+    private def shownBody = body.filter(_.isVisible)
 
     private def textWidth(width: Int): Int =
         width - padX * 2 - control.map(_.getPreferredSize.width + gap).getOrElse(0)
@@ -350,14 +352,14 @@ private[hooktest] final class Card extends JPanel(null) with HeightForWidth {
 
     def heightFor(width: Int): Int = {
         val top = math.max(textsHeight(width), control.map(_.getPreferredSize.height).getOrElse(0))
-        val b = body.map(c => heightOf(c, math.max(0, width - padX * 2)) + (if (top > 0) bodyGap else 0)).getOrElse(0)
+        val b = shownBody.map(c => heightOf(c, math.max(0, width - padX * 2)) + (if (top > 0) bodyGap else 0)).getOrElse(0)
         padY * 2 + top + b
     }
 
     override def getPreferredSize: Dimension = {
         val tw = shownTexts.map(_.getPreferredSize.width).maxOption.getOrElse(0)
         val cw = control.map(_.getPreferredSize.width + gap).getOrElse(0)
-        val bw = body.map(_.getPreferredSize.width).getOrElse(0)
+        val bw = shownBody.map(_.getPreferredSize.width).getOrElse(0)
         val w = padX * 2 + math.max(tw + cw, bw)
         new Dimension(w, heightFor(if (getWidth > 0) getWidth else w))
     }
@@ -379,7 +381,7 @@ private[hooktest] final class Card extends JPanel(null) with HeightForWidth {
             val d = c.getPreferredSize
             c.setBounds(width - padX - d.width, padY + (top - d.height) / 2, d.width, d.height)
         })
-        body.foreach(c => {
+        shownBody.foreach(c => {
             val by = padY + top + (if (top > 0) bodyGap else 0)
             val bw = math.max(0, width - padX * 2)
             c.setBounds(padX, by, bw, heightOf(c, bw))
@@ -394,11 +396,12 @@ private[hooktest] final class Card extends JPanel(null) with HeightForWidth {
 private[hooktest] final case class RowPlace(top: Int = 0, indent: Int = 0, groupTop: Option[Int] = None)
 
 // The rows of a page one under another, each as wide as the page (less its indent), after its space
-// above (none above the first one shown)
+// above (none above the first one shown). A group whose first cards are not shown is apart from the one
+// above by its first card shown; not a note after a group not shown.
 private[hooktest] final class StackLayout extends LayoutManager2 {
     private val places = mutable.Map.empty[Component, RowPlace]
 
-    // Whether the groups are apart (groupTop): not while the search shows some of the rows only
+    // Whether the groups are apart (groupTop): not while the search lists some of the settings only
     var grouped = true
 
     def addLayoutComponent(c: Component, constraints: AnyRef): Unit = constraints match {
@@ -408,12 +411,22 @@ private[hooktest] final class StackLayout extends LayoutManager2 {
     def addLayoutComponent(name: String, c: Component): Unit = places(c) = RowPlace()
     def removeLayoutComponent(c: Component): Unit = places -= c
 
-    private def rows(parent: Container): Seq[(Component, Int, Int)] =
-        parent.getComponents.toSeq.filter(_.isVisible).zipWithIndex.map { case (c, i) =>
+    private def rows(parent: Container): Seq[(Component, Int, Int)] = {
+        val shown = mutable.ArrayBuffer.empty[(Component, Int, Int)]
+        // The groupTop of the rows not shown before the next one
+        var hiddenTop: Option[Int] = None
+        parent.getComponents.foreach(c => {
             val place = places.getOrElse(c, RowPlace())
-            val top = if (i == 0) 0 else place.groupTop.filter(_ => grouped).getOrElse(place.top)
-            (c, scale(top), scale(place.indent))
-        }
+            val groupTop = place.groupTop.orElse(hiddenTop.filter(_ => c.isInstanceOf[Card]))
+            if (c.isVisible) {
+                val top = if (shown.isEmpty) 0 else groupTop.filter(_ => grouped).getOrElse(place.top)
+                shown += ((c, scale(top), scale(place.indent)))
+                hiddenTop = None
+            }
+            else hiddenTop = groupTop
+        })
+        shown.toSeq
+    }
 
     def heightFor(parent: Container, width: Int): Int = {
         val in = parent.getInsets
