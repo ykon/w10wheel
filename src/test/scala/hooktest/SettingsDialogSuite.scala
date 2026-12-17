@@ -41,10 +41,10 @@ class SettingsDialogSuite extends munit.FunSuite {
     }
 
     private final class Dialog(val d: SettingsDialog) {
-        private def components = all(d.frame.getContentPane)
+        def components: Seq[Component] = all(d.frame.getContentPane)
 
         // Shown if the dialog were: the component and what it is in visible
-        private def isShown(c: Component): Boolean =
+        def isShown(c: Component): Boolean =
             c.isVisible && (c.getParent == null || c.getParent.isInstanceOf[Window] || isShown(c.getParent))
 
         val box: JTextField = components.collectFirst {
@@ -359,6 +359,87 @@ class SettingsDialogSuite extends munit.FunSuite {
             assertEquals(searches(d.d.escape()), 1)
             d.search("e")
             assertEquals(searches(d.d.close()), 1)
+        }
+    }
+
+    // The settings without a use (shownIf: e.g. Dragged Lock for a drag trigger only): a page with a mode
+    // (a setting turned on elsewhere in it), what depends on it between and after the settings always
+    // shown, each group apart (addGap)
+    private def modePage(mode: () => Boolean, sound: () => Boolean)(d: SettingsDialog): Unit = {
+        val page = d.addPage("Page")
+        page.addCheck("Mode", mode, _ => (), key = Some("mode"))
+        page.addGap()
+        page.addNumber("Move", 10, 500, () => 120, _ => (), shownIf = Some(mode), enabled = Some(() => false), key = Some("move"))
+        page.addStatus(() => Some((NoteKind.Plain, "State of the move")))
+        page.addGap()
+        page.addCheckComboBox("Sound", sound, _ => (), "Kind", Seq("a" -> "Ratchet", "b" -> "Click"), _ == "a", _ => (),
+                              shownIf = Some(mode), key = Some("sound"))
+        page.addGap()
+        page.addCheck("Last", () => true, _ => (), key = Some("last"))
+        page.addGap()
+        page.addCheck("Option", () => true, _ => (), shownIf = Some(mode), key = Some("option"))
+        page.addNote("Note")
+    }
+
+    private val MODE_TEXTS = Seq("Mode", "Move", "State of the move", "Sound", "Kind", "Last", "Option", "Note")
+
+    private def refresh(d: Dialog): Unit = onEdt {
+        d.d.refreshValues()
+        d.d.frame.validate()
+    }
+
+    test("a setting without a use is not shown until it has one") {
+        var mode = false
+        var sound = false
+        withDialog(identity)(modePage(() => mode, () => sound)) { d =>
+            def shown = MODE_TEXTS.filter(d.shows)
+            val cards = onEdt(d.cards)
+            val note = onEdt(d.components.collectFirst { case l: JLabel if l.getText == "Note" => l }.get)
+            def space(a: Component, b: Component) = onEdt(b.getY - a.getY - a.getHeight)
+            assertEquals(shown, Seq("Mode", "Last", "Note"))
+            // The spaces of the groups not shown are not added up, nor left before the note
+            val apart = space(cards(0), cards(3))
+            val beforeNote = space(cards(3), note)
+            assert(beforeNote < apart)
+            mode = true
+            refresh(d)
+            // The choice of the sound only while its switch is on
+            assertEquals(shown, MODE_TEXTS.filter(_ != "Kind"))
+            for (i <- 0 to 3) assertEquals(space(cards(i), cards(i + 1)), apart)
+            assertEquals(space(cards(4), note), beforeNote)
+            val low = onEdt(cards(2).getHeight)
+            sound = true
+            refresh(d)
+            assertEquals(shown, MODE_TEXTS)
+            assert(onEdt(cards(2).getHeight) > low)
+            // Shown, but disabled for another reason
+            assert(!onEdt(d.spinner.isEnabled))
+            assert(onEdt(d.components.collectFirst { case c: JComboBox[?] => c }.get.isEnabled))
+            mode = false
+            refresh(d)
+            assertEquals(shown, Seq("Mode", "Last", "Note"))
+            assertEquals(space(cards(0), cards(3)), apart)
+        }
+    }
+
+    // Looked for, it is there: disabled, not missing. With the name of its page, as without a search.
+    test("the search shows also a setting without a use, disabled") {
+        withDialog(identity)(modePage(() => false, () => false)) { d =>
+            def shown = MODE_TEXTS.filter(d.shows)
+            def enabled = onEdt(d.components.filter(c => (c.isInstanceOf[JComboBox[?]] || c.isInstanceOf[ToggleSwitch]) &&
+                                                         d.isShown(c) && c.isEnabled).size)
+            d.search("move")
+            assertEquals(shown, Seq("Move", "State of the move", "Note"))
+            d.search("ratchet")
+            assertEquals(shown, Seq("Sound", "Kind", "Note"))
+            assertEquals(enabled, 0)
+            // Refreshed (e.g. another setting changed): still shown
+            refresh(d)
+            assertEquals(shown, Seq("Sound", "Kind", "Note"))
+            for (text <- Seq("page", "")) {
+                d.search(text)
+                assertEquals(shown, Seq("Mode", "Last", "Note"), text)
+            }
         }
     }
 }

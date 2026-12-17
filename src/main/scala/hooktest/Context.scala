@@ -1570,8 +1570,8 @@ object Context {
         val owner = dialog.frame
         dialog.changed = () => {
             storeProperties
-            // The settings depending on it (e.g. Dragged Lock is for a drag trigger only, the keyboard
-            // hook is off again if it could not be installed)
+            // The settings depending on it (e.g. Dragged Lock is shown for a drag trigger only, the
+            // keyboard hook is off again if it could not be installed)
             dialog.refreshValues()
         }
 
@@ -1582,16 +1582,21 @@ object Context {
         // name of the setting in the properties file (id) is shown after it
         def addBool(page: SettingsPage, engText: String, id: String, tip: String): Unit =
             page.addCheck(engText, getBool(id), setBool(id), tip = Some(tip), key = Some(id))
-        // enabled: whether the setting is used (see Windows.initScroll), else grayed
-        def addBoolIf(page: SettingsPage, engText: String, id: String, enabled: () => Boolean, tip: String): Unit =
-            page.addCheck(engText, getBool(id), setBool(id), enabled = Some(enabled), tip = Some(tip), key = Some(id))
+        // A setting without a use (see Windows.initScroll): not shown if it depends on a setting of its
+        // page (shownIf), which shows it when it is turned on or chosen; grayed if it depends on
+        // something else (enabled: a setting of another page, not administrator), which a text of the
+        // page tells. The options of a switch grayed (e.g. the accel table with Real Wheel Mode) are not
+        // shown either.
+        def addBoolIf(page: SettingsPage, engText: String, id: String, shownIf: () => Boolean, tip: String): Unit =
+            page.addCheck(engText, getBool(id), setBool(id), shownIf = Some(shownIf), tip = Some(tip), key = Some(id))
+        val always = () => true
         // The ranges of loadProperties
-        def addNumberIf(page: SettingsPage, id: String, low: Int, up: Int, enabled: () => Boolean, tip: String,
-                        unit: Option[String] = None): Unit =
+        def addNumberIf(page: SettingsPage, id: String, low: Int, up: Int, shownIf: () => Boolean,
+                        enabled: () => Boolean, tip: String, unit: Option[String] = None): Unit =
             page.addNumber(numberLabel(id), low, up, () => getNumberOfName(id), n => onHook(setNumberOfName(id, n)),
-                           enabled = Some(enabled), unit = unit, tip = Some(tip), key = Some(id))
-        def addTime(page: SettingsPage, id: String, low: Int, up: Int, enabled: () => Boolean, tip: String): Unit =
-            addNumberIf(page, id, low, up, enabled, tip, Some("ms"))
+                           enabled = Some(enabled), shownIf = Some(shownIf), unit = unit, tip = Some(tip), key = Some(id))
+        def addTime(page: SettingsPage, id: String, low: Int, up: Int, shownIf: () => Boolean, tip: String): Unit =
+            addNumberIf(page, id, low, up, shownIf, always, tip, Some("ms"))
 
         dialog.addPropertiesLabel("Properties")
         dialog.addPropertiesComboBox(
@@ -1658,11 +1663,11 @@ object Context {
                                  tip = Some("The mouse buttons that start scroll mode\nOff: no mouse trigger (the keyboard trigger only)"),
                                  key = Some(DataID.firstTrigger))
         trigger.addCheck("Send MiddleClick", getBool(DataID.sendMiddleClick), setBool(DataID.sendMiddleClick),
-                         enabled = Some(() => isSingleTrigger), indent = true,
+                         shownIf = Some(() => isSingleTrigger), indent = true,
                          tip = Some("The trigger pressed with Shift, Ctrl or Alt sends a middle click (Middle, X1, X2 only)"),
                          key = Some(DataID.sendMiddleClick))
         trigger.addCheck("Dragged Lock", getBool(DataID.draggedLock), setBool(DataID.draggedLock),
-                         enabled = Some(() => isDragTrigger), indent = true,
+                         shownIf = Some(() => isDragTrigger), indent = true,
                          tip = Some("After a drag with a Drag trigger, scroll mode stays locked"),
                          key = Some(DataID.draggedLock))
         // The drag triggers only (EventHandler.passModifierKeys)
@@ -1670,7 +1675,7 @@ object Context {
         trigger.addChecks("Not with",
                           Seq(modifierCheck("Shift", DataID.ignoreDragWithShift), modifierCheck("Ctrl", DataID.ignoreDragWithCtrl),
                               modifierCheck("Alt", DataID.ignoreDragWithAlt), modifierCheck("Win", DataID.ignoreDragWithWin)),
-                          enabled = Some(() => isDragTrigger), indent = true,
+                          shownIf = Some(() => isDragTrigger), indent = true,
                           tip = Some("A Drag trigger pressed with a key checked is not a trigger: the button works as it is (e.g. Alt + right drag of another tool)"),
                           key = Some(Seq(DataID.ignoreDragWithShift, DataID.ignoreDragWithCtrl,
                                          DataID.ignoreDragWithAlt, DataID.ignoreDragWithWin).mkString(", ")))
@@ -1694,7 +1699,7 @@ object Context {
                 () => isSingleTrigger || isDoubleTrigger || isKeyboardTrigger(),
                 "A trigger released within this time locks scroll mode")
         // The drag triggers only (EventHandler.dragStart)
-        addNumberIf(trigger, DataID.dragThreshold, 0, 500, () => isDragTrigger,
+        addNumberIf(trigger, DataID.dragThreshold, 0, 500, () => isDragTrigger, always,
                     "A move of a Drag trigger up to this is not a drag: it does not scroll, and its release sends a click")
         // Neither trigger: nothing starts scroll mode
         trigger.addStatus(() =>
@@ -1710,9 +1715,9 @@ object Context {
         addBool(scroll, "Swap Scroll (V.H)", DataID.swapScroll, "Swaps the vertical and the horizontal scroll")
         scroll.addGap()
         // The thresholds of the standard scroll: not with VH Adjuster (Windows.initStdMode)
-        addNumberIf(scroll, DataID.verticalThreshold, 0, 500, () => !isVhAdjusterMode,
+        addNumberIf(scroll, DataID.verticalThreshold, 0, 500, always, () => !isVhAdjusterMode,
                     "A vertical move up to this does not scroll")
-        addNumberIf(scroll, DataID.horizontalThreshold, 0, 500, () => isHorizontalScroll && !isVhAdjusterMode,
+        addNumberIf(scroll, DataID.horizontalThreshold, 0, 500, () => isHorizontalScroll, () => !isVhAdjusterMode,
                     "A horizontal move up to this does not scroll\nToo small, the vertical scroll becomes hard to use")
         scroll.addNote("The thresholds are not used while VH Adjuster is enabled")
 
@@ -1720,8 +1725,10 @@ object Context {
         val accel = dialog.addPage("Accel Table")
         val accelUsed = () => !isRealWheelMode
         val customUsed = () => !Accel.customDisabled && Accel.customTable
-        addBoolIf(accel, "Enabled", DataID.accelTable, accelUsed,
-                  "Accelerates the scroll by the speed of the move, with the multipliers of the table")
+        val accelOn = () => accelUsed() && Accel.table
+        accel.addCheck("Enabled", getBool(DataID.accelTable), setBool(DataID.accelTable), enabled = Some(accelUsed),
+                       tip = Some("Accelerates the scroll by the speed of the move, with the multipliers of the table"),
+                       key = Some(DataID.accelTable))
         // The custom table is one of the choices of the table: chosen, it is used instead of the
         // multipliers (getAccelMultiplier), which are kept (customAccelTable and accelMultiplier stay
         // two settings, as in the files). Only a valid one can be chosen: if it is not (e.g. edited in
@@ -1737,7 +1744,7 @@ object Context {
             }
         }
         accel.addRadioButtons(accelItems :+ (CustomTableItem -> "Custom Table"), isCurrentTable, setTable,
-                              enabled = Some(() => accelUsed() && Accel.table),
+                              shownIf = Some(accelOn),
                               tip = Some("The multipliers of the table"), key = Some(DataID.accelMultiplier),
                               itemEnabled = Some(id => id != CustomTableItem || !Accel.customDisabled),
                               itemTip = Some(id =>
@@ -1757,7 +1764,7 @@ object Context {
                     convLang("Loaded: {0} steps (thresholds {1} ... {2}, multipliers {3} ... {4})"), args*)
                 Some((NoteKind.Plain, text))
         }, indent = true)
-        accel.addButton("Edit...", () => editCustomTable(dialog), enabled = Some(() => accelUsed() && Accel.table),
+        accel.addButton("Edit...", () => editCustomTable(dialog), shownIf = Some(accelOn),
                         tip = Some("Makes the custom table: the multiplier of each threshold of the move"), indent = true,
                         key = Some(s"${DataID.customAccelThreshold}, ${DataID.customAccelMultiplier}"))
         accel.addNote("Not used while Real Wheel Mode is enabled")
@@ -1766,13 +1773,13 @@ object Context {
         addBool(realWheel, "Enabled", DataID.realWheelMode,
                 "Scrolls as a real wheel does, a notch at a time\nThe accel table is not used")
         realWheel.addGap()
-        addNumberIf(realWheel, DataID.wheelDelta, 10, 500, () => isRealWheelMode,
+        addNumberIf(realWheel, DataID.wheelDelta, 10, 500, () => isRealWheelMode, always,
                     "The wheel value of a notch (a usual mouse sends 120)")
-        addNumberIf(realWheel, DataID.vWheelMove, 10, 500, () => isRealWheelMode,
+        addNumberIf(realWheel, DataID.vWheelMove, 10, 500, () => isRealWheelMode, always,
                     "The vertical move made into a notch")
         // With Horizontal Scroll only (Windows.sendRealHWheel)
-        addNumberIf(realWheel, DataID.hWheelMove, 10, 500, () => isRealWheelMode && isHorizontalScroll,
-                    "The horizontal move made into a notch")
+        addNumberIf(realWheel, DataID.hWheelMove, 10, 500, () => isRealWheelMode, () => isHorizontalScroll,
+                    "The horizontal move made into a notch\nUsed when Horizontal Scroll is enabled")
         realWheel.addGap()
         addBoolIf(realWheel, "Quick first response", DataID.quickFirst, () => isRealWheelMode,
                   "Sends the first notch whatever the move (else after half of the move)")
@@ -1792,7 +1799,7 @@ object Context {
                                        onHook(setNotchSoundType(id))
                                        NotchSound.preview()
                                    },
-                                   enabled = Some(() => isRealWheelMode),
+                                   shownIf = Some(() => isRealWheelMode),
                                    tip = Some("Plays a click for each notch of the vertical wheel"),
                                    key = Some(s"${DataID.notchSound}, ${DataID.notchSoundType}"))
         realWheel.addNumber(numberLabel(DataID.notchSoundVolume), 1, 100, () => getNumberOfName(DataID.notchSoundVolume),
@@ -1800,26 +1807,28 @@ object Context {
                                 onHook(setNumberOfName(DataID.notchSoundVolume, n))
                                 NotchSound.preview()
                             },
-                            enabled = Some(() => isRealWheelMode && NotchSound.isEnabled),
+                            shownIf = Some(() => isRealWheelMode && NotchSound.isEnabled),
                             tip = Some("The volume of the notch sound (the volume mixer of Windows also sets it)"),
                             key = Some(DataID.notchSoundVolume))
 
         // Used with Horizontal Scroll only (isVhAdjusterMode)
         val vhAdjuster = dialog.addPage("VH Adjuster")
-        addBoolIf(vhAdjuster, "Enabled", DataID.vhAdjusterMode, () => Scroll.horizontal,
-                  "Scrolls in one direction at a time, vertical or horizontal")
+        vhAdjuster.addCheck("Enabled", getBool(DataID.vhAdjusterMode), setBool(DataID.vhAdjusterMode),
+                            enabled = Some(() => isHorizontalScroll),
+                            tip = Some("Scrolls in one direction at a time, vertical or horizontal"),
+                            key = Some(DataID.vhAdjusterMode))
         vhAdjuster.addRadioButtons(Seq(DataID.Fixed -> "Fixed", DataID.Switching -> "Switching"),
                                    id => getVhAdjusterMethod(id) == VHAdjuster.method, id => onHook(setVhAdjusterMethod(id)),
-                                   enabled = Some(() => isVhAdjusterMode),
+                                   shownIf = Some(() => isVhAdjusterMode),
                                    tip = Some("Fixed: the direction of the larger first move\nSwitching: also switched by a move above the switching threshold"),
                                    key = Some(DataID.vhAdjusterMethod))
         vhAdjuster.addGap()
         addBoolIf(vhAdjuster, "Prefer vertical first", DataID.firstPreferVertical, () => isVhAdjusterMode,
                   "The first direction prefers vertical")
-        addNumberIf(vhAdjuster, DataID.firstMinThreshold, 1, 10, () => isVhAdjusterMode,
+        addNumberIf(vhAdjuster, DataID.firstMinThreshold, 1, 10, () => isVhAdjusterMode, always,
                     "The first direction is decided by a move above this (smaller moves are ignored)")
         // For Switching only (Windows.switchVHD)
-        addNumberIf(vhAdjuster, DataID.switchingThreshold, 10, 500, () => isVhAdjusterMode && isVhAdjusterSwitching,
+        addNumberIf(vhAdjuster, DataID.switchingThreshold, 10, 500, () => isVhAdjusterMode && isVhAdjusterSwitching, always,
                     "A move above this switches the direction (Switching)")
         vhAdjuster.addNote("Used when Horizontal Scroll is enabled")
 
