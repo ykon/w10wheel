@@ -324,9 +324,11 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     // Shows the cards listed that have a use (CardParts.used) or were found, and the others not: after
-    // a search, and after the controls have been refreshed. Whether one shown is not any more.
+    // a search, and after the controls have been refreshed. Whether one shown, or its body, is not any
+    // more.
     private[hooktest] def showUsed(): Boolean = {
-        val before = cards.map(_.card.isVisible)
+        def parts = cards.flatMap(c => c.card +: c.body.map(_._1).toSeq)
+        val before = parts.filter(_.isVisible)
         cards.foreach(c => {
             c.card.setVisible(c.listed && (c.found || c.used()))
             c.body.foreach { case (body, used) => body.setVisible(c.found || used()) }
@@ -337,7 +339,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             grid.revalidate()
             grid.repaint()
         }
-        cards.zip(before).exists { case (c, b) => b && !c.card.isVisible }
+        before.exists(!_.isVisible)
     }
 
     private def keyTip(cs: Seq[JComponent], key: Option[String]): Unit =
@@ -1126,7 +1128,7 @@ final class SettingsDialog(conv: String => String) {
     // The controls set from the settings, then the cards that have a use now shown, the others not
     private def refreshControls(): Unit = {
         bindings.foreach(_.refresh())
-        // All the pages, not up to the first one with a card hidden
+        // All the pages, not up to the first one with something hidden
         if (pages.map(_._1.showUsed()).contains(true)) hideToolTip()
     }
 
@@ -1491,6 +1493,8 @@ final class SettingsDialog(conv: String => String) {
         val b = new JButton()
         b.addActionListener(_ => {
             if (dropPending) {
+                // Another change, still to be stored once painted, is not dropped: stored before
+                storeChanged()
                 commitNumbers()
                 dropped = changedTimer.isRunning
                 changedTimer.stop()

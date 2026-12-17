@@ -503,6 +503,60 @@ class SettingsDialogSuite extends munit.FunSuite {
         }
     }
 
+    // Clicked before the repaint (e.g. both clicks made while the dialog was busy): the change is not
+    // lost by the Reload. A number waiting to be stored is dropped, as without a change before it.
+    test("a change is stored before a Reload that follows it at once") {
+        stored.clear()
+        var on = false
+        withDialog(identity)(d => {
+            val page = d.addPage("Page")
+            page.addCheck("Switch", () => on, on = _)
+            page.addNumber("Number", 10, 500, () => 120, _ => ())
+            d.changed = () => stored += s"stored $on"
+            d.addPropertiesButton("Reload", () => stored += "reload", dropPending = true)
+        }) { d =>
+            def reload(): Unit = d.components.collectFirst { case b: JButton if b.getText == "Reload" => b }.get.doClick()
+            onEdt {
+                d.components.collectFirst { case s: ToggleSwitch => s }.get.doClick()
+                reload()
+            }
+            assertEquals(onEdt(stored.toSeq), Seq("stored true", "reload"))
+            onEdt {
+                d.spinner.setValue(200)
+                reload()
+            }
+            Thread.sleep(400)
+            assertEquals(onEdt(stored.toSeq), Seq("stored true", "reload", "reload"))
+        }
+    }
+
+    // Told to the dialog, which ends the tooltip shown: it would stay over what is hidden
+    test("a page tells when a card, or the choice in one, is hidden") {
+        var mode = true
+        var sound = true
+        var page: SettingsPage = null
+        withDialog(identity)(d => {
+            page = d.addPage("Page")
+            page.addCheckComboBox("Sound", () => sound, sound = _, "Kind", Seq("a" -> "Ratchet"), _ == "a", _ => ())
+            page.addCheck("Option", () => true, _ => (), shownIf = Some(() => mode))
+        }) { d =>
+            val switch = onEdt(d.components.collectFirst { case s: ToggleSwitch => s }.get)
+            // Before the dialog is refreshed
+            def hides: Boolean = onEdt {
+                switch.setSelected(sound)
+                page.showUsed()
+            }
+            assert(!hides)
+            sound = false
+            assert(hides)
+            assert(!hides)
+            sound = true
+            assert(!hides)
+            mode = false
+            assert(hides)
+        }
+    }
+
     // Refreshed with its texts once (not in the language before first), then stored
     test("a change of the language is shown once, then stored, also when closed before") {
         var ja = false
