@@ -673,7 +673,21 @@ object Context {
     }
 
     def isTrigger(e: Trigger) = firstTrigger == e
-    def isLRTrigger = isTrigger(LRTrigger)
+
+    // The two buttons of the double trigger (Mouse.buttonOf), None for another trigger
+    def getPair: Option[(Int, Int)] = firstTrigger.pair
+
+    // An event of a button of the double trigger's pair
+    def isPairButton(me: MouseEvent): Boolean = getPair match {
+        case Some((a, b)) =>
+            val i = Mouse.buttonOf(me)
+            i == a || i == b
+        case None => false
+    }
+
+    // A down of the button starts the double trigger's wait (Trigger.startsWait)
+    def isWaitStartEvent(me: MouseEvent): Boolean =
+        firstTrigger.startsWait(Mouse.buttonOf(me))
 
     def isTriggerEvent(e: MouseEvent): Boolean = isTrigger(Mouse.getTrigger(e))
 

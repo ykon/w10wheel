@@ -123,11 +123,6 @@ object EventHandler {
             None
     }
 
-    private def isLR(me: MouseEvent) = me match {
-        case LeftDown(_) | RightDown(_) => true
-        case _ => false
-    }
-
     // The earlier press of the button of a down held scroll mode, and its up was missed: the press
     // of the single or drag trigger (triggerStarted), or one of the pair of the LR, left and right
     // triggers (both downs suppressed, see EventWaiter.fromDown; earlierDownSuppressed). Not
@@ -135,7 +130,7 @@ object EventHandler {
     // after the first up (the other button still holds it). By button, whatever the other buttons
     // have done since (lastEvent).
     private def isHeldByEarlierPress(down: MouseEvent): Boolean =
-        triggerStarted.sameEvent(down) || (ctx.isDoubleTrigger && isLR(down) && earlierDownSuppressed)
+        triggerStarted.sameEvent(down) || (ctx.isPairButton(down) && earlierDownSuppressed)
 
     private def checkSameLastEvent(me: MouseEvent): Option[LRESULT] = {
         val held = me.isDown && isHeldByEarlierPress(me)
@@ -199,7 +194,7 @@ object EventHandler {
     // (EventWaiter.fromDown), as another trigger does; otherwise the down is resent (or the
     // click) as usual
     private def passPressedScrollMode(down: MouseEvent): Option[LRESULT] = {
-        val isTriggerButton = ctx.isLRTrigger || ctx.isTriggerEvent(down)
+        val isTriggerButton = ctx.isWaitStartEvent(down)
         if (ctx.isPressedScrollMode && !(ctx.isPressedKeyboardScrollMode && isTriggerButton)) {
             debug("pass scroll mode (Pressed)", down)
             ctx.LastFlags.setPassed(down)
@@ -216,8 +211,8 @@ object EventHandler {
     // Left and Right triggers, which passes anyway (endNotTrigger). Nor while the keyboard trigger
     // holds scroll mode: its wait ends it (passPressedScrollMode), as the other triggers end it on
     // an excluded window (checkExitOtherScroll before passExcludedWindow).
-    private def passExcludedWindowLR(down: MouseEvent): Option[LRESULT] = {
-        if ((ctx.isLRTrigger || ctx.isTriggerEvent(down)) && !ctx.isPressedKeyboardScrollMode &&
+    private def passExcludedWindowDouble(down: MouseEvent): Option[LRESULT] = {
+        if (ctx.isWaitStartEvent(down) && !ctx.isPressedKeyboardScrollMode &&
             Windows.isExcludedWindowAt(down.info.pt)) {
             debug("pass (excluded program)", down)
             ctx.LastFlags.setPassed(down)
@@ -227,7 +222,7 @@ object EventHandler {
             None
     }
 
-    // As passExcludedWindowLR for the single and drag triggers, where scroll mode would start: their
+    // As passExcludedWindowDouble for the single and drag triggers, where scroll mode would start: their
     // up passes as the up of a down that did not start it (passNotStartedTrigger)
     private def passExcludedWindow(down: MouseEvent): Option[LRESULT] = {
         if (Windows.isExcludedWindowAt(down.info.pt)) {
@@ -274,7 +269,7 @@ object EventHandler {
             None
     }
 
-    private def checkExitScrollUpLR(up: MouseEvent): Option[LRESULT] = {
+    private def checkExitScrollUpDouble(up: MouseEvent): Option[LRESULT] = {
         if (ctx.isPressedMouseScrollMode) {
             if (!secondTriggerUp) {
                 debug("ignore first up", up)
@@ -347,7 +342,7 @@ object EventHandler {
             None
     }
 
-    // Also before skipFirstUp (lrUp): the flag is of this press (reset at its down), e.g. the last
+    // Also before skipFirstUp (doubleUp): the flag is of this press (reset at its down), e.g. the last
     // event was reset by a trigger change after the down was resent. The last event is this up
     // then, as checkSameLastEvent would set it.
     private def checkResentDown(up: MouseEvent): Option[LRESULT] = {
@@ -378,7 +373,7 @@ object EventHandler {
     }
 
     private def checkTriggerWaitStart(me: MouseEvent): Option[LRESULT] = {
-        if (ctx.isLRTrigger || ctx.isTriggerEvent(me)) {
+        if (ctx.isWaitStartEvent(me)) {
             debug("start wait trigger", me)
             EventWaiter.start(me)
             suppress
@@ -528,8 +523,8 @@ object EventHandler {
     private def getResult(cs: Checkers, me: MouseEvent): LRESULT =
         cs.iterator.flatMap(_(me)).next()
 
-    private def lrDown(me: MouseEvent): LRESULT = {
-        //logger.debug("lrDown")
+    private def doubleDown(me: MouseEvent): LRESULT = {
+        //logger.debug("doubleDown")
         val cs: Checkers = List(
             skipInjectedEvent,
             checkSameLastEvent,
@@ -543,7 +538,7 @@ object EventHandler {
             passPressedScrollMode,
             // Only to start a wait: scroll mode is left, and a wait in progress gets the down,
             // also on the excluded window (or the wait would resend its down after this one)
-            passExcludedWindowLR,
+            passExcludedWindowDouble,
             checkTriggerWaitStart,
             endNotTrigger
         )
@@ -551,8 +546,8 @@ object EventHandler {
         getResult(cs, me)
     }
 
-    private def lrUp(me: MouseEvent): LRESULT = {
-        //logger.debug("lrUp")
+    private def doubleUp(me: MouseEvent): LRESULT = {
+        //logger.debug("doubleUp")
         val cs: Checkers = List(
             skipInjectedEvent,
             checkEscape,
@@ -562,7 +557,7 @@ object EventHandler {
             skipFirstUp,
             checkSameLastEvent,
             checkPassedDown,
-            checkExitScrollUpLR,
+            checkExitScrollUpDouble,
             offerEventWaiter,
             checkSuppressedDown,
             endNotTrigger
@@ -652,10 +647,7 @@ object EventHandler {
     // the event is handled as when no wait is in progress: a down before the end of a released
     // scroll (it ends the wait too, as in the Rust version, and the scroll, suppressed).
     private def endWaitByOtherButton(me: MouseEvent): Option[LRESULT] = {
-        val isOther = me match {
-            case MiddleEvent(_) | X1Event(_) | X2Event(_) => true
-            case _ => false
-        }
+        val isOther = !ctx.isPairButton(me)
         if (isOther && EventWaiter.isWaitingOtherThan(me) && !(me.isUp && Windows.isLoneUp(me)) &&
             EventWaiter.endByResend(me))
             debug("the LR wait ended (its down resent)", me)
@@ -691,39 +683,32 @@ object EventHandler {
 
     private type Handler = MouseEvent => LRESULT
 
-    // The handlers of the trigger: of the left and right buttons, of the other buttons
-    private def handlersOfTrigger: (Handler, Handler, Handler, Handler) = {
-        if (ctx.isDoubleTrigger) {
-            logger.debug("set double down/up")
-            (lrDown, lrUp, noneDown, noneUp)
+    // The handlers (down, up) of the trigger, by button (Mouse.buttonOf): the double trigger's for
+    // the buttons of its pair, the single trigger's for the middle and X buttons (a single
+    // trigger's handlers pass the buttons that are not it), the drag trigger's for all
+    private def handlersOfTrigger: Array[(Handler, Handler)] = {
+        def handlersOf(button: Int): (Handler, Handler) = ctx.getPair match {
+            case Some((a, b)) =>
+                if (button == a || button == b) (doubleDown, doubleUp) else (noneDown, noneUp)
+            case None if ctx.isSingleTrigger =>
+                if (button >= 2) (singleDown, singleUp) else (noneDown, noneUp)
+            case None if ctx.isDragTrigger => (dragDown, dragUp)
+            case None => (noneDown, noneUp)
         }
-        else if (ctx.isSingleTrigger) {
-            logger.debug("set single down/up")
-            (noneDown, noneUp, singleDown, singleUp)
-        }
-        else if (ctx.isDragTrigger) {
-            logger.debug("set drag down/up")
-            (dragDown, dragUp, dragDown, dragUp)
-        }
-        else {
-            logger.debug("set none down/up")
-            (noneDown, noneUp, noneDown, noneUp)
-        }
+        logger.debug("set the handlers of the trigger")
+        Array.tabulate(Remap.BUTTON_COUNT)(handlersOf)
     }
 
     // Those of the default trigger at first: also used if the properties cannot be read at startup
-    // (nothing is applied then, see Context.loadProperties), then set by changeTrigger
-    private val (initDownLR, initUpLR, initDownS, initUpS) = handlersOfTrigger
-    @volatile private var procDownLR: Handler = initDownLR
-    @volatile private var procUpLR: Handler = initUpLR
-    @volatile private var procDownS: Handler = initDownS
-    @volatile private var procUpS: Handler = initUpS
+    // (nothing is applied then, see Context.loadProperties), then set by changeTrigger (the whole
+    // table at once)
+    @volatile private var handlers: Array[(Handler, Handler)] = handlersOfTrigger
 
     // Before the handlers of the trigger (see canceledDowns)
-    private def procDown(proc: MouseEvent => LRESULT, d: MouseEvent): LRESULT = {
+    private def procDown(d: MouseEvent): LRESULT = {
+        val i = Mouse.buttonOf(d)
         earlierDownSuppressed = false
         if (!Windows.isInjectedEvent(d)) {
-            val i = Mouse.buttonOf(d)
             canceledDowns(i) = false
             resentDowns(i) = false
 
@@ -738,10 +723,10 @@ object EventHandler {
             ctx.LastFlags.resetFor(d)
         }
 
-        proc(d)
+        handlers(i)._1(d)
     }
 
-    private def procUpBody(proc: MouseEvent => LRESULT, u: MouseEvent): LRESULT = {
+    private def procUpBody(u: MouseEvent): LRESULT = {
         val i = Mouse.buttonOf(u)
         val physical = !Windows.isInjectedEvent(u)
         if (physical && canceledDowns(i)) {
@@ -760,7 +745,7 @@ object EventHandler {
         else if (physical && resentDowns(i)) {
             resentDowns(i) = false
 
-            // As checkResentDown does (after Esc, as lrUp)
+            // As checkResentDown does (after Esc, as doubleUp)
             checkEscape(u) match {
                 case Some(res) => res
                 case None =>
@@ -771,11 +756,11 @@ object EventHandler {
             }
         }
         else
-            proc(u)
+            handlers(i)._2(u)
     }
 
-    private def procUp(proc: MouseEvent => LRESULT, u: MouseEvent): LRESULT = {
-        val res = procUpBody(proc, u)
+    private def procUp(u: MouseEvent): LRESULT = {
+        val res = procUpBody(u)
 
         // The press is over: its state (resent, suppressed, passed) is not needed any more, reset
         // it whatever handled the up (e.g. after changing the trigger, the handlers of the new
@@ -789,40 +774,40 @@ object EventHandler {
 
     def leftDown(info: HookInfo): LRESULT = {
         //logger.debug("leftDown")
-        procDown(procDownLR, LeftDown(info))
+        procDown(LeftDown(info))
     }
 
     def leftUp(info: HookInfo): LRESULT = {
         //logger.debug("leftUp");
-        procUp(procUpLR, LeftUp(info))
+        procUp(LeftUp(info))
     }
 
     def rightDown(info: HookInfo): LRESULT = {
         //logger.debug("rightDown")]
-        procDown(procDownLR, RightDown(info))
+        procDown(RightDown(info))
     }
 
     def rightUp(info: HookInfo): LRESULT = {
         //logger.debug("rightUp")
-        procUp(procUpLR, RightUp(info))
+        procUp(RightUp(info))
     }
 
     def middleDown(info: HookInfo): LRESULT = {
-        procDown(procDownS, MiddleDown(info))
+        procDown(MiddleDown(info))
     }
 
     def middleUp(info: HookInfo): LRESULT = {
-        procUp(procUpS, MiddleUp(info))
+        procUp(MiddleUp(info))
     }
 
     def xDown(info: HookInfo): LRESULT = {
         val xd = if (Mouse.isXButton1(info.mouseData)) X1Down(info) else X2Down(info)
-        procDown(procDownS, xd)
+        procDown(xd)
     }
 
     def xUp(info: HookInfo): LRESULT = {
         val xu = if (Mouse.isXButton1(info.mouseData)) X1Up(info) else X2Up(info)
-        procUp(procUpS, xu)
+        procUp(xu)
     }
 
     // The press of the drag trigger is a drag (its click is not resent at the up) if the cursor
@@ -889,10 +874,7 @@ object EventHandler {
     def changeTrigger(changed: Boolean): Unit = {
         logger.debug("changeTrigger: EventHandler")
 
-        val (downLR, upLR, downS, upS) = handlersOfTrigger
-
-        procDownLR = downLR; procUpLR = upLR
-        procDownS = downS; procUpS = upS
+        handlers = handlersOfTrigger
 
         // The handlers of the old trigger are not used any more, so its scroll mode would not end
         // (e.g. the up of the drag trigger is not handled as such). End it (not the keyboard

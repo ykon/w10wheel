@@ -120,9 +120,21 @@ enum Trigger {
         case _ => false
     }
 
-    def isDouble = this match {
-        case LRTrigger | LeftTrigger | RightTrigger => true
-        case _ => false
+    // The two buttons of a double trigger (Mouse.buttonOf): those its wait takes
+    def pair: Option[(Int, Int)] = this match {
+        case LRTrigger | LeftTrigger | RightTrigger => Some((0, 1))
+        case _ => None
+    }
+
+    def isDouble = pair.isDefined
+
+    // Whether a down of the button starts the wait of the double trigger: either of its pair, but
+    // only the left button for the Left trigger and the right one for the Right trigger
+    def startsWait(button: Int): Boolean = (this, pair) match {
+        case (LeftTrigger, _) => button == 0
+        case (RightTrigger, _) => button == 1
+        case (_, Some((a, b))) => button == a || button == b
+        case (_, None) => false
     }
 
     def isDrag = this match {
