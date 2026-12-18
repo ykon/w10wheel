@@ -116,6 +116,6 @@ class TriggerSuite extends munit.FunSuite {
             assertEquals(Mouse.getTrigger(name.stripSuffix("Trigger")), t)
         }
         for (s <- List("", "Trigger", "lr", "LRtrigger", "lrTrigger", "Foo"))
-            intercept[RuntimeException](Mouse.getTrigger(s))
+            intercept[IllegalArgumentException](Mouse.getTrigger(s))
     }
 }

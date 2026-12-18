@@ -169,20 +169,11 @@ object Mouse {
         case _ => throw new IllegalArgumentException(s"Not a button event: ${me.name}")
     }
 
-    def getTrigger(s: String): Trigger = s match {
-        case DataID.LR | "LRTrigger" => LRTrigger
-        case DataID.Left | "LeftTrigger" => LeftTrigger
-        case DataID.Right | "RightTrigger" => RightTrigger
-        case DataID.Middle | "MiddleTrigger" => MiddleTrigger
-        case DataID.X1 | "X1Trigger" => X1Trigger
-        case DataID.X2 | "X2Trigger" => X2Trigger
-        case DataID.LeftDrag | "LeftDragTrigger" => LeftDragTrigger
-        case DataID.RightDrag | "RightDragTrigger" => RightDragTrigger
-        case DataID.MiddleDrag | "MiddleDragTrigger" => MiddleDragTrigger
-        case DataID.X1Drag | "X1DragTrigger" => X1DragTrigger
-        case DataID.X2Drag | "X2DragTrigger" => X2DragTrigger
-        case DataID.None | "NoneTrigger" => NoneTrigger
-    }
+    // A trigger by its stored name (its case: LRTrigger) or its short name (DataID: LR, the stored
+    // name without "Trigger"), as the properties have it
+    def getTrigger(s: String): Trigger =
+        Trigger.values.find(t => t.name == s || t.name == s + "Trigger")
+            .getOrElse(throw new IllegalArgumentException(s"Not a trigger: $s"))
 
     def samePoint(me1: MouseEvent, me2: MouseEvent) =
         (me1.info.pt.x == me2.info.pt.x) && (me1.info.pt.y == me2.info.pt.y)
