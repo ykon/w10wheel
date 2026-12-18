@@ -466,8 +466,8 @@ object Context {
     def isPressedScrollMode = Scroll.isMode && !Scroll.releasedMode
 
     // Pressed scroll mode started by a mouse trigger: the ups of mouse triggers end only this one.
-    // The keyboard trigger can start scroll mode while their downs are handled (e.g. during the LR
-    // trigger's wait); their ups are then suppressed like their downs.
+    // The keyboard trigger can start scroll mode while their downs are handled (e.g. during the
+    // double trigger's wait); their ups are then suppressed like their downs.
     def isPressedMouseScrollMode = isPressedScrollMode && !Scroll.isByKeyboard
     def isKeyboardScrollMode = Scroll.isMode && Scroll.isByKeyboard
     def isPressedKeyboardScrollMode = isPressedScrollMode && Scroll.isByKeyboard
