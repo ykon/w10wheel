@@ -22,18 +22,6 @@ sealed trait MouseEvent {
         case _ => false
     }
 
-    def isSingle = this match {
-        case MiddleDown(_) | MiddleUp(_) => true
-        case X1Down(_) | X1Up(_) => true
-        case X2Down(_) | X2Up(_) => true
-        case _ => false
-    }
-
-    def isLR = this match {
-        case LeftDown(_) | LeftUp(_) | RightDown(_) | RightUp(_) => true
-        case _ => false
-    }
-
     def sameEvent(me2: MouseEvent) = {
         (this, me2) match {
             case (LeftDown(_), LeftDown(_)) | (LeftUp(_), LeftUp(_)) => true
@@ -150,9 +138,6 @@ export Trigger.{ LRTrigger, LeftTrigger, RightTrigger, MiddleTrigger, X1Trigger,
 object Mouse {
     def isXButton1(mouseData: Int) =
         (mouseData >>> 16) == XBUTTON1
-
-    def isXButton2(mouseData: Int) =
-        !isXButton1(mouseData)
 
     def getTrigger(me: MouseEvent): Trigger = me match {
         case LeftEvent(_) => LeftTrigger

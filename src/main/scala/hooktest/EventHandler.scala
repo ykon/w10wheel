@@ -278,15 +278,6 @@ object EventHandler {
             None
     }
 
-    private def passSingleEvent(me: MouseEvent): Option[LRESULT] = {
-        if (me.isSingle) {
-            debug("pass single event", me)
-            callNextHook
-        }
-        else
-            None
-    }
-
     private def checkExitScrollUp(me: MouseEvent): Option[LRESULT] = {
         if (ctx.isPressedMouseScrollMode) {
             if (ctx.checkExitScroll(me.info.time)) {
@@ -542,15 +533,6 @@ object EventHandler {
             None
     }
 
-    private def passNotTriggerLR(me: MouseEvent): Option[LRESULT] = {
-        if (!ctx.isLRTrigger && !ctx.isTriggerEvent(me)) {
-            debug("pass not trigger", me)
-            callNextHook
-        }
-        else
-            None
-    }
-
     private def endCallNextHook(me: MouseEvent, msg: String): Option[LRESULT] = {
         logger.debug(msg)
         callNextHook
@@ -562,16 +544,6 @@ object EventHandler {
 
     private def endPass(me: MouseEvent): Option[LRESULT] = {
         endCallNextHook(me, s"endPass: ${me.name}")
-    }
-
-    private def endUnknownEvent(me: MouseEvent): Option[LRESULT] = {
-        logger.warn(s"unknown event: ${me.name}")
-        callNextHook
-    }
-
-    private def endSuppress(me: MouseEvent, msg: Option[String] = None): Option[LRESULT] = {
-        msg.foreach(m => logger.debug(m))
-        suppress
     }
 
     private def endIllegalState(me: MouseEvent): Option[LRESULT] = {
@@ -598,7 +570,6 @@ object EventHandler {
             offerEventWaiter,
             checkExitScrollDown,
             passPressedScrollMode,
-            //passSingleEvent,
             // Only to start a wait: scroll mode is left, and a wait in progress gets the down,
             // also on the excluded window (or the wait would resend its down after this one)
             passExcludedWindowLR,
@@ -619,7 +590,6 @@ object EventHandler {
             checkResentDown,
             skipFirstUp,
             checkSameLastEvent,
-            //checkSingleSuppressed,
             checkPassedDown,
             checkExitScrollUpLR,
             offerEventWaiter,
@@ -635,7 +605,6 @@ object EventHandler {
         val cs: Checkers = List(
             skipResendEventSingle,
             checkSameLastEvent,
-            //resetLastFlags,
             checkExitScrollDown,
             passNotTrigger,
             checkExitOtherScroll,
@@ -671,7 +640,6 @@ object EventHandler {
         val cs: Checkers = List(
             skipResendEventSingle,
             checkSameLastEvent,
-            //resetLastFlags,
             checkExitScrollDown,
             passNotDragTrigger,
             checkExitOtherScroll,
@@ -730,7 +698,6 @@ object EventHandler {
         val cs: Checkers = List(
             skipResendEventSingle,
             endWaitByOtherButton,
-            //resetLastFlags,
             checkExitScrollDown,
             endPass
         )
