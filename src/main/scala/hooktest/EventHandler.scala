@@ -44,7 +44,8 @@ object EventHandler {
     // The downs that started scroll mode of a trigger before it was changed (changeTrigger), by
     // button (Mouse.buttonOf): changed again while pressed, there can be several. Their up is
     // suppressed before the handlers of the current trigger, which would handle it as their own
-    // (e.g. the LR trigger's wait would resend it). Reset by the up or the next down of the button.
+    // (e.g. the double trigger's wait would resend it). Reset by the up or the next down of the
+    // button.
     private val canceledDowns = Array.fill(Remap.BUTTON_COUNT)(false)
 
     // The downs resent alone (the double trigger's pair: the wait timed out or was ended by a move)
@@ -124,11 +125,11 @@ object EventHandler {
     }
 
     // The earlier press of the button of a down held scroll mode, and its up was missed: the press
-    // of the single or drag trigger (triggerStarted), or one of the pair of the LR, left and right
-    // triggers (both downs suppressed, see EventWaiter.fromDown; earlierDownSuppressed). Not
-    // e.g. the middle trigger's for an X1 down, nor a down passed in the LR trigger's scroll mode
-    // after the first up (the other button still holds it). By button, whatever the other buttons
-    // have done since (lastEvent).
+    // of the single or drag trigger (triggerStarted), or one of the pair of the double trigger
+    // (both downs suppressed, see EventWaiter.fromDown; earlierDownSuppressed). Not e.g. the middle
+    // trigger's for an X1 down, nor a down passed in the double trigger's scroll mode after the
+    // first up (the other button still holds it). By button, whatever the other buttons have done
+    // since (lastEvent).
     private def isHeldByEarlierPress(down: MouseEvent): Boolean =
         triggerStarted.sameEvent(down) || (ctx.isPairButton(down) && earlierDownSuppressed)
 
@@ -175,7 +176,7 @@ object EventHandler {
     }
 
     // The scroll mode of the keyboard trigger is held: pressing a mouse trigger ends it. Its down is
-    // suppressed, and so is its up (checkSuppressedDown). For the LR, left and right triggers, see
+    // suppressed, and so is its up (checkSuppressedDown). For the double triggers, see
     // passPressedScrollMode.
     private def checkExitOtherScroll(down: MouseEvent): Option[LRESULT] = {
         if (ctx.isPressedKeyboardScrollMode) {
@@ -188,11 +189,11 @@ object EventHandler {
             None
     }
 
-    // While the keyboard trigger's scroll mode is held, the buttons of the LR, left and right
-    // triggers wait as when not scrolling: if the trigger is pressed (the second down, offered to
-    // the wait before, whichever button it is), it ends that scroll mode instead of starting one
-    // (EventWaiter.fromDown), as another trigger does; otherwise the down is resent (or the
-    // click) as usual
+    // While the keyboard trigger's scroll mode is held, the buttons that start the double
+    // trigger's wait are handled as when not scrolling: if the trigger is pressed (the second down,
+    // offered to the wait before, whichever button it is), it ends that scroll mode instead of
+    // starting one (EventWaiter.fromDown), as another trigger does; otherwise the down is resent
+    // (or the click) as usual
     private def passPressedScrollMode(down: MouseEvent): Option[LRESULT] = {
         val isTriggerButton = ctx.isWaitStartEvent(down)
         if (ctx.isPressedScrollMode && !(ctx.isPressedKeyboardScrollMode && isTriggerButton)) {
@@ -309,7 +310,7 @@ object EventHandler {
         // up).
         else if (me.isUp && EventWaiter.isWaitingOtherThan(me)) {
             if (EventWaiter.endByResend(me))
-                debug("the LR wait ended (its down resent)", me)
+                debug("the wait ended (its down resent)", me)
             None
         }
         // A down of the button whose down is waiting (the up was missed, or of another mouse): not
@@ -324,8 +325,9 @@ object EventHandler {
         }
         else if (EventWaiter.offer(me)) {
             debug("success to offer", me)
-            // The second down starts LR scroll mode: no up of the pair counted yet (the count of
-            // an earlier one may remain, e.g. when the keyboard trigger took over its scroll)
+            // The second down starts the double trigger's scroll mode: no up of the pair counted
+            // yet (the count of an earlier one may remain, e.g. when the keyboard trigger took over
+            // its scroll)
             if (me.isDown) secondTriggerUp = false
             suppress
         }
@@ -364,7 +366,7 @@ object EventHandler {
     private def checkPassedDown(up: MouseEvent): Option[LRESULT] = {
         if (ctx.LastFlags.getAndReset_PassedDown(up)) {
             if (EventWaiter.isWaitingOtherThan(up) && EventWaiter.endByResend(up))
-                debug("the LR wait ended (its down resent)", up)
+                debug("the wait ended (its down resent)", up)
             debug("pass (checkPassedDown)", up)
             callNextHook
         }
@@ -636,21 +638,21 @@ object EventHandler {
         getResult(cs, me)
     }
 
-    // While the LR trigger waits (a down of the pair), another button (middle, X1, X2) ends the
-    // wait, as the Rust version does: the waiting down is resent at once (EventWaiter), not after
-    // the timeout nor after the other button's whole click, and its up is resent at its physical up
-    // (checkResentDown). The other button's down and up pass as they are (as the hook returns: the
-    // application gets them just before the resent down). Not resent after the waiting down: the
-    // button pressed again before the sender has sent its up would have its down before that up
-    // (X1 down, down, up). Not an up whose down reached no application (Windows.isLoneUp): dropped
-    // (Hook), and the wait goes on, as for the other button of the pair (offerEventWaiter). Then
-    // the event is handled as when no wait is in progress: a down before the end of a released
+    // While the double trigger waits (a down of the pair), another button (not of the pair) ends
+    // the wait, as the Rust version does: the waiting down is resent at once (EventWaiter), not
+    // after the timeout nor after the other button's whole click, and its up is resent at its
+    // physical up (checkResentDown). The other button's down and up pass as they are (as the hook
+    // returns: the application gets them just before the resent down). Not resent after the waiting
+    // down: the button pressed again before the sender has sent its up would have its down before
+    // that up (X1 down, down, up). Not an up whose down reached no application (Windows.isLoneUp):
+    // dropped (Hook), and the wait goes on, as for the other button of the pair (offerEventWaiter).
+    // Then the event is handled as when no wait is in progress: a down before the end of a released
     // scroll (it ends the wait too, as in the Rust version, and the scroll, suppressed).
     private def endWaitByOtherButton(me: MouseEvent): Option[LRESULT] = {
         val isOther = !ctx.isPairButton(me)
         if (isOther && EventWaiter.isWaitingOtherThan(me) && !(me.isUp && Windows.isLoneUp(me)) &&
             EventWaiter.endByResend(me))
-            debug("the LR wait ended (its down resent)", me)
+            debug("the wait ended (its down resent)", me)
         None
     }
 
@@ -716,7 +718,7 @@ object EventHandler {
             earlierDownSuppressed = ctx.LastFlags.isSuppressedDown(d)
 
             // A new press: the state of the earlier one (resent, suppressed, passed) is reset
-            // whatever the trigger, for all the buttons (only the LR trigger's handlers did, so
+            // whatever the trigger, for all the buttons (only the double trigger's handlers did, so
             // after changing the trigger they could take e.g. the next up for that of a resent or
             // suppressed down, and the missed up of a suppressed middle down would make the up of
             // the next middle click suppressed)
@@ -857,8 +859,8 @@ object EventHandler {
             suppress.get
         }
         // The moves of other software (injected) and those at the point of the waiting down (the
-        // cursor has not moved) do not end the LR trigger wait (its down would be resent as for a
-        // drag): they pass
+        // cursor has not moved) do not end the double trigger's wait (its down would be resent as
+        // for a drag): they pass
         else if (Windows.isInjectedEvent(Move(info)) || EventWaiter.isWaitingAt(Move(info))) {
             callNextHook.get
         }
@@ -880,7 +882,7 @@ object EventHandler {
         // (e.g. the up of the drag trigger is not handled as such). End it (not the keyboard
         // trigger's), and suppress the up of its down before the new handlers (see canceledDowns).
         if (changed) {
-            // A pending LR trigger wait would still resend its down: cancel it, the down was
+            // A pending double trigger's wait would still resend its down: cancel it, the down was
             // suppressed and so is its up
             EventWaiter.cancel() match {
                 case Some(down) if down.isDown => canceledDowns(Mouse.buttonOf(down)) = true
@@ -895,8 +897,8 @@ object EventHandler {
             if (triggerStarted.isDown)
                 canceledDowns(Mouse.buttonOf(triggerStarted)) = true
 
-            // The downs suppressed by the old trigger (e.g. the LR trigger's pair) too: the new
-            // handlers could take their up first (e.g. a new LR trigger wait)
+            // The downs suppressed by the old trigger (e.g. the double trigger's pair) too: the new
+            // handlers could take their up first (e.g. a new double trigger's wait)
             ctx.LastFlags.takeSuppressedDowns.zipWithIndex.foreach { case (b, i) =>
                 if (b) canceledDowns(i) = true
             }

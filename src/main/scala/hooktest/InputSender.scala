@@ -25,13 +25,13 @@ object InputSender {
     // BATCH_INPUT_INTERVAL_MS. Sent even if Pause has been turned on since it was queued: it
     // cannot leave the button pressed, and the user clicked before.
     case object Click extends Kind
-    // A down resent alone (its up comes later) for a press of a button of the double trigger's pair,
-    // or the down sent for a remapped button (0..4, Remap): button is the physical button of the press
-    // (the button sent may be another one). Sent even if the state has been initialized since it
-    // was queued: the hook drops it if its physical up has passed, and lets it pass if its up has
-    // been queued (Windows.dropResent), so that a press whose up is queued already is not lost. Not
-    // sent while paused (as at the exit, see closing): the mouse hook is removed then, it would not
-    // drop it, and nothing would release it.
+    // A down resent alone (its up comes later) for a press of a button of the double trigger's
+    // pair, or the down sent for a remapped button (0..4, Remap): button is the physical button of
+    // the press (the button sent may be another one). Sent even if the state has been initialized
+    // since it was queued: the hook drops it if its physical up has passed, and lets it pass if its
+    // up has been queued (Windows.dropResent), so that a press whose up is queued already is not
+    // lost. Not sent while paused (as at the exit, see closing): the mouse hook is removed then, it
+    // would not drop it, and nothing would release it.
     case class Down(button: Int, press: Int) extends Kind
     // The up for that down: sent only if that down was sent, or it would be an up without a down
     // (e.g. a right up opens a context menu)
@@ -88,8 +88,8 @@ object InputSender {
     // physical button (0..4): a down resent alone or remapped and its up are matched by them. Under
     // sendLock:
     // - the downs sent alone and not released yet. Several: a press whose up was missed (e.g. the
-    //   LR trigger's down resent as another button) is still released by the up queued for it later
-    //   (Windows.releaseRemappedDowns), after a later press of the button.
+    //   double trigger's down resent as another button) is still released by the up queued for it
+    //   later (Windows.releaseRemappedDowns), after a later press of the button.
     private val sentPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)
     // - the downs sent alone or dropped
     private val handledPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)

@@ -5,13 +5,13 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-// The wait of the LR trigger (and of the Left and Right triggers) for the second button: started by
-// the mouse hook at the trigger's down (suppressed), ended by the event that decides it (the other
-// button's down starts scroll mode, the same button's up resends a click, a move or another button
-// resends the down) or by the timeout (the down resent). All on the hook thread (HookThread): an
-// event is decided while the hook handles it, the timeout by a timer (Host.startWaitTimer, WM_TIMER)
-// or by the time of a later event (expireIfDue), whichever comes first. Nothing else changes the
-// state between the hook's calls, so it needs no lock. As W10Wheel.NET's EventWaiter.
+// The wait of the double triggers (Trigger.pair) for the second button: started by the mouse hook
+// at the trigger's down (suppressed), ended by the event that decides it (the other button's down
+// starts scroll mode, the same button's up resends a click, a move or another button resends the
+// down) or by the timeout (the down resent). All on the hook thread (HookThread): an event is
+// decided while the hook handles it, the timeout by a timer (Host.startWaitTimer, WM_TIMER) or by
+// the time of a later event (expireIfDue), whichever comes first. Nothing else changes the state
+// between the hook's calls, so it needs no lock. As W10Wheel.NET's EventWaiter.
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 
 object EventWaiter {
@@ -61,15 +61,15 @@ object EventWaiter {
     }
 
     // The other button's down: both downs are suppressed (their ups too, EventHandler.
-    // checkExitScrollUpDouble, checkSuppressedDown), and scroll mode starts. Started in the hook, as the
-    // other triggers start it.
+    // checkExitScrollUpDouble, checkSuppressedDown), and scroll mode starts. Started in the hook, as
+    // the other triggers start it.
     private def fromDown(w: Wait, d2: MouseEvent): Unit = {
         ctx.LastFlags.setSuppressed(w.down)
         ctx.LastFlags.setSuppressed(d2)
 
-        // The keyboard trigger's scroll mode is on (see EventHandler.passPressedScrollMode): the LR
-        // trigger ends it instead of starting one, as another trigger does. Neither started if it
-        // was on when the wait started and has ended since (the keyboard trigger released in
+        // The keyboard trigger's scroll mode is on (see EventHandler.passPressedScrollMode): the
+        // double trigger ends it instead of starting one, as another trigger does. Neither started
+        // if it was on when the wait started and has ended since (the keyboard trigger released in
         // between): the trigger was pressed to end it.
         if (w.keyboardScroll || ctx.isKeyboardScrollMode) {
             logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): exit scroll mode (keyboard)")
@@ -196,7 +196,7 @@ object EventWaiter {
         case _ => ()
     }
 
-    // Called by the mouse hook when the physical down (RightDown or LeftDown) is received
+    // Called by the mouse hook when the physical down of a button of the pair is received
     // (suppressed). If the timer cannot be started (no message window, or SetTimer failed), the wait
     // times out at once (its down resent): it would last until the next event, and a button held
     // still would not reach the application (e.g. a long press). The pair cannot start scroll mode

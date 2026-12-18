@@ -53,8 +53,8 @@ object Context {
 
     // Incremented whenever Pause is turned on and the state is initialized. A wheel event queued
     // before is not sent (InputSender), even if Pause has been turned off again by then. (The
-    // resent downs and ups are checked by the hook: Windows.dropResent. The LR trigger's wait is
-    // canceled then: EventWaiter.) Changed on the hook thread, read by the sender too.
+    // resent downs and ups are checked by the hook: Windows.dropResent. The double trigger's wait
+    // is canceled then: EventWaiter.) Changed on the hook thread, read by the sender too.
     private val pauseGeneration = new AtomicInteger(0)
     def getPauseGeneration: Int = pauseGeneration.get
 
@@ -70,9 +70,9 @@ object Context {
             __mode = b
 
             // The mouse hook is removed while paused, so nothing the handlers wait for completes
-            // (e.g. the LR trigger wait would resend a down after its up has passed), and scroll
-            // mode could not be left: leave it, cancel the wait and reset their state, as at the
-            // exit
+            // (e.g. the double trigger's wait would resend a down after its up has passed), and
+            // scroll mode could not be left: leave it, cancel the wait and reset their state, as at
+            // the exit
             Scroll.setPaused(b)
             if (b) onPauseOn()
         }
@@ -104,9 +104,9 @@ object Context {
     }
 
     // The handlers' state reset as Pause is turned on (its scroll ended by Scroll.setPaused).
-    // A down resent by W10Wheel (LR trigger) waits for W10Wheel to resend its up when the physical
-    // up comes. While paused the physical up passes instead and releases it; a resent down not sent
-    // yet is not sent (InputSender.sendDown).
+    // A down resent by W10Wheel (double trigger) waits for W10Wheel to resend its up when the
+    // physical up comes. While paused the physical up passes instead and releases it; a resent down
+    // not sent yet is not sent (InputSender.sendDown).
     private def onPauseOn(): Unit =
         resetState(RESET_PAUSE_ON)
 
@@ -385,7 +385,7 @@ object Context {
 
         def start(info: HookInfo) = {
             // Not while in scroll mode: the handlers end it before, another trigger's included (for
-            // the LR trigger, EventWaiter.fromDown). Without RawInput, the moves would be
+            // the double trigger, EventWaiter.fromDown). Without RawInput, the moves would be
             // suppressed with no scroll: refused.
             if (canStart && !mode && Windows.registerRawInput) {
                 stime = info.time
@@ -518,11 +518,11 @@ object Context {
     // What became of the down of a button's press, for its up (whose up has not come yet): one at a
     // time, the last set kept. Reset at every physical down and up of the button
     // (EventHandler.procDown, procUp): the press is new, or over.
-    // - Suppressed: its down was suppressed (e.g. to leave scroll mode, or the LR trigger's pair):
-    //   its up is suppressed too.
-    // - Resent: its down was resent alone (the LR trigger's wait timed out or was ended by a move,
-    //   another button, or the other button's up): its up is resent.
-    // - Passed: its down passed (in the LR trigger's pressed scroll mode, or over an excluded
+    // - Suppressed: its down was suppressed (e.g. to leave scroll mode, or the double trigger's
+    //   pair): its up is suppressed too.
+    // - Resent: its down was resent alone (the double trigger's wait timed out or was ended by a
+    //   move, another button, or the other button's up): its up is resent.
+    // - Passed: its down passed (in the double trigger's pressed scroll mode, or over an excluded
     //   window): its up passes.
     private enum ButtonState {
         case Idle, Suppressed, Resent, Passed
@@ -530,7 +530,7 @@ object Context {
 
     object LastFlags {
         // What became of each button's down (ButtonState): left, right, middle, X1, X2. On the hook
-        // thread, the LR trigger's wait included (EventWaiter).
+        // thread, the double trigger's wait included (EventWaiter).
         private val buttons = new AtomicReferenceArray[ButtonState](Array.fill(Remap.BUTTON_COUNT)(ButtonState.Idle))
 
         // The button of a down (set) or an up (take)
@@ -857,9 +857,9 @@ object Context {
     // for a timeout): buttons may have been released, and pressed again, with no hook to see it, and
     // a scroll mode they started would not end (the moves suppressed). The mouse triggers' records
     // are reset (also those of the hook: Windows.forgetPresses) and that scroll mode is ended, or a
-    // pending LR trigger start canceled. A keyboard scroll goes on, and the keys' records are kept
-    // (the keyboard hook was not lost). A hook replaced while the old one was still installed missed
-    // nothing: this is not called then.
+    // pending double trigger's start canceled. A keyboard scroll goes on, and the keys' records are
+    // kept (the keyboard hook was not lost). A hook replaced while the old one was still installed
+    // missed nothing: this is not called then.
     private def mouseHookLost(): Unit = {
         logger.debug("mouseHookLost")
         // As initState: a wait timing out meanwhile does not resend its down, nor start scroll mode
@@ -2552,7 +2552,7 @@ object Context {
         }
         storedSettings = currentSettings
         programListFiles.zip(lists).foreach { case (f, read) => applyList(f, name, read) }
-        // An LR trigger wait in progress for a down over a program excluded now ends (its down
+        // A double trigger's wait in progress for a down over a program excluded now ends (its down
         // resent), as scroll mode has ended (applyProperties): the other button pressed there would
         // start scroll mode over it
         EventWaiter.endIfExcluded()
@@ -2769,14 +2769,14 @@ object Context {
 
     // What a reset ends of the triggers' state (resetState): each event ends what it may have left
     // behind, the table below (RESET_...)
-    // The scroll it ends: none, a mouse trigger's (or a pending LR trigger start), the keyboard
-    // trigger's, or any
+    // The scroll it ends: none, a mouse trigger's (or a pending double trigger's start), the
+    // keyboard trigger's, or any
     private enum ScrollReset {
         case Keep, Mouse, Keyboard, Any
     }
 
     // What it does with the buttons' records: keeps them; resets those of the mouse handlers (the
-    // LR trigger's wait canceled, LastFlags' buttons); or also forgets the presses of the hook
+    // double trigger's wait canceled, LastFlags' buttons); or also forgets the presses of the hook
     // (Windows.forgetPresses: their ups may have been missed)
     private enum ButtonsReset {
         case Keep, Reset, Forget
@@ -2813,7 +2813,7 @@ object Context {
             // resent before and sent after its physical up is dropped by the hook (Windows.
             // dropResent). As Pause does (again for it: as it is).
             newPauseGeneration()
-            // The LR trigger's wait canceled (its down not resent) before the buttons are reset
+            // The double trigger's wait canceled (its down not resent) before the buttons are reset
             EventWaiter.cancel()
             EventHandler.initState
         }
