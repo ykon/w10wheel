@@ -328,12 +328,14 @@ object Windows {
     private def unpackDirect(packed: Int): Option[(Int, Int)] =
         if (packed < 0) None else Some((packed >>> 4, packed & 0xF))
 
-    // The press and the target of the down resent alone (resendDown), for the left and right buttons:
-    // its up (resendUp, releaseRemappedDowns) releases the same button, even if the mapping changes
-    // while it is held. On the hook thread (resendDown: the LR trigger's wait, EventWaiter).
+    // The press and the target of the down resent alone (resendDown), by physical button (those of
+    // the double trigger's pair are resent): its up (resendUp, releaseRemappedDowns) releases the
+    // same button, even if the mapping changes while it is held. On the hook thread (resendDown:
+    // the double trigger's wait, EventWaiter).
     private val NO_RESENT_TARGET = (NO_PRESS, Remap.Target.NoChange)
     private val resentTargets =
-        new java.util.concurrent.atomic.AtomicReferenceArray[(Int, Remap.Target)](Array.fill(2)(NO_RESENT_TARGET))
+        new java.util.concurrent.atomic.AtomicReferenceArray[(Int, Remap.Target)](
+            Array.fill(Remap.BUTTON_COUNT)(NO_RESENT_TARGET))
 
     // A down resent as another button released before its up (releaseRemappedDowns, handlingButton):
     // its up, when it comes, sends nothing (resendUp), as for Disabled: the button it was sent as has
@@ -516,16 +518,14 @@ object Windows {
         remappedDirect.get(button) < 0 && hasNoDownPassed(button, up.info)
     }
 
-    // dropLoneUp for a left or right up (on the hook thread)
-    def dropLoneUpOf(up: MouseEvent): Boolean = up match {
-        case LeftUp(info) => dropLoneUp(0, info)
-        case RightUp(info) => dropLoneUp(1, info)
-        case _ => false
-    }
+    // dropLoneUp for an up of the double trigger's pair (on the hook thread); false for another
+    // event
+    def dropLoneUpOf(up: MouseEvent): Boolean =
+        up.isUp && dropLoneUp(Mouse.buttonOf(up), up.info)
 
-    // The ID of the current press of the button of a left or right event (on the hook thread)
+    // The ID of the current press of the button of an event (on the hook thread)
     def pressIdOf(me: MouseEvent): Int =
-        presses(getButton(me)).id
+        presses(Mouse.buttonOf(me)).id
 
     def setInput(msg: INPUT, pt: POINT, data: Int, flags: Int, time: Int, extra: Long): Unit = {
         msg.`type` = new DWORD(INPUT.INPUT_MOUSE)
@@ -659,7 +659,7 @@ object Windows {
             (p.id != NO_PRESS && p.downPassedId == p.id && p.downPassedButton >= 0 && p.downPassedButton != i) ||
             // The LR trigger's down resent as another button only (as releaseRemappedDowns): one
             // resent as it is (not remapped) is kept, its up resent later passes
-            (i < resentTargets.length && p.id != NO_PRESS && (resentTargets.get(i) match {
+            (p.id != NO_PRESS && (resentTargets.get(i) match {
                 case (id, Remap.Target.Button(dst)) => id == p.id && dst != i
                 case _ => false
             }))
@@ -1176,13 +1176,6 @@ object Windows {
     def sendMiddleClick(info: HookInfo): Unit =
         InputSender.enqueue(InputSender.Click, createClickFor(info.pt, 2, resendClickTag.toLong))
 
-    // Left (0) or right (1): only their downs and ups are resent alone
-    def getButton(me: MouseEvent): Int = me match {
-        case LeftDown(_) | LeftUp(_) => 0
-        case RightDown(_) | RightUp(_) => 1
-        case _ => throw new IllegalArgumentException(s"Not a left/right event: ${me.name}")
-    }
-
     // The resent downs and ups are checked by the hook (dropResent), the generation of Pause is
     // checked by the sender for the wheel events only (InputSender)
 
@@ -1190,7 +1183,9 @@ object Windows {
     // active (nothing if Disabled), kept for its up (resentTargets). press: the press of the
     // physical down (pressIdOf, recorded when the LR trigger's wait started: EventWaiter.start).
     def resendDown(press: Int, me: MouseEvent): Unit = {
-        val src = getButton(me)
+        if (!me.isDown)
+            throw new IllegalArgumentException(s"Not a down: ${me.name}")
+        val src = Mouse.buttonOf(me)
         val target =
             if (ctx.isPaused || !Remap.isActive) Remap.Target.NoChange
             else Remap.getTarget(src)
@@ -1209,7 +1204,9 @@ object Windows {
     // press: called on the hook thread. Of the button its down was sent as. Sent only if that down
     // was sent (InputSender), and passed only if it reached the application (dropResent).
     def resendUp(me: MouseEvent): Unit = {
-        val src = getButton(me)
+        if (!me.isUp)
+            throw new IllegalArgumentException(s"Not an up: ${me.name}")
+        val src = Mouse.buttonOf(me)
         val press = pressIdOf(me)
         val (recordedId, target) = resentTargets.get(src)
         val dst =
@@ -1234,14 +1231,11 @@ object Windows {
     // The same button's down and up are sent as one batch, like resendClick: 10 ms apart, the up
     // with retries.
     def resendDownUp(down: MouseEvent, up: MouseEvent): Unit = {
-        val src = (down, up) match {
-            case (LeftDown(_), LeftUp(_)) => 0
-            case (RightDown(_), RightUp(_)) => 1
-            // Not of different buttons: the other button's up passes as it is (EventHandler.
-            // offerEventWaiter)
-            case _ =>
-                throw new IllegalArgumentException(s"Not a pair: ${down.name}, ${up.name}")
-        }
+        // Not of different buttons: the other button's up passes as it is (EventHandler.
+        // offerEventWaiter). sameButton is also true for an up and a down: both checked.
+        if (!(down.isDown && up.isUp && down.sameButton(up)))
+            throw new IllegalArgumentException(s"Not a pair: ${down.name}, ${up.name}")
+        val src = Mouse.buttonOf(down)
         resolveResendButton(src).foreach(dst => {
             val plain = resendExtra(ResendKind.Plain, src, NO_PRESS)
             InputSender.enqueue(InputSender.Click,

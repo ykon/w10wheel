@@ -25,8 +25,8 @@ object InputSender {
     // BATCH_INPUT_INTERVAL_MS. Sent even if Pause has been turned on since it was queued: it
     // cannot leave the button pressed, and the user clicked before.
     case object Click extends Kind
-    // A down resent alone (its up comes later) for a press of the left (0) or right (1) button, or
-    // the down sent for a remapped button (0..4, Remap): button is the physical button of the press
+    // A down resent alone (its up comes later) for a press of a button of the double trigger's pair,
+    // or the down sent for a remapped button (0..4, Remap): button is the physical button of the press
     // (the button sent may be another one). Sent even if the state has been initialized since it
     // was queued: the hook drops it if its physical up has passed, and lets it pass if its up has
     // been queued (Windows.dropResent), so that a press whose up is queued already is not lost. Not

@@ -99,9 +99,9 @@ object EventWaiter {
 
     private def dispatchEvent(w: Wait, me: MouseEvent): Unit = me match {
         case Move(_) => fromMove(w)
-        case LeftUp(_) | RightUp(_) => fromUp(w, me)
-        case LeftDown(_) | RightDown(_) => fromDown(w, me)
         case Cancel(_) => logger.debug("dispatchEvent: cancel")
+        case _ if me.isUp => fromUp(w, me)
+        case _ if me.isDown => fromDown(w, me)
         case _ => throw new IllegalStateException(me.name)
     }
 

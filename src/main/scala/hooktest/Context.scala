@@ -521,9 +521,9 @@ object Context {
     // - Suppressed: its down was suppressed (e.g. to leave scroll mode, or the LR trigger's pair):
     //   its up is suppressed too.
     // - Resent: its down was resent alone (the LR trigger's wait timed out or was ended by a move,
-    //   another button, or the other button's up; left and right only): its up is resent.
-    // - Passed: its down passed (in the LR trigger's pressed scroll mode, or over an excluded window;
-    //   left and right only): its up passes.
+    //   another button, or the other button's up): its up is resent.
+    // - Passed: its down passed (in the LR trigger's pressed scroll mode, or over an excluded
+    //   window): its up passes.
     private enum ButtonState {
         case Idle, Suppressed, Resent, Passed
     }
@@ -531,18 +531,12 @@ object Context {
     object LastFlags {
         // What became of each button's down (ButtonState): left, right, middle, X1, X2. On the hook
         // thread, the LR trigger's wait included (EventWaiter).
-        private val buttons = new AtomicReferenceArray[ButtonState](Array.fill(5)(ButtonState.Idle))
+        private val buttons = new AtomicReferenceArray[ButtonState](Array.fill(Remap.BUTTON_COUNT)(ButtonState.Idle))
 
-        private def isLR(me: MouseEvent): Boolean = me match {
-            case LeftEvent(_) | RightEvent(_) => true
-            case _ => false
-        }
-
-        // The button of a down (set) or an up (take): the left or right one only for Resent and
-        // Passed
-        private def indexOf(me: MouseEvent, isDown: Boolean, lrOnly: Boolean): Int = {
+        // The button of a down (set) or an up (take)
+        private def indexOf(me: MouseEvent, isDown: Boolean): Int = {
             val ok = if (isDown) me.isDown else me.isUp
-            if (!ok || (lrOnly && !isLR(me)))
+            if (!ok)
                 throw new IllegalArgumentException(me.name)
             Mouse.buttonOf(me)
         }
@@ -595,19 +589,19 @@ object Context {
 
 
         def setResent(down: MouseEvent): Unit =
-            buttons.set(indexOf(down, true, true), ButtonState.Resent)
+            buttons.set(indexOf(down, true), ButtonState.Resent)
 
         def getAndReset_ResentDown(up: MouseEvent): Boolean =
-            takeButton(indexOf(up, false, true), ButtonState.Resent)
+            takeButton(indexOf(up, false), ButtonState.Resent)
 
         def setPassed(down: MouseEvent): Unit =
-            buttons.set(indexOf(down, true, true), ButtonState.Passed)
+            buttons.set(indexOf(down, true), ButtonState.Passed)
 
         def getAndReset_PassedDown(up: MouseEvent): Boolean =
-            takeButton(indexOf(up, false, true), ButtonState.Passed)
+            takeButton(indexOf(up, false), ButtonState.Passed)
 
         def setSuppressed(down: MouseEvent): Unit =
-            buttons.set(indexOf(down, true, false), ButtonState.Suppressed)
+            buttons.set(indexOf(down, true), ButtonState.Suppressed)
 
         def setSuppressed(down: KeyboardEvent): Unit = down match {
             case KeyDown(_) => setKey(down.vkCode, KeyState.Suppressed)
@@ -641,14 +635,15 @@ object Context {
 
         // The downs suppressed whose up has not come yet (left, right, middle, X1, X2); resets them
         def takeSuppressedDowns: Array[Boolean] =
-            Array.tabulate(5)(i => takeButton(i, ButtonState.Suppressed))
+            Array.tabulate(buttons.length)(i => takeButton(i, ButtonState.Suppressed))
 
-        // The downs resent alone whose up has not come yet (left, right); resets them
+        // The downs resent alone whose up has not come yet (left, right, middle, X1, X2); resets
+        // them
         def takeResentDowns: Array[Boolean] =
-            Array.tabulate(2)(i => takeButton(i, ButtonState.Resent))
+            Array.tabulate(buttons.length)(i => takeButton(i, ButtonState.Resent))
 
         def getAndReset_SuppressedDown(up: MouseEvent): Boolean =
-            takeButton(indexOf(up, false, false), ButtonState.Suppressed)
+            takeButton(indexOf(up, false), ButtonState.Suppressed)
 
         def getAndReset_SuppressedDown(up: KeyboardEvent): Boolean = up match {
             case KeyUp(_) => takeKey(up.vkCode, KeyState.Suppressed)

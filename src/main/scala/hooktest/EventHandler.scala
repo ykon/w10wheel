@@ -45,14 +45,14 @@ object EventHandler {
     // button (Mouse.buttonOf): changed again while pressed, there can be several. Their up is
     // suppressed before the handlers of the current trigger, which would handle it as their own
     // (e.g. the LR trigger's wait would resend it). Reset by the up or the next down of the button.
-    private val canceledDowns = Array.fill(5)(false)
+    private val canceledDowns = Array.fill(Remap.BUTTON_COUNT)(false)
 
-    // The downs of the left and right buttons resent alone (LR trigger) whose up had not come when
-    // the trigger was changed (changeTrigger), by button: their up is resent (and the physical one
-    // suppressed) before the handlers of the current trigger, which do not resend it (e.g. the
-    // middle trigger's would pass it, and the hook drop the down resent after it: a lost click).
-    // Reset by the up or the next down of the button.
-    private val resentDowns = Array.fill(2)(false)
+    // The downs resent alone (the double trigger's pair: the wait timed out or was ended by a move)
+    // whose up had not come when the trigger was changed (changeTrigger), by button: their up is
+    // resent (and the physical one suppressed) before the handlers of the current trigger, which do
+    // not resend it (e.g. the middle trigger's would pass it, and the hook drop the down resent after
+    // it: a lost click). Reset by the up or the next down of the button.
+    private val resentDowns = Array.fill(Remap.BUTTON_COUNT)(false)
 
     def initState: Unit = {
         lastEvent = NonEvent(null)
@@ -725,7 +725,7 @@ object EventHandler {
         if (!Windows.isInjectedEvent(d)) {
             val i = Mouse.buttonOf(d)
             canceledDowns(i) = false
-            if (i < resentDowns.length) resentDowns(i) = false
+            resentDowns(i) = false
 
             // Before the reset (see checkSameLastEvent)
             earlierDownSuppressed = ctx.LastFlags.isSuppressedDown(d)
@@ -757,7 +757,7 @@ object EventHandler {
                     suppress.get
             }
         }
-        else if (physical && i < resentDowns.length && resentDowns(i)) {
+        else if (physical && resentDowns(i)) {
             resentDowns(i) = false
 
             // As checkResentDown does (after Esc, as lrUp)
