@@ -35,6 +35,10 @@ class TriggerSuite extends munit.FunSuite {
         DataID.LR -> List(Waits, Waits, Passes, Passes, Passes),
         DataID.Left -> List(Waits, Passes, Passes, Passes, Passes),
         DataID.Right -> List(Passes, Waits, Passes, Passes, Passes),
+        DataID.LX1 -> List(Waits, Passes, Passes, Waits, Passes),
+        DataID.LX2 -> List(Waits, Passes, Passes, Passes, Waits),
+        DataID.RX1 -> List(Passes, Waits, Passes, Waits, Passes),
+        DataID.RX2 -> List(Passes, Waits, Passes, Passes, Waits),
         DataID.Middle -> List(Passes, Passes, Scrolls, Passes, Passes),
         DataID.X1 -> List(Passes, Passes, Passes, Scrolls, Passes),
         DataID.X2 -> List(Passes, Passes, Passes, Passes, Scrolls),
@@ -99,7 +103,15 @@ class TriggerSuite extends munit.FunSuite {
             (DataID.Left, Left, Right, Pair),
             (DataID.Left, Right, Left, FirstPasses),
             (DataID.Right, Right, Left, Pair),
-            (DataID.Right, Left, Right, FirstPasses))
+            (DataID.Right, Left, Right, FirstPasses),
+            (DataID.LX1, Left, X1, Pair),
+            (DataID.LX1, X1, Left, Pair),
+            (DataID.LX2, Left, X2, Pair),
+            (DataID.LX2, X2, Left, Pair),
+            (DataID.RX1, Right, X1, Pair),
+            (DataID.RX1, X1, Right, Pair),
+            (DataID.RX2, Right, X2, Pair),
+            (DataID.RX2, X2, Right, Pair))
         for ((trigger, first, second, result) <- table) {
             reset(trigger, DataID.None)
             val d1 = down(first, 10, 10, 100)

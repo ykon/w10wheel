@@ -109,7 +109,8 @@ case class X1Click (info: HookInfo) extends MouseClick
 case class X2Click (info: HookInfo) extends MouseClick
 
 enum Trigger {
-    case LRTrigger, LeftTrigger, RightTrigger, MiddleTrigger, X1Trigger, X2Trigger
+    case LRTrigger, LeftTrigger, RightTrigger, LX1Trigger, LX2Trigger, RX1Trigger, RX2Trigger
+    case MiddleTrigger, X1Trigger, X2Trigger
     case LeftDragTrigger, RightDragTrigger, MiddleDragTrigger, X1DragTrigger, X2DragTrigger
     case NoneTrigger
 
@@ -123,6 +124,10 @@ enum Trigger {
     // The two buttons of a double trigger (Mouse.buttonOf): those its wait takes
     def pair: Option[(Int, Int)] = this match {
         case LRTrigger | LeftTrigger | RightTrigger => Some((0, 1))
+        case LX1Trigger => Some((0, 3))
+        case LX2Trigger => Some((0, 4))
+        case RX1Trigger => Some((1, 3))
+        case RX2Trigger => Some((1, 4))
         case _ => None
     }
 
@@ -144,8 +149,9 @@ enum Trigger {
 
     def isNone = (this == NoneTrigger)
 }
-export Trigger.{ LRTrigger, LeftTrigger, RightTrigger, MiddleTrigger, X1Trigger, X2Trigger, LeftDragTrigger,
-                 RightDragTrigger, MiddleDragTrigger, X1DragTrigger, X2DragTrigger, NoneTrigger }
+export Trigger.{ LRTrigger, LeftTrigger, RightTrigger, LX1Trigger, LX2Trigger, RX1Trigger, RX2Trigger,
+                 MiddleTrigger, X1Trigger, X2Trigger, LeftDragTrigger, RightDragTrigger, MiddleDragTrigger,
+                 X1DragTrigger, X2DragTrigger, NoneTrigger }
 
 object Mouse {
     def isXButton1(mouseData: Int) =

@@ -1487,7 +1487,9 @@ object Context {
         DataID.Right -> s"${DataID.Right} (Right -->> Left)",
         DataID.Middle -> DataID.Middle, DataID.X1 -> DataID.X1, DataID.X2 -> DataID.X2,
         DataID.LeftDrag -> DataID.LeftDrag, DataID.RightDrag -> DataID.RightDrag,
-        DataID.MiddleDrag -> DataID.MiddleDrag, DataID.X1Drag -> DataID.X1Drag, DataID.X2Drag -> DataID.X2Drag)
+        DataID.MiddleDrag -> DataID.MiddleDrag, DataID.X1Drag -> DataID.X1Drag, DataID.X2Drag -> DataID.X2Drag,
+        DataID.LX1 -> s"${DataID.LX1} (Left <<-->> X1)", DataID.LX2 -> s"${DataID.LX2} (Left <<-->> X2)",
+        DataID.RX1 -> s"${DataID.RX1} (Right <<-->> X1)", DataID.RX2 -> s"${DataID.RX2} (Right <<-->> X2)")
 
     // The mouse trigger shown in the settings dialog: the last one while it is None
     private def getShownMouseTrigger: Trigger =
@@ -1687,9 +1689,9 @@ object Context {
                                  tip = Some("The key that starts scroll mode\nThe keys sent by other software (autofill, macros, key remapping tools) are not triggers"),
                                  key = Some(s"${DataID.keyboardHook}, ${DataID.targetVKCode}"))
         trigger.addGap()
-        // The wait for the second button: the LR, Left and Right triggers only (EventWaiter)
+        // The wait for the second button: the double triggers only (EventWaiter)
         addTime(trigger, DataID.pollTimeout, 50, 500, () => isDoubleTrigger,
-                "How long the LR, Left and Right triggers wait for the other button")
+                "How long the two-button triggers wait for the other button")
         // The lock by a quick release: not for the drag triggers (EventHandler.dragUp), but for the
         // keyboard trigger (KEventHandler.checkExitScrollUp)
         addTime(trigger, DataID.scrollLocktime, 150, 500,
@@ -2856,6 +2858,8 @@ object Context {
     // does, without the dialogs and the files of a load
     private[hooktest] object ForTests {
         def setTrigger(name: String): Unit = Context.setTrigger(name)
+        // The mouse triggers of the settings dialog (value, text shown), in their order
+        def triggerItems: Seq[(String, String)] = Context.triggerItems
         def setTargetVKCode(name: String): Unit = Context.setTargetVKCode(name)
         def setNumber(name: String, n: Int): Unit = setNumberOfName(name, n)
         def setBoolean(name: String, b: Boolean): Unit = setBooleanOfName(name, b)
