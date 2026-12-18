@@ -87,9 +87,11 @@ object EventHandler {
         logger.debug(msg + ": " + me.name)
     }
 
-    // The resent downs and ups are sent in order by InputSender (an up only after its down was
-    // sent), so they are passed as they come
-    private def skipResendEventLR(me: MouseEvent): Option[LRESULT] = {
+    // The injected events pass: W10Wheel's own resends (checked by the hook before, see
+    // Windows.dropResent) and those of other software. The resent downs and ups are sent in order by
+    // InputSender (an up only after its down was sent), so they are passed as they come. The same
+    // for all the handlers: the log only tells which kind passed.
+    private def skipInjectedEvent(me: MouseEvent): Option[LRESULT] = {
         if (!Windows.isInjectedEvent(me)) {
             None
         }
@@ -107,20 +109,6 @@ object EventHandler {
         }
         else {
             logger.info(s"pass other software event: ${me.name}")
-            callNextHook
-        }
-    }
-
-    private def skipResendEventSingle(me: MouseEvent): Option[LRESULT] = {
-        if (!Windows.isInjectedEvent(me)) {
-            None
-        }
-        else if (Windows.isResendClickEvent(me)) {
-            debug("pass resendClick event", me)
-            callNextHook
-        }
-        else {
-            debug("pass other software event", me)
             callNextHook
         }
     }
@@ -560,7 +548,7 @@ object EventHandler {
     private def lrDown(me: MouseEvent): LRESULT = {
         //logger.debug("lrDown")
         val cs: Checkers = List(
-            skipResendEventLR,
+            skipInjectedEvent,
             checkSameLastEvent,
             // (the flags of the earlier press are reset by procDown)
             // A wait in progress gets the down first, whatever the scroll mode: started during the
@@ -583,7 +571,7 @@ object EventHandler {
     private def lrUp(me: MouseEvent): LRESULT = {
         //logger.debug("lrUp")
         val cs: Checkers = List(
-            skipResendEventLR,
+            skipInjectedEvent,
             checkEscape,
             // The down was resent: its up must be resent (and the down it follows), even without a
             // last event (skipFirstUp would pass this up, and the hook drop the down not sent yet)
@@ -603,7 +591,7 @@ object EventHandler {
     private def singleDown(me: MouseEvent): LRESULT = {
         //logger.debug("singleDown")
         val cs: Checkers = List(
-            skipResendEventSingle,
+            skipInjectedEvent,
             checkSameLastEvent,
             checkExitScrollDown,
             passNotTrigger,
@@ -621,7 +609,7 @@ object EventHandler {
     private def singleUp(me: MouseEvent): LRESULT = {
         //logger.debug("singleUp")
         val cs: Checkers = List(
-            skipResendEventSingle,
+            skipInjectedEvent,
             checkEscape,
             skipFirstUp,
             checkSameLastEvent,
@@ -638,7 +626,7 @@ object EventHandler {
     private def dragDown(me: MouseEvent): LRESULT = {
         //logger.debug("dragDown")
         val cs: Checkers = List(
-            skipResendEventSingle,
+            skipInjectedEvent,
             checkSameLastEvent,
             checkExitScrollDown,
             passNotDragTrigger,
@@ -655,7 +643,7 @@ object EventHandler {
     private def dragUp(me: MouseEvent): LRESULT = {
         //logger.debug("dragUp")
         val cs: Checkers = List(
-            skipResendEventSingle,
+            skipInjectedEvent,
             checkEscape,
             skipFirstUp,
             checkSameLastEvent,
@@ -696,7 +684,7 @@ object EventHandler {
     private def noneDown(me: MouseEvent): LRESULT = {
         //logger.debug("noneDown")
         val cs: Checkers = List(
-            skipResendEventSingle,
+            skipInjectedEvent,
             endWaitByOtherButton,
             checkExitScrollDown,
             endPass
@@ -708,7 +696,7 @@ object EventHandler {
     private def noneUp(me: MouseEvent): LRESULT = {
         //logger.debug("noneUp")
         val cs: Checkers = List(
-            skipResendEventSingle,
+            skipInjectedEvent,
             checkEscape,
             checkSuppressedDown,
             endWaitByOtherButton,
