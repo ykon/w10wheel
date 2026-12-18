@@ -45,33 +45,18 @@ object EventWaiter {
     // the down, the click is done
     private def fromUp(w: Wait, up: MouseEvent): Unit = {
         val down = w.down
+        // sameButton is also true for an up and a down (in either order): both checked
+        if (!(down.isDown && up.isUp && down.sameButton(up)))
+            throw new IllegalStateException(s"Not matched: ${down.name}, ${up.name}")
 
-        def resendC(mc: MouseClick) = {
+        if (Mouse.samePoint(down, up)) {
+            val mc = Mouse.clickOf(down)
             logger.debug(s"wait Trigger (${down.name} -->> ${up.name}): resend ${mc.name}")
             Windows.resendClick(mc)
         }
-
-        def resendUD = {
+        else {
             logger.debug(s"wait Trigger (${down.name} -->> ${up.name}): resend ${down.name}, ${up.name}")
             Windows.resendDownUp(down, up)
-        }
-
-        (down, up) match {
-            case (LeftDown(_), LeftUp(_)) => {
-                if (Mouse.samePoint(down, up))
-                    resendC(LeftClick(down.info))
-                else
-                    resendUD
-            }
-            case (RightDown(_), RightUp(_)) => {
-                if (Mouse.samePoint(down, up))
-                    resendC(RightClick(down.info))
-                else
-                    resendUD
-            }
-            case x => {
-                throw new IllegalStateException("Not matched: " + x);
-            }
         }
     }
 

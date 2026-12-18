@@ -510,14 +510,9 @@ object Windows {
     // Whether an up would be dropped as an up without its down (as dropLoneUp tells, without ending
     // its press): before it is offered to the LR trigger's wait (on the hook thread)
     def isLoneUp(up: MouseEvent): Boolean = {
-        val button = up match {
-            case LeftUp(_) => 0
-            case RightUp(_) => 1
-            case MiddleUp(_) => 2
-            case X1Up(_) => 3
-            case X2Up(_) => 4
-            case _ => throw new IllegalArgumentException(s"Not an up: ${up.name}")
-        }
+        if (!up.isUp)
+            throw new IllegalArgumentException(s"Not an up: ${up.name}")
+        val button = Mouse.buttonOf(up)
         remappedDirect.get(button) < 0 && hasNoDownPassed(button, up.info)
     }
 

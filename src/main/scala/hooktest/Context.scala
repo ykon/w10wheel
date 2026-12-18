@@ -533,15 +533,6 @@ object Context {
         // thread, the LR trigger's wait included (EventWaiter).
         private val buttons = new AtomicReferenceArray[ButtonState](Array.fill(5)(ButtonState.Idle))
 
-        private def buttonIndex(me: MouseEvent): Int = me match {
-            case LeftEvent(_) => 0
-            case RightEvent(_) => 1
-            case MiddleEvent(_) => 2
-            case X1Event(_) => 3
-            case X2Event(_) => 4
-            case _ => throw new IllegalArgumentException(s"Not a button event: ${me.name}")
-        }
-
         private def isLR(me: MouseEvent): Boolean = me match {
             case LeftEvent(_) | RightEvent(_) => true
             case _ => false
@@ -553,7 +544,7 @@ object Context {
             val ok = if (isDown) me.isDown else me.isUp
             if (!ok || (lrOnly && !isLR(me)))
                 throw new IllegalArgumentException(me.name)
-            buttonIndex(me)
+            Mouse.buttonOf(me)
         }
 
         // The button is in state, which it leaves (Idle)
@@ -667,14 +658,14 @@ object Context {
         // The down of the button of an event was suppressed and its up has not come yet
         def isSuppressedDown(me: MouseEvent): Boolean = me match {
             case LeftEvent(_) | RightEvent(_) | MiddleEvent(_) | X1Event(_) | X2Event(_) =>
-                buttons.get(buttonIndex(me)) == ButtonState.Suppressed
+                buttons.get(Mouse.buttonOf(me)) == ButtonState.Suppressed
             case _ => false
         }
 
         // The state of the press of the button of an event (ButtonState)
         def resetFor(me: MouseEvent): Unit = me match {
             case LeftEvent(_) | RightEvent(_) | MiddleEvent(_) | X1Event(_) | X2Event(_) =>
-                buttons.set(buttonIndex(me), ButtonState.Idle)
+                buttons.set(Mouse.buttonOf(me), ButtonState.Idle)
             case _ => ()
         }
 

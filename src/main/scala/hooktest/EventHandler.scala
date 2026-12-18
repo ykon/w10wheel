@@ -42,7 +42,7 @@ object EventHandler {
     private var earlierDownSuppressed = false
 
     // The downs that started scroll mode of a trigger before it was changed (changeTrigger), by
-    // button (buttonIndex): changed again while pressed, there can be several. Their up is
+    // button (Mouse.buttonOf): changed again while pressed, there can be several. Their up is
     // suppressed before the handlers of the current trigger, which would handle it as their own
     // (e.g. the LR trigger's wait would resend it). Reset by the up or the next down of the button.
     private val canceledDowns = Array.fill(5)(false)
@@ -53,15 +53,6 @@ object EventHandler {
     // middle trigger's would pass it, and the hook drop the down resent after it: a lost click).
     // Reset by the up or the next down of the button.
     private val resentDowns = Array.fill(2)(false)
-
-    private def buttonIndex(me: MouseEvent): Int = me match {
-        case LeftEvent(_) => 0
-        case RightEvent(_) => 1
-        case MiddleEvent(_) => 2
-        case X1Event(_) => 3
-        case X2Event(_) => 4
-        case _ => throw new IllegalArgumentException(s"Not a button event: ${me.name}")
-    }
 
     def initState: Unit = {
         lastEvent = NonEvent(null)
@@ -498,15 +489,7 @@ object EventHandler {
 
         if (!dragged) {
             debug("resend click", me)
-
-            me match {
-                case LeftUp(info) => Windows.resendClick(LeftClick(info))
-                case RightUp(info) => Windows.resendClick(RightClick(info))
-                case MiddleUp(info) => Windows.resendClick(MiddleClick(info))
-                case X1Up(info) => Windows.resendClick(X1Click(info))
-                case X2Up(info) => Windows.resendClick(X2Click(info))
-                case _ => throw new IllegalStateException()
-            }
+            Windows.resendClick(Mouse.clickOf(me))
         }
 
         suppress
@@ -740,7 +723,7 @@ object EventHandler {
     private def procDown(proc: MouseEvent => LRESULT, d: MouseEvent): LRESULT = {
         earlierDownSuppressed = false
         if (!Windows.isInjectedEvent(d)) {
-            val i = buttonIndex(d)
+            val i = Mouse.buttonOf(d)
             canceledDowns(i) = false
             if (i < resentDowns.length) resentDowns(i) = false
 
@@ -759,7 +742,7 @@ object EventHandler {
     }
 
     private def procUpBody(proc: MouseEvent => LRESULT, u: MouseEvent): LRESULT = {
-        val i = buttonIndex(u)
+        val i = Mouse.buttonOf(u)
         val physical = !Windows.isInjectedEvent(u)
         if (physical && canceledDowns(i)) {
             canceledDowns(i) = false
@@ -918,7 +901,7 @@ object EventHandler {
             // A pending LR trigger wait would still resend its down: cancel it, the down was
             // suppressed and so is its up
             EventWaiter.cancel() match {
-                case Some(down) if down.isDown => canceledDowns(buttonIndex(down)) = true
+                case Some(down) if down.isDown => canceledDowns(Mouse.buttonOf(down)) = true
                 case _ => ()
             }
 
@@ -928,7 +911,7 @@ object EventHandler {
             }
 
             if (triggerStarted.isDown)
-                canceledDowns(buttonIndex(triggerStarted)) = true
+                canceledDowns(Mouse.buttonOf(triggerStarted)) = true
 
             // The downs suppressed by the old trigger (e.g. the LR trigger's pair) too: the new
             // handlers could take their up first (e.g. a new LR trigger wait)
