@@ -273,6 +273,47 @@ class MouseSuite extends munit.FunSuite {
         }
     }
 
+    test("the passed up of a resent down does not end the wait of the other button") {
+        // Left's down resent and passed, then Right (X1 after a trigger change) waits: Left's up
+        // passes, and the wait goes on, as in the Rust version. (The up of a down that passed as
+        // it was ends it: see "the passed up of the other button of the pair ends the LR wait".)
+        def resentLeft(): Unit = {
+            reset(DataID.LR, DataID.None)
+            assertEquals(down(Left, 10, 10, 100), Suppress)
+            timesOut()
+            val downs = sentInputs(1)
+            assertEquals(buttonsOf(downs), List((Left, true)))
+            assertEquals(receive(downs.head), Pass)
+        }
+
+        // The wait times out in its turn
+        resentLeft()
+        assertEquals(down(Right, 10, 10, 1000), Suppress)
+        assertEquals(up(Left, 10, 10, 1050), Pass)
+        assert(noneSent(50))
+        timesOut()
+        assertEquals(buttonsOf(sentInputs(1)), List((Right, true)))
+        notScrolling()
+
+        // Left pressed again within it makes the pair
+        resentLeft()
+        assertEquals(down(Right, 10, 10, 1000), Suppress)
+        assertEquals(up(Left, 10, 10, 1050), Pass)
+        assertEquals(down(Left, 10, 10, 1100), Suppress)
+        scrolling()
+        assert(noneSent(50))
+
+        // The trigger changed after the resend: Left is not of the new pair
+        resentLeft()
+        Context.ForTests.setTrigger(DataID.RX1)
+        assertEquals(down(X1, 10, 10, 1000), Suppress)
+        assertEquals(up(Left, 10, 10, 1050), Pass)
+        assert(noneSent(50))
+        timesOut()
+        assertEquals(buttonsOf(sentInputs(1)), List((X1, true)))
+        notScrolling()
+    }
+
     test("a move at the point of the waiting down does not end the wait") {
         reset(DataID.LR, DataID.None)
         down(Left, 10, 10, 100)
