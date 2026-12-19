@@ -12,8 +12,10 @@ package hooktest
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.{ AccessDeniedException, Files, Path }
+import java.nio.file.attribute.{ AclEntry, AclEntryPermission, AclEntryType, AclFileAttributeView }
 
 import com.sun.jna.platform.win32.{ Kernel32, WinBase, WinNT }
+import com.sun.jna.ptr.IntByReference
 
 import Harness._
 
@@ -32,15 +34,19 @@ class StoreSuite extends munit.FunSuite {
         Context.loadProperties
     }
 
-    // The file opened by another program that shares nothing (e.g. an editor writing it): it can
-    // be neither read nor written (nor replaced). Java opens its files sharing them all.
-    private def locked[T](path: Path)(f: => T): T = {
+    // The file opened by another program (to read it) that shares with the others what share tells
+    // (FILE_SHARE_*). Java opens its files sharing them all. f: given its handle.
+    private def held[T](path: Path, share: Int)(f: WinNT.HANDLE => T): T = {
         val k32 = Kernel32.INSTANCE
-        val h = k32.CreateFile(path.toString, WinNT.GENERIC_READ, 0, null, WinNT.OPEN_EXISTING,
-                               WinNT.FILE_ATTRIBUTE_NORMAL, null)
+        val full = path.toString
+        val h = k32.CreateFile(if (full.length < 248) full else """\\?\""" + full, WinNT.GENERIC_READ, share, null,
+                               WinNT.OPEN_EXISTING, WinNT.FILE_ATTRIBUTE_NORMAL, null)
         assert(h != WinBase.INVALID_HANDLE_VALUE, s"not opened: $path")
-        try f finally k32.CloseHandle(h)
+        try f(h) finally k32.CloseHandle(h)
     }
+
+    // Sharing nothing (e.g. an editor writing it): it can be neither read nor written (nor replaced)
+    private def locked[T](path: Path)(f: => T): T = held(path, 0)(_ => f)
 
     private def readOnly(path: Path, b: Boolean): Unit =
         Files.setAttribute(path, "dos:readonly", b)
@@ -419,6 +425,132 @@ class StoreSuite extends munit.FunSuite {
             assertEquals(status, None)
             assertBytes(exclusionsPath, utf8(one, two), format)
             assertBytes(hScrollPath, utf8(two, one), format)
+        }
+    }
+
+    // The file written (a list of one program) in a folder of its own, given to f with its folder: no
+    // other file is left there
+    private def withFile(f: Path => Unit): Unit = {
+        val dir = Files.createTempDirectory("W10Wheel.Tests-")
+        try {
+            val path = dir.resolve("a.exclusions")
+            Properties.writeExclusions(path, Array("one"))
+            f(path)
+            assertEquals(dir.toFile.list().toList, List("a.exclusions"))
+        }
+        finally {
+            Files.walk(dir).sorted(java.util.Comparator.reverseOrder[Path]).forEach(p => Files.delete(p))
+        }
+    }
+
+    // What the program that has the file open reads from it
+    private def readHeld(h: WinNT.HANDLE): String = {
+        val buf = new Array[Byte](100)
+        val n = new IntByReference
+        assert(Kernel32.INSTANCE.ReadFile(h, buf, buf.length, n, null))
+        new String(buf, 0, n.getValue, StandardCharsets.UTF_8)
+    }
+
+    private val SHARE_READ_WRITE = WinNT.FILE_SHARE_READ | WinNT.FILE_SHARE_WRITE
+    private val SHARE_ALL = SHARE_READ_WRITE | WinNT.FILE_SHARE_DELETE
+
+    private def isHidden(path: Path): Boolean = Files.getAttribute(path, "dos:hidden") == true
+
+    test("a file open in another program is replaced if it shares its deletion, else written directly") {
+        withFile { path =>
+            // Replaced: the other program still has the old file
+            held(path, SHARE_ALL) { h =>
+                Properties.writeExclusions(path, Array("two"))
+                assertEquals(readHeld(h), "one\r\n")
+            }
+            assertEquals(Files.readString(path), "two\r\n")
+
+            // Written directly: it sees the file written (shorter than it was: truncated)
+            held(path, SHARE_READ_WRITE) { h =>
+                Properties.writeExclusions(path, Array("3"))
+                assertEquals(readHeld(h), "3\r\n")
+            }
+            assertEquals(Files.readString(path), "3\r\n")
+
+            // Neither: an error, after 3 tries 10 ms apart, the file left as it was
+            for (share <- Seq(WinNT.FILE_SHARE_READ, 0)) {
+                held(path, share) { _ =>
+                    val start = System.nanoTime
+                    val e = intercept[java.io.IOException](Properties.writeExclusions(path, Array("four")))
+                    val ms = (System.nanoTime - start) / 1e6
+                    assert(ms >= 15, ms)
+                    assert(e.getMessage.contains("a.exclusions"), e.getMessage)
+                }
+                assertEquals(Files.readString(path), "3\r\n")
+            }
+        }
+    }
+
+    test("a file written keeps its attributes and its permissions, replaced or written directly") {
+        withFile { path =>
+            Files.setAttribute(path, "dos:hidden", true)
+            // A permission of its own (not of its folder): Everyone (S-1-1-0) can read it
+            val everyone = com.sun.jna.platform.win32.Advapi32Util.getAccountBySid("S-1-1-0").name
+            val view = Files.getFileAttributeView(path, classOf[AclFileAttributeView])
+            val entry = AclEntry.newBuilder.setType(AclEntryType.ALLOW)
+                .setPrincipal(path.getFileSystem.getUserPrincipalLookupService.lookupPrincipalByName(everyone))
+                .setPermissions(AclEntryPermission.READ_DATA, AclEntryPermission.READ_ATTRIBUTES).build()
+            val acl = new java.util.ArrayList(view.getAcl)
+            acl.add(0, entry)
+            view.setAcl(acl)
+            assert(view.getAcl.contains(entry))
+
+            Properties.writeExclusions(path, Array("two"))
+            assertEquals(Files.readString(path), "two\r\n")
+            assert(isHidden(path))
+            assert(view.getAcl.contains(entry), view.getAcl)
+
+            held(path, SHARE_READ_WRITE)(_ => Properties.writeExclusions(path, Array("three")))
+            assertEquals(Files.readString(path), "three\r\n")
+            assert(isHidden(path))
+            assert(view.getAcl.contains(entry), view.getAcl)
+        }
+    }
+
+    test("a file of a long path is replaced too") {
+        withFile { path =>
+            val top = path.resolveSibling("d" * 50)
+            val dir = (1 to 5).foldLeft(top)((d, i) => d.resolve(i.toString * 50))
+            Files.createDirectories(dir)
+            val long = dir.resolve("long.exclusions")
+            assert(long.toString.length > 300)
+            Properties.writeExclusions(long, Array("one"))
+            // Replaced, not written directly
+            held(long, SHARE_ALL) { h =>
+                Properties.writeExclusions(long, Array("two"))
+                assertEquals(readHeld(h), "one\r\n")
+            }
+            assertEquals(Files.readString(long), "two\r\n")
+            assertEquals(dir.toFile.list().toList, List("long.exclusions"))
+            Files.walk(top).sorted(java.util.Comparator.reverseOrder[Path]).forEach(p => Files.delete(p))
+        }
+    }
+
+    test("a symbolic link stays a link, the file it points to is written, made if there is none") {
+        withFile { path =>
+            val link = path.resolveSibling("link.exclusions")
+            // Needs the developer mode of Windows, or an administrator
+            val made =
+                try {
+                    Files.createSymbolicLink(link, path.getFileName)
+                    true
+                }
+                catch { case _: java.io.IOException => false }
+            assume(made, "no symbolic link can be made")
+            Properties.writeExclusions(link, Array("two"))
+            assert(Files.isSymbolicLink(link))
+            assertEquals(Files.readString(path), "two\r\n")
+
+            Files.delete(path)
+            Properties.writeExclusions(link, Array("three"))
+            assert(Files.isSymbolicLink(link))
+            assertEquals(Files.readString(path), "three\r\n")
+            Files.delete(link)
         }
     }
 

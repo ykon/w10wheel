@@ -6,15 +6,20 @@ package hooktest
  */
 
 import java.io._
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file._
 
 import scala.jdk.CollectionConverters._
+import scala.util.Using
 
-import com.sun.jna.{ Memory, Native }
+import com.sun.jna.{ Memory, Native, WString }
 import com.sun.jna.platform.win32.{ Kernel32, Kernel32Util, WinBase, WinError, WinNT }
 import com.sun.jna.platform.win32.WinDef.DWORD
 import com.sun.jna.ptr.IntByReference
+
+import win32ex.Kernel32Ex
 
 object Properties {
     private val logger = Logger.getLogger()
@@ -164,6 +169,18 @@ object Properties {
             None
     }
 
+    // The path given to a function of Windows called directly (CreateFileW, ReplaceFileW): W10Wheel is
+    // not long path aware (no longPathAware in a manifest), so a long full path fails there, which
+    // the file APIs of Java open (they add the prefix of an extended-length path themselves, from
+    // 248 characters). The same prefix here: \\?\ (\\?\UNC\ for a network path), on the full path
+    // normalized (Windows does not normalize an extended-length path).
+    private def win32Path(path: Path): String = {
+        val full = path.toAbsolutePath.normalize.toString
+        if (full.length < 248 || full.startsWith("""\\?\""") || full.startsWith("""\\.\""")) full
+        else if (full.startsWith("""\\""")) """\\?\UNC\""" + full.substring(2)
+        else """\\?\""" + full
+    }
+
     // The lines of a text file (the properties, the lists of programs), read and written as
     // W10Wheel.NET does (File.ReadAllLines, File.WriteAllLines): read in the encoding its BOM tells,
     // with any line break, always written in UTF-8 without a BOM, with CRLF, whatever it was before
@@ -194,21 +211,98 @@ object Properties {
         def bytesOf(lines: Seq[String]): Array[Byte] =
             lines.map(_ + NEWLINE).mkString.getBytes(StandardCharsets.UTF_8)
 
-        // Written to a file next to it, then moved over it: the file is not left half written if
-        // the write fails (e.g. the disk is full) or W10Wheel ends meanwhile. The name of the file
-        // written is unique (e.g. W10Wheel.NET may write the same properties at the same time). A
-        // link is followed (the file it points to is replaced, not the link). A read-only file is
-        // not replaced (an error). Where a file cannot be moved atomically (e.g. some network
-        // drives), it is moved over the file as it can be.
+        private val REPLACE_TRIES = 3
+        private val REPLACE_INTERVAL_MS = 10L
+
+        // Written to a file next to it, flushed to the disk, which then replaces it: a write that
+        // fails (e.g. the disk is full, W10Wheel or Windows ended meanwhile) leaves the file as it
+        // was, not half written. The name of the file written is unique (e.g. W10Wheel.NET may write
+        // the same properties at the same time). A link is followed (the file it points to is
+        // replaced, not the link). A read-only file is not replaced (an error).
+        //
+        // The replacement can fail while another program has the file open (or scans the one
+        // written): tried 3 times, 10 ms apart, not longer as the hook thread can be the one
+        // writing. Then the file is written directly, which works if that program does not share its
+        // deletion but shares its writing. The file written next to it is deleted first: the disk
+        // had room for it.
         def write(path: Path, lines: Seq[String]): Unit = {
             val target = if (Files.exists(path)) path.toRealPath() else linkTarget(path)
-            if (Files.exists(target) && !Files.isWritable(target))
+            val existed = Files.exists(target)
+            if (existed && !Files.isWritable(target))
                 throw new AccessDeniedException(target.toString, null, "The file is read-only")
 
+            val bytes = bytesOf(lines)
             val dir = Option(target.toAbsolutePath.getParent).getOrElse(Paths.get(USER_DIR))
             val tmp = Files.createTempFile(dir, target.getFileName.toString + "-", ".tmp")
-            try {
-                Files.write(tmp, bytesOf(lines))
+            val replaceError =
+                try {
+                    writeTo(tmp, bytes)
+                    tryReplace(tmp, target, REPLACE_TRIES)
+                }
+                finally {
+                    // Not over the error of the write
+                    try Files.deleteIfExists(tmp)
+                    catch { case e: IOException => () }
+                }
+
+            replaceError.foreach { e =>
+                if (!existed)
+                    throw e
+                logger.debug(s"TextFile.write: not replaced, written directly: $e")
+                try writeTo(target, bytes)
+                catch {
+                    case direct: IOException =>
+                        direct.addSuppressed(e)
+                        throw direct
+                }
+            }
+        }
+
+        // The file opened and truncated (made if there is none), not made again: its attributes stay,
+        // and a hidden one can be opened so (not by CREATE_ALWAYS). Flushed to the disk.
+        private def writeTo(path: Path, bytes: Array[Byte]): Unit =
+            Using.resource(FileChannel.open(path, StandardOpenOption.WRITE, StandardOpenOption.CREATE,
+                                            StandardOpenOption.TRUNCATE_EXISTING)) { ch =>
+                val buf = ByteBuffer.wrap(bytes)
+                while (buf.hasRemaining)
+                    ch.write(buf)
+                ch.force(true)
+            }
+
+        // The error of the last try, None if replaced
+        @scala.annotation.tailrec
+        private def tryReplace(tmp: Path, target: Path, tries: Int): Option[IOException] = {
+            val error =
+                try {
+                    replace(tmp, target)
+                    None
+                }
+                catch {
+                    case e: IOException => Some(e)
+                }
+            if (error.isEmpty || tries <= 1)
+                error
+            else {
+                Thread.sleep(REPLACE_INTERVAL_MS)
+                tryReplace(tmp, target, tries - 1)
+            }
+        }
+
+        // By ReplaceFile (as File.Replace of .NET): the file keeps its attributes (e.g. hidden) and its
+        // permissions, and can be open in another program that shares its deletion. A move over it
+        // does neither. If they cannot be merged (e.g. a file system without permissions), it is
+        // replaced all the same. Moved if there is no file (checked at each try: ReplaceFile can
+        // fail with the file gone already, ERROR_UNABLE_TO_MOVE_REPLACEMENT), atomically if it can be
+        // (e.g. not on some network drives).
+        private def replace(tmp: Path, target: Path): Unit = {
+            if (Files.exists(target)) {
+                if (!Kernel32Ex.INSTANCE.ReplaceFileW(new WString(win32Path(target)), new WString(win32Path(tmp)), null,
+                                                      Kernel32Ex.REPLACEFILE_IGNORE_MERGE_ERRORS, null, null)) {
+                    val err = Native.getLastError()
+                    throw new FileSystemException(target.toString, null, Kernel32Util.formatMessage(err).strip)
+                }
+            }
+            else {
                 try {
                     Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 }
@@ -216,11 +310,6 @@ object Properties {
                     case _: AtomicMoveNotSupportedException =>
                         Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
                 }
-            }
-            finally {
-                // Not over the error of the write
-                try Files.deleteIfExists(tmp)
-                catch { case e: IOException => () }
             }
         }
 
@@ -371,18 +460,6 @@ object Properties {
         private val FileDispositionInfo = 4
 
         private def lastError: String = Kernel32Util.formatMessage(Native.getLastError()).strip
-
-        // The path given to CreateFileW: W10Wheel is not long path aware (no longPathAware in a
-        // manifest), so a long full path fails there, which the file APIs of Java open (they add the
-        // prefix of an extended-length path themselves, from 248 characters). The same prefix here:
-        // \\?\ (\\?\UNC\ for a network path), on the full path normalized (Windows does not normalize
-        // an extended-length path).
-        private def win32Path(path: Path): String = {
-            val full = path.toAbsolutePath.normalize.toString
-            if (full.length < 248 || full.startsWith("""\\?\""") || full.startsWith("""\\.\""")) full
-            else if (full.startsWith("""\\""")) """\\?\UNC\""" + full.substring(2)
-            else """\\?\""" + full
-        }
 
         def create(path: Path, lines: Seq[String]): NewFile = {
             val handle = k32.CreateFile(win32Path(path), WinNT.GENERIC_WRITE | WinNT.DELETE, 0, null,

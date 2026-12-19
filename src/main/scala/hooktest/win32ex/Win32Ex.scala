@@ -179,8 +179,11 @@ trait User32ExTrait extends User32
                             lpdwResult: BaseTSD.ULONG_PTRByReference): LRESULT
 }
 // The apps (UWP and the packaged programs) known by their AUMID (Application User Model ID):
-// Host.appIdOfProcess, Host.appIdOfFrame, Apps. Not in jna-platform.
+// Host.appIdOfProcess, Host.appIdOfFrame, Apps. The replacement of a file: Properties. Not in
+// jna-platform.
 object Kernel32Ex {
+    val REPLACEFILE_IGNORE_MERGE_ERRORS = 0x2
+
     // APPLICATION_USER_MODEL_ID_MAX_LENGTH (with the null at the end)
     val AUMID_MAX_LENGTH = 130
 
@@ -200,6 +203,11 @@ trait Kernel32ExTrait extends com.sun.jna.win32.StdCallLibrary {
 
     // The folder of a package (its length in chars, with the null)
     def GetPackagePathByFullName(fullName: WString, length: IntByReference, path: Array[Char]): Int
+
+    // A file replaced by another one, keeping its attributes and its permissions. No backup if null;
+    // the last two are reserved (null).
+    def ReplaceFileW(replaced: WString, replacement: WString, backup: WString, flags: Int, exclude: Pointer,
+                     reserved: Pointer): Boolean
 }
 
 object Shell32Ex {
