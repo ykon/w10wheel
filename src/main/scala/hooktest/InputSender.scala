@@ -89,7 +89,9 @@ object InputSender {
     // sendLock:
     // - the downs sent alone and not released yet. Several: a press whose up was missed (e.g. the
     //   double trigger's down resent as another button) is still released by the up queued for it
-    //   later (Windows.releaseRemappedDowns), after a later press of the button.
+    //   later (Windows.releaseRemappedDowns), after a later press of the button. Those released by
+    //   their physical up (Windows.takeResentDownPassed) stay until forgotten (past MAX_PRESSES):
+    //   no up is queued for them.
     private val sentPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)
     // - the downs sent alone or dropped
     private val handledPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)

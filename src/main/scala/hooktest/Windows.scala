@@ -519,6 +519,24 @@ object Windows {
         remappedDirect.get(button) < 0 && hasNoDownPassed(button, up.info)
     }
 
+    // For the physical up of a press whose down was resent alone (on the hook thread): whether that
+    // down has reached the application as the button itself. The up passes as it is then (the
+    // target of the resent down is forgotten: it is released). Not resent (resendUp): the button
+    // pressed again before the sender has sent the up, its down passed (e.g. over an excluded
+    // window), would drop that up as of an earlier press (dropResent): down, down, up. Nor would
+    // the up come while SendInput fails. Not one sent as another button (the negation of
+    // hasNoDownPassed holds for it too).
+    def takeResentDownPassed(up: MouseEvent): Boolean = {
+        if (!up.isUp)
+            throw new IllegalArgumentException(s"Not an up: ${up.name}")
+        val button = Mouse.buttonOf(up)
+        val p = presses(button)
+        val passed = p.downPassedId == p.id && p.downPassedButton == button
+        if (passed)
+            clearResentTargetIf(button, p.id)
+        passed
+    }
+
     // dropLoneUp for an up of the double trigger's pair (on the hook thread); false for another
     // event
     def dropLoneUpOf(up: MouseEvent): Boolean =
@@ -659,7 +677,7 @@ object Windows {
             remappedDirect.get(i) >= 0 ||
             (p.id != NO_PRESS && p.downPassedId == p.id && p.downPassedButton >= 0 && p.downPassedButton != i) ||
             // The double trigger's down resent as another button only (as releaseRemappedDowns):
-            // one resent as it is (not remapped) is kept, its up resent later passes
+            // one resent as it is (not remapped) is kept, its up passes later
             (p.id != NO_PRESS && (resentTargets.get(i) match {
                 case (id, Remap.Target.Button(dst)) => id == p.id && dst != i
                 case _ => false
@@ -1180,10 +1198,10 @@ object Windows {
     // The resent downs and ups are checked by the hook (dropResent), the generation of Pause is
     // checked by the sender for the wheel events only (InputSender)
 
-    // A down resent alone: its up is resent later by resendUp. As its target while a mapping is
-    // active (nothing if Disabled), kept for its up (resentTargets). press: the press of the
-    // physical down (pressIdOf, recorded when the double trigger's wait started:
-    // EventWaiter.start).
+    // A down resent alone: its up comes later (passed, or resent by resendUp: EventHandler.
+    // endResentDown). As its target while a mapping is active (nothing if Disabled), kept for its
+    // up (resentTargets). press: the press of the physical down (pressIdOf, recorded when the
+    // double trigger's wait started: EventWaiter.start).
     def resendDown(press: Int, me: MouseEvent): Unit = {
         if (!me.isDown)
             throw new IllegalArgumentException(s"Not a down: ${me.name}")
@@ -1202,9 +1220,11 @@ object Windows {
                 Array(createButtonInput(me.info.pt, b, true, resendExtra(ResendKind.Down, src, press)))))
     }
 
-    // The up of a down resent alone (resendDown), for the physical up (suppressed) of the current
-    // press: called on the hook thread. Of the button its down was sent as. Sent only if that down
-    // was sent (InputSender), and passed only if it reached the application (dropResent).
+    // The up of a down resent alone (resendDown) that has not reached the hook yet, or was sent as
+    // another button (not one passed as the button itself: takeResentDownPassed), for the physical
+    // up (suppressed) of the current press: called on the hook thread. Of the button its down was
+    // sent as. Sent only if that down was sent (InputSender), and passed only if it reached the
+    // application (dropResent).
     def resendUp(me: MouseEvent): Unit = {
         if (!me.isUp)
             throw new IllegalArgumentException(s"Not an up: ${me.name}")

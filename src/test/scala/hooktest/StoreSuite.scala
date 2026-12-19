@@ -304,11 +304,9 @@ class StoreSuite extends munit.FunSuite {
         assert(!waitTimesOut())
         assertEquals(down(Right, 100, 100, 1050), Pass)
         assert(!isScrolling)
-        // The up resent for the resent down, the other button's up passes
-        assertEquals(up(Left, 100, 100, 1100), Suppress)
-        val ups = takeSent(1, 1000)
-        assertEquals(ups.flatMap(buttonOfInput), List((Left, false)))
-        assertEquals(receive(ups.head), Pass)
+        // The up of the resent down passes, and the other button's
+        assertEquals(up(Left, 100, 100, 1100), Pass)
+        assert(noneSent(50))
         assertEquals(up(Right, 100, 100, 1150), Pass)
     }
 

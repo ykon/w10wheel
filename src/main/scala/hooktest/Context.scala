@@ -104,9 +104,10 @@ object Context {
     }
 
     // The handlers' state reset as Pause is turned on (its scroll ended by Scroll.setPaused).
-    // A down resent by W10Wheel (double trigger) waits for W10Wheel to resend its up when the
-    // physical up comes. While paused the physical up passes instead and releases it; a resent down
-    // not sent yet is not sent (InputSender.sendDown).
+    // A down resent by W10Wheel (double trigger) that has passed the hook as the button itself is
+    // released by the physical up, which passes while paused too. One sent as another button is
+    // released now (Windows.forgetPresses), and one not sent yet is not sent (InputSender.
+    // sendDown).
     private def onPauseOn(): Unit =
         resetState(RESET_PAUSE_ON)
 
@@ -521,7 +522,8 @@ object Context {
     // - Suppressed: its down was suppressed (e.g. to leave scroll mode, or the double trigger's
     //   pair): its up is suppressed too.
     // - Resent: its down was resent alone (the double trigger's wait timed out or was ended by a
-    //   move, another button, or the other button's up): its up is resent.
+    //   move, another button, or the other button's up): its up passes, or is resent if that down
+    //   has not passed as the button itself (EventHandler.endResentDown).
     // - Passed: its down passed (in the double trigger's pressed scroll mode, or over an excluded
     //   window): its up passes.
     private enum ButtonState {

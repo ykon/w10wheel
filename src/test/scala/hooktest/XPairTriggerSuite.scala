@@ -113,15 +113,14 @@ class XPairTriggerSuite extends munit.FunSuite {
         }
     }
 
-    test("N3 a timed out wait resends its down, and the up for it, of the X button too") {
+    test("N3 a timed out wait resends its down, its up passes, of the X button too") {
         // The X button sent with its mouseData (buttonOfInput fails on a wrong one)
         for (c <- cases; b <- List(c.lr, c.x)) {
             reset(c.trigger, DataID.None)
             assertEquals(down(b, 50, 60, 100), Suppress)
             assert(waitTimesOut())
             sentAndPassed(List((b, true)))
-            assertEquals(up(b, 50, 60, 400), Suppress)
-            sentAndPassed(List((b, false)))
+            assertEquals(up(b, 50, 60, 400), Pass)
             notScrolling()
             assert(noneSent(50))
         }
@@ -138,22 +137,22 @@ class XPairTriggerSuite extends munit.FunSuite {
         }
     }
 
-    test("N5 a move ends the wait: the down resent, and the up for it") {
+    test("N5 a move ends the wait: the down resent, its up passes") {
         for (c <- cases; b <- List(c.lr, c.x)) {
             reset(c.trigger, DataID.None)
             assertEquals(down(b, 10, 10, 100), Suppress)
             assertEquals(move(12, 10, 120), Suppress)
             sentAndPassed(List((b, true)))
             assertEquals(move(14, 10, 130), Pass)
-            assertEquals(up(b, 14, 10, 200), Suppress)
-            sentAndPassed(List((b, false)))
+            assertEquals(up(b, 14, 10, 200), Pass)
+            assert(noneSent(50))
             notScrolling()
         }
     }
 
     test("N6 a button not of the pair passes and ends the wait") {
-        // The waiting down is resent at once, its up at its physical up. Which of the resent down
-        // and the other button's down the application gets first is not checked.
+        // The waiting down is resent at once, its up passes. Which of the resent down and the other
+        // button's down the application gets first is not checked.
         for (c <- cases; b <- List(c.lr, c.x); n <- List(c.other, Middle, c.otherX)) {
             reset(c.trigger, DataID.None)
             Context.ForTests.setNumber(DataID.pollTimeout, 3000)
@@ -161,8 +160,7 @@ class XPairTriggerSuite extends munit.FunSuite {
             assertEquals(down(n, 10, 10, 120), Pass)
             sentAndPassed(List((b, true)))
             assertEquals(up(n, 10, 10, 150), Pass)
-            assertEquals(up(b, 10, 10, 200), Suppress)
-            sentAndPassed(List((b, false)))
+            assertEquals(up(b, 10, 10, 200), Pass)
             assert(noneSent(50))
             notScrolling()
         }
@@ -195,14 +193,23 @@ class XPairTriggerSuite extends munit.FunSuite {
             assertEquals(up(c.x, 10, 10, 500), Suppress)
             assert(noneSent(50))
 
-            // The down resent (timed out): its up is resent
+            // The down resent (timed out), and passed: its up passes
             reset(c.trigger, DataID.None)
             assertEquals(down(c.x, 10, 10, 100), Suppress)
             assert(waitTimesOut())
             sentAndPassed(List((c.x, true)))
             Context.ForTests.setTrigger(DataID.LR)
+            assertEquals(up(c.x, 10, 10, 400), Pass)
+            assert(noneSent(50))
+
+            // The down resent, not passed yet: its up is resent after it
+            reset(c.trigger, DataID.None)
+            assertEquals(down(c.x, 10, 10, 100), Suppress)
+            assert(waitTimesOut())
+            Context.ForTests.setTrigger(DataID.LR)
             assertEquals(up(c.x, 10, 10, 400), Suppress)
-            sentAndPassed(List((c.x, false)))
+            sentAndPassed(List((c.x, true), (c.x, false)))
+            assert(noneSent(50))
 
             // The pair's scroll: ended, both ups suppressed
             reset(c.trigger, DataID.None)
@@ -328,9 +335,9 @@ class XPairTriggerSuite extends munit.FunSuite {
             sentAndPassed(List((first, true)))
             assert(waitTimesOut())
             sentAndPassed(List((second, true)))
-            assertEquals(up(first, 10, 10, 700), Suppress)
-            assertEquals(up(second, 10, 10, 720), Suppress)
-            sentAndPassed(List((first, false), (second, false)))
+            assertEquals(up(first, 10, 10, 700), Pass)
+            assertEquals(up(second, 10, 10, 720), Pass)
+            assert(noneSent(50))
         }
     }
 
@@ -354,7 +361,7 @@ class XPairTriggerSuite extends munit.FunSuite {
         }
     }
 
-    test("N16 the pair whose scroll cannot start resends both downs, and their ups") {
+    test("N16 the pair whose scroll cannot start resends both downs, their ups pass") {
         // RawInput refused: as the LR trigger, both clicks reach the application in their order
         for (c <- cases; (first, second) <- orders(c)) {
             reset(c.trigger, DataID.None)
@@ -364,9 +371,8 @@ class XPairTriggerSuite extends munit.FunSuite {
                 assertEquals(down(second, 10, 10, 120), Suppress)
                 notScrolling()
                 sentAndPassed(List((first, true), (second, true)))
-                assertEquals(up(second, 10, 10, 200), Suppress)
-                assertEquals(up(first, 10, 10, 220), Suppress)
-                sentAndPassed(List((second, false), (first, false)))
+                assertEquals(up(second, 10, 10, 200), Pass)
+                assertEquals(up(first, 10, 10, 220), Pass)
                 notScrolling()
                 assert(noneSent(50))
             }

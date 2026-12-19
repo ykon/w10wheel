@@ -35,8 +35,8 @@ object EventWaiter {
     private def fromMove(w: Wait): Unit = {
         val down = w.down
         logger.debug(s"wait Trigger (${down.name} -->> Move): resend ${down.name}")
-        // The down first, then its flag: the up of the press resends its up after it (EventHandler.
-        // checkResentDown)
+        // The down first, then its flag: the up of the press comes after it (passed, or resent if
+        // the down is still queued: EventHandler.checkResentDown)
         Windows.resendDown(w.press, down)
         ctx.LastFlags.setResent(down)
     }
@@ -86,9 +86,9 @@ object EventWaiter {
 
     // Scroll mode could not start (RawInput could not be registered, see Context.Scroll.start, or
     // W10Wheel is exiting): both downs are resent in their order, as a timeout resends the first
-    // (fromTimeout), and their ups at their physical ups (EventHandler.checkResentDown), as the
-    // other triggers pass their down and up then (EventHandler.passNotStartedScroll). Suppressed,
-    // both clicks would be lost.
+    // (fromTimeout), and their ups come at their physical ups (EventHandler.checkResentDown), as
+    // the other triggers pass their down and up then (EventHandler.passNotStartedScroll).
+    // Suppressed, both clicks would be lost.
     private def resendNotStarted(w: Wait, d2: MouseEvent): Unit = {
         logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): scroll mode not started, resend both")
         Windows.resendDown(w.press, w.down)
@@ -156,10 +156,11 @@ object EventWaiter {
         case _ => ()
     }
 
-    // Ends the wait in progress as a move does: its down is resent now, its up at its physical up
-    // (EventHandler.checkResentDown). For an event that passes as it is (me, at whose point): another
-    // button's down or up, or the up of the other button of the pair whose down passed (EventHandler.
-    // endWaitByOtherButton, checkPassedDown, offerEventWaiter). False if no wait is in progress.
+    // Ends the wait in progress as a move does: its down is resent now, its up comes at its
+    // physical up (EventHandler.checkResentDown). For an event that passes as it is (me, at whose
+    // point): another button's down or up, or the up of the other button of the pair whose down
+    // passed (EventHandler.endWaitByOtherButton, checkPassedDown, offerEventWaiter). False if no
+    // wait is in progress.
     def endByResend(me: MouseEvent): Boolean =
         offer(Move(me.info))
 
@@ -186,7 +187,7 @@ object EventWaiter {
         waiting.exists(w => Mouse.samePoint(w.down, me))
 
     // The excluded programs changed (a load: Context.selectProperties): a wait for a down at a point
-    // excluded now ends as a move ends it (its down resent, its up at its physical up), as the
+    // excluded now ends as a move ends it (its down resent, its up passes or is resent), as the
     // trigger pressed there would have passed (EventHandler.passExcludedWindowDouble). Else the other
     // button pressed there would start scroll mode over the program excluded.
     def endIfExcluded(): Unit = waiting match {
