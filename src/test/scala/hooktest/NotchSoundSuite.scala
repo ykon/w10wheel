@@ -117,6 +117,20 @@ class NotchSoundSuite extends munit.FunSuite {
         assertEquals(takeNotchesPlayed(), Nil)
     }
 
+    test("a move sends no more than 256 notches, whatever it is") {
+        reset(DataID.Middle, DataID.None)
+        Context.ForTests.setBoolean(DataID.realWheelMode, true)
+        Context.ForTests.setNumber(DataID.horizontalThreshold, 0)
+        Context.ForTests.setNumber(DataID.vWheelMove, 10)
+        Context.ForTests.setNumber(DataID.hWheelMove, 10)
+        // Half of a notch counted at the start: 5 + 3001 leaves 6, not the notches dropped
+        assertEquals(scroll(Seq((3001, 3001))), (256, 256))
+        assertEquals(scroll(Seq((3001, 3001), (3, 3))), (256, 256))
+        assertEquals(scroll(Seq((3001, 3001), (4, 4))), (257, 257))
+        for (d <- Seq(Int.MinValue, Int.MaxValue))
+            assertEquals(scroll(Seq((d, d))), (256, 256))
+    }
+
     // The Default properties loaded from the folder of the tests emptied (see StoreSuite): the
     // default values
     private def loadEmpty(): Unit = {

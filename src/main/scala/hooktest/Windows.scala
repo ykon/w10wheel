@@ -923,6 +923,14 @@ object Windows {
         case _ => false
     }
 
+    // The notches sent for a move: no more than this, the others dropped (a huge move, which no
+    // mouse gives, would queue as many inputs)
+    private val NOTCHES_MAX = 256
+
+    // The notches of a count of moves (wheelMove each), and the count left
+    private def takeNotches(count: Int, wheelMove: Int): (Int, Int) =
+        if (wheelMove > 0) (Math.min(count / wheelMove, NOTCHES_MAX), count % wheelMove) else (0, count)
+
     // On a turn, the move left from the other direction does not count: start counting again as
     // at the scroll start (quickTurn sends a notch at once, like quickFirst).
     // A move larger than wheelMove sends a notch for each wheelMove. The notch sound (an option) plays
@@ -935,12 +943,10 @@ object Windows {
 
         vwCount += Math.abs(d)
 
-        var notches = 0
-        while (vWheelMove > 0 && vwCount >= vWheelMove) {
+        val (notches, rest) = takeNotches(vwCount, vWheelMove)
+        vwCount = rest
+        for (_ <- 1 to notches)
             send
-            vwCount -= vWheelMove
-            notches += 1
-        }
 
         if (notches > 0 && NotchSound.isEnabled)
             Host.playNotches(notches)
@@ -965,11 +971,10 @@ object Windows {
 
         hwCount += Math.abs(d)
 
-        if (hWheelMove > 0 && hwCount >= hWheelMove) {
-            val notches = hwCount / hWheelMove
-            hwCount -= notches * hWheelMove
+        val (notches, rest) = takeNotches(hwCount, hWheelMove)
+        hwCount = rest
+        if (notches > 0)
             sendHWheelInputs(pt, getHWheelDelta(d), notches)
-        }
 
         hLastMove = if (d > 0) Plus else Minus
     }
@@ -1146,6 +1151,12 @@ object Windows {
         sendWheelIf(new POINT(sx, sy), dx, dy)
     }
 
+    // A move is cut to this: its double and its sum with a count fit in an Int (and Math.abs of the
+    // smallest Int is negative)
+    private val MOVE_MAX = Int.MaxValue / 4
+
+    private def cutMove(d: Int): Int = Math.clamp(d, -MOVE_MAX, MOVE_MAX)
+
     // A move of RawInput, with its time (of its message, as the time of the hook events)
     def sendWheelRaw(time: Int, x: Int, y: Int): Unit = {
         //logger.debug("sendWheelRaw: " + x + "," + y)
@@ -1159,7 +1170,7 @@ object Windows {
         // trigger is held (its move within dragThreshold, see EventHandler.dragStart).
         if (ctx.isScrollMode && !ctx.isScrollHeld && !ctx.isBeforeScrollStart(time) && (x != 0 || y != 0)) {
             val (sx, sy) = scrollStartPoint
-            val (dx, dy) = swapIf(x, y)
+            val (dx, dy) = swapIf(cutMove(x), cutMove(y))
             sendWheelIf(new POINT(sx, sy), dx, dy)
         }
     }
