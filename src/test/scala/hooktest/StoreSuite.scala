@@ -10,6 +10,7 @@ package hooktest
 // properties.rs). In a folder of the tests (Harness.USER_DIR), not the user's. The code as it is.
 
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.nio.file.{ AccessDeniedException, Files, Path }
 
 import com.sun.jna.platform.win32.{ Kernel32, WinBase, WinNT }
@@ -315,6 +316,111 @@ class StoreSuite extends munit.FunSuite {
         Files.writeString(propertiesPath, lines.mkString("\r\n") + "\r\n")
 
     private def propertiesText: String = Files.readString(propertiesPath)
+
+    private def utf8(lines: String*): Array[Byte] =
+        lines.map(_ + "\r\n").mkString.getBytes(StandardCharsets.UTF_8)
+
+    private def assertBytes(path: Path, expected: Array[Byte], clue: String): Unit = {
+        val bytes = Files.readAllBytes(path)
+        assert(bytes.sameElements(expected), s"$clue: ${new String(bytes, StandardCharsets.ISO_8859_1)}")
+    }
+
+    // A text of these lines in the encodings and with the line breaks a file can have (what it is,
+    // its bytes)
+    private def formatsOf(lines: String*): List[(String, Array[Byte])] = {
+        def bytes(newline: String, charset: String, bom: Boolean): Array[Byte] =
+            ((if (bom) 0xFEFF.toChar.toString else "") + lines.map(_ + newline).mkString).getBytes(charset)
+        List("UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE").map(cs => s"$cs BOM" -> bytes("\r\n", cs, true)) ++
+            List("UTF-16LE BOM LF" -> bytes("\n", "UTF-16LE", true), "LF" -> bytes("\n", "UTF-8", false),
+                 "CR" -> bytes("\r", "UTF-8", false), "CRLF" -> bytes("\r\n", "UTF-8", false))
+    }
+
+    test("a file of any encoding and line break is read, and written in UTF-8 without a BOM, with CRLF") {
+        loadEmpty()
+        for ((format, bytes) <- formatsOf("# \u8a2d\u5b9a", "", "unknownKey=\u5024 # \u6ce8", "pollTimeout=300 # mine", "not a property")) {
+            Files.write(propertiesPath, bytes)
+            assert(Context.ForTests.reloadProperties())
+            assertEquals(Context.getPollTimeout, 300, format)
+
+            // Not written again when nothing has changed
+            Context.storeProperties
+            assertBytes(propertiesPath, bytes, format)
+
+            // The line of the setting changed only
+            Context.ForTests.setNumber(DataID.pollTimeout, 350)
+            Context.storeProperties
+            assertEquals(status, None)
+            assertBytes(propertiesPath,
+                        utf8("# \u8a2d\u5b9a", "", "unknownKey=\u5024 # \u6ce8", "pollTimeout=350 # mine", "not a property"), format)
+        }
+
+        // An invalid byte (a comment in another encoding) is replaced, not an error
+        Files.write(propertiesPath, "# \u00e9\npollTimeout=300\n".getBytes(StandardCharsets.ISO_8859_1))
+        assert(Context.ForTests.reloadProperties())
+        Context.ForTests.setNumber(DataID.pollTimeout, 350)
+        Context.storeProperties
+        assertBytes(propertiesPath, utf8("# \ufffd", "pollTimeout=350"), "invalid")
+
+        // The first store (no file): all the settings
+        loadEmpty()
+        Context.storeProperties
+        val first = Files.readAllBytes(propertiesPath)
+        val lines = new String(first, StandardCharsets.UTF_8).split("\r\n").toSeq
+        assert(lines.contains("pollTimeout=200"))
+        assertBytes(propertiesPath, utf8(lines*), "first")
+        assert(lines.forall(l => !l.contains("\n") && !l.contains("\r")))
+    }
+
+    test("new properties are written in UTF-8 without a BOM, with CRLF, whatever the file copied") {
+        loadEmpty()
+        val path = Properties.getPath("Added")
+        val p = new Properties.SProperties
+        p.setProperty("a", "1")
+        p.setProperty("b", "\u5024")
+        def add(): Unit = {
+            Properties.NewFile.create(path, Properties.newLines(propertiesPath, p)).close()
+        }
+        for ((format, bytes) <- formatsOf("# \u8a2d\u5b9a", "unknownKey=\u5024", "a=0 # mine")) {
+            Files.write(propertiesPath, bytes)
+            add()
+            assertBytes(path, utf8("# \u8a2d\u5b9a", "unknownKey=\u5024", "a=1 # mine", "b=\u5024"), format)
+            // The file copied stays as it is
+            assertBytes(propertiesPath, bytes, format)
+            Files.delete(path)
+        }
+        // No file to copy
+        Files.delete(propertiesPath)
+        add()
+        assertBytes(path, utf8("a=1", "b=\u5024"), "none")
+    }
+
+    test("the lists of programs are read in any encoding, and written in UTF-8 without a BOM, with CRLF") {
+        val one = "C:\\\u30b2\u30fc\u30e0\\one.exe"
+        val two = "C:\\Apps\\two.exe"
+        loadEmpty()
+        // The file of Default, for its lists to be stored with
+        Context.storeProperties
+        val hScrollPath = Properties.getListPath(Properties.HSCROLL_EXT, Properties.DEFAULT_DEF)
+        for ((format, bytes) <- formatsOf(one, "")) {
+            Files.write(exclusionsPath, bytes)
+            Files.write(hScrollPath, bytes)
+            assert(Context.ForTests.reloadProperties())
+            assertEquals(Context.getExcludedPrograms, Vector(one), format)
+            assertEquals(Context.getHScrollPrograms, Vector(one), format)
+
+            // Not written again when nothing has changed
+            Context.storeProperties
+            assertBytes(exclusionsPath, bytes, format)
+            assertBytes(hScrollPath, bytes, format)
+
+            Context.ForTests.setExcludedPrograms(Seq(one, two))
+            Context.ForTests.setHScrollPrograms(Seq(two, one))
+            Context.storeProperties
+            assertEquals(status, None)
+            assertBytes(exclusionsPath, utf8(one, two), format)
+            assertBytes(hScrollPath, utf8(two, one), format)
+        }
+    }
 
     test("a custom table set is stored, and its lines read are not written again") {
         loadEmpty()

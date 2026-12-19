@@ -1021,9 +1021,9 @@ object Context {
                         // is held until the Add is done (see Properties.NewFile): made by another
                         // program since the name was checked, it is not replaced, and the Add fails
                         // as for a name that exists.
-                        val text = Properties.newText(getSelectedPropertiesPath, currentSettings)
+                        val lines = Properties.newLines(getSelectedPropertiesPath, currentSettings)
                         val newFile =
-                            try Properties.NewFile.create(Properties.getPath(name), text)
+                            try Properties.NewFile.create(Properties.getPath(name), lines)
                             catch {
                                 case _: java.nio.file.FileAlreadyExistsException =>
                                     throw new java.io.IOException(s"${convLang("Properties of this name already exist")}: $name")
@@ -1053,7 +1053,7 @@ object Context {
                         // exclusions file), as by a switch: the same settings, and the other keys of
                         // the file (e.g. the custom table) applied
                         val p = new Properties.SProperties
-                        p.loadLines(text.lines)
+                        p.loadLines(lines)
                         onHook(selectProperties(name, p, lists.map(Right(_))))
                         None
                     }

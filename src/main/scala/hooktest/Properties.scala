@@ -22,7 +22,7 @@ object Properties {
     // The properties files, read and written as W10Wheel.NET does (they are shared with it): a line
     // "key=value" (the value can have spaces, e.g. "1, 2, 3" as in AccelTable.txt, and "="; the key
     // cannot be empty nor have "=" or spaces), a comment from "#" to the end of the line (also after
-    // a value), other lines ignored. UTF-8 (a BOM is skipped). Not java.util.Properties, which read
+    // a value), other lines ignored (the encoding: TextFile). Not java.util.Properties, which read
     // "value # comment" as the value, ":" and spaces as separators, and "\" as an escape.
     final class SProperties {
         // Sorted (by ordinal): a new file is written in the order of the keys, as W10Wheel.NET does
@@ -57,7 +57,7 @@ object Properties {
         // or not readable throws another IOException. The keys already set are kept (clear first
         // to read only the file).
         def load(path: Path): Unit =
-            loadLines(TextFile.read(path).lines)
+            loadLines(TextFile.read(path))
 
         // The keys of lines, as load reads them from a file (e.g. the lines of a file just written)
         def loadLines(lines: Seq[String]): Unit = synchronized {
@@ -66,27 +66,26 @@ object Properties {
 
         // A new file with all the keys (e.g. Default written the first time)
         def store(path: Path): Unit =
-            TextFile.write(path, storedFile)
+            TextFile.write(path, storedLines)
 
-        // The file of these properties alone (all the keys, in order)
-        private[Properties] def storedFile: TextFile = {
-            val lines = synchronized { map.asScala.map { case (k, v) => s"$k=$v" }.toList }
-            TextFile(lines, System.lineSeparator, false)
+        // The lines of a file of these properties alone (all the keys, in order)
+        private[Properties] def storedLines: List[String] = synchronized {
+            map.asScala.map { case (k, v) => s"$k=$v" }.toList
         }
 
-        // Writes the values of keys to the file (path) as it is now (see updatedFile)
+        // Writes the values of keys to the file (path) as it is now (see updatedLines)
         def update(path: Path, keys: Seq[String]): Unit =
-            TextFile.write(path, updatedFile(TextFile.read(path), keys))
+            TextFile.write(path, updatedLines(TextFile.read(path), keys))
 
-        // A file (file) with the values of keys: the lines of these keys get their values (a comment
-        // after a value is kept), the other lines stay as they are (the other keys, the comments, the
-        // empty lines, their order, the line breaks), and the keys not in it are added at the end
-        private[Properties] def updatedFile(file: TextFile, keys: Seq[String]): TextFile = {
+        // The lines of a file (lines) with the values of keys: the lines of these keys get their
+        // values (a comment after a value is kept), the other lines stay as they are (the other keys,
+        // the comments, the empty lines, their order), and the keys not in it are added at the end
+        private[Properties] def updatedLines(lines: List[String], keys: Seq[String]): List[String] = {
             val toWrite = keys.toSet
             val written = scala.collection.mutable.Set.empty[String]
             val values = synchronized { keys.map(k => k -> getString(k)).toMap }
 
-            val lines = file.lines.map(l =>
+            val updated = lines.map(l =>
                 parseLine(l) match {
                     case Some((k, _)) if toWrite.contains(k) =>
                         written += k
@@ -98,7 +97,7 @@ object Properties {
                     case _ => l
                 })
             val added = keys.filterNot(written.contains).distinct.map(k => s"$k=${values(k)}")
-            file.copy(lines = lines ++ added)
+            updated ++ added
         }
 
         def getProperty(key: String): String = synchronized {
@@ -165,17 +164,14 @@ object Properties {
             None
     }
 
-    // The lines of a text file, with what is kept when it is written again: its line break (the
-    // first one in it), its BOM and the encoding it tells
-    private case class TextFile(lines: List[String], newline: String, bom: Boolean,
-                                charset: java.nio.charset.Charset = StandardCharsets.UTF_8)
-
+    // The lines of a text file (the properties, the lists of programs), read and written as
+    // W10Wheel.NET does (File.ReadAllLines, File.WriteAllLines): read in the encoding its BOM tells,
+    // with any line break, always written in UTF-8 without a BOM, with CRLF, whatever it was before
     private object TextFile {
-        // U+FEFF (not written as the character itself: invisible, it could be removed by mistake)
-        private val BOM = 0xFEFF.toChar.toString
+        private val NEWLINE = "\r\n"
 
-        // The encodings a BOM tells, as W10Wheel.NET reads them (File.ReadAllLines): the longer
-        // BOMs first (that of UTF-32LE starts with that of UTF-16LE)
+        // The encodings a BOM tells: the longer BOMs first (that of UTF-32LE starts with that of
+        // UTF-16LE)
         private val BOMS = List(
             Array(0xEF, 0xBB, 0xBF) -> StandardCharsets.UTF_8,
             Array(0xFF, 0xFE, 0x00, 0x00) -> java.nio.charset.Charset.forName("UTF-32LE"),
@@ -185,24 +181,18 @@ object Properties {
 
         // UTF-8 without a BOM: an invalid byte (e.g. a comment in another encoding) is replaced,
         // not an error
-        def read(path: Path): TextFile = {
+        def read(path: Path): List[String] = {
             val bytes = Files.readAllBytes(path)
-            val found = BOMS.find { case (b, _) => bytes.length >= b.length && b.indices.forall(i => (bytes(i) & 0xFF) == b(i)) }
-            val bom = found.isDefined
-            val (skip, charset) = found.map { case (b, cs) => (b.length, cs) }.getOrElse((0, StandardCharsets.UTF_8))
-            val text = new String(bytes, skip, bytes.length - skip, charset)
-            val newline =
-                if (text.contains("\r\n")) "\r\n"
-                else if (text.contains("\n")) "\n"
-                else if (text.contains("\r")) "\r"
-                else System.lineSeparator
+            val (skip, charset) = BOMS
+                .collectFirst { case (b, cs) if bytes.length >= b.length && b.indices.forall(i => (bytes(i) & 0xFF) == b(i)) => (b.length, cs) }
+                .getOrElse((0, StandardCharsets.UTF_8))
             // The line break at the end does not start another line
-            TextFile(text.lines.iterator.asScala.toList, newline, bom, charset)
+            new String(bytes, skip, bytes.length - skip, charset).lines.iterator.asScala.toList
         }
 
-        // The bytes of the file as written: its lines, each with its line break, in its encoding
-        def bytesOf(file: TextFile): Array[Byte] =
-            ((if (file.bom) BOM else "") + file.lines.map(_ + file.newline).mkString).getBytes(file.charset)
+        // The bytes of a file of lines as written, each with its line break
+        def bytesOf(lines: Seq[String]): Array[Byte] =
+            lines.map(_ + NEWLINE).mkString.getBytes(StandardCharsets.UTF_8)
 
         // Written to a file next to it, then moved over it: the file is not left half written if
         // the write fails (e.g. the disk is full) or W10Wheel ends meanwhile. The name of the file
@@ -210,7 +200,7 @@ object Properties {
         // link is followed (the file it points to is replaced, not the link). A read-only file is
         // not replaced (an error). Where a file cannot be moved atomically (e.g. some network
         // drives), it is moved over the file as it can be.
-        def write(path: Path, file: TextFile): Unit = {
+        def write(path: Path, lines: Seq[String]): Unit = {
             val target = if (Files.exists(path)) path.toRealPath() else linkTarget(path)
             if (Files.exists(target) && !Files.isWritable(target))
                 throw new AccessDeniedException(target.toString, null, "The file is read-only")
@@ -218,7 +208,7 @@ object Properties {
             val dir = Option(target.toAbsolutePath.getParent).getOrElse(Paths.get(USER_DIR))
             val tmp = Files.createTempFile(dir, target.getFileName.toString + "-", ".tmp")
             try {
-                Files.write(tmp, bytesOf(file))
+                Files.write(tmp, bytesOf(lines))
                 try {
                     Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 }
@@ -311,28 +301,23 @@ object Properties {
         }
     }
     
-    // The content of the file of new properties (Context.addProperties), made complete in memory
+    // The lines of the file of new properties (Context.addProperties), made complete in memory
     // before the file is created: a copy of the file of src (its comments, its other keys, e.g. the
-    // custom table, its line breaks and its encoding) with the values of all the keys of p, or p
-    // alone if src has no file (e.g. Default not stored yet). The new properties are loaded from
-    // its lines.
-    final class NewText private[Properties] (private[Properties] val file: TextFile) {
-        def lines: List[String] = file.lines
-    }
-
-    // Another error than a missing file (e.g. locked) is thrown
-    def newText(src: Path, p: SProperties): NewText = {
+    // custom table) with the values of all the keys of p, or p alone if src has no file (e.g.
+    // Default not stored yet). The new properties are loaded from them. Another error than a missing
+    // file (e.g. locked) is thrown.
+    def newLines(src: Path, p: SProperties): List[String] = {
         val read = try Some(TextFile.read(src)) catch { case _: NoSuchFileException => None }
-        new NewText(read match {
-            case Some(f) => p.updatedFile(f, p.keys)
-            case None => p.storedFile
-        })
+        read match {
+            case Some(lines) => p.updatedLines(lines, p.keys)
+            case None => p.storedLines
+        }
     }
 
     // The properties file of new properties (Context.addProperties), held open from its creation
     // until the Add is done. Created only if there is none (CREATE_NEW): a file made there by
     // another program since the name was checked is not replaced (FileAlreadyExistsException).
-    // Written whole at once with its final content (NewText), through this handle, which shares
+    // Written whole at once with its final content (newLines), through this handle, which shares
     // nothing: while it is held, no other program can open the file at all, so none can write,
     // replace, rename or delete it, and the file written, and the one deleted if the Add fails
     // (discard), is always this one. Not even reading is shared (nothing needs it: the Add loads
@@ -399,7 +384,7 @@ object Properties {
             else """\\?\""" + full
         }
 
-        def create(path: Path, text: NewText): NewFile = {
+        def create(path: Path, lines: Seq[String]): NewFile = {
             val handle = k32.CreateFile(win32Path(path), WinNT.GENERIC_WRITE | WinNT.DELETE, 0, null,
                                         WinNT.CREATE_NEW, WinNT.FILE_ATTRIBUTE_NORMAL, null)
             if (handle == null || WinBase.INVALID_HANDLE_VALUE.equals(handle)) {
@@ -412,7 +397,7 @@ object Properties {
 
             val file = new NewFile(handle)
             try {
-                val bytes = TextFile.bytesOf(text.file)
+                val bytes = TextFile.bytesOf(lines)
                 val written = new IntByReference
                 var offset = 0
                 while (offset < bytes.length) {
@@ -459,12 +444,11 @@ object Properties {
     private def isDefaultList(defaults: Array[String], entries: Array[String]): Boolean =
         entries.length == defaults.length && entries.zip(defaults).forall { case (e, d) => e.equalsIgnoreCase(d) }
 
-    // A path on each line (no comments), the spaces at the ends and the empty lines ignored (UTF-8,
-    // a BOM skipped). Not found: the defaults of the list (an empty file: none). Another error (e.g.
-    // locked) is thrown.
+    // A path on each line (no comments), the spaces at the ends and the empty lines ignored. Not
+    // found: the defaults of the list (an empty file: none). Another error (e.g. locked) is thrown.
     def readList(path: Path, defaults: Array[String]): Array[String] = {
         try {
-            TextFile.read(path).lines.map(_.strip).filter(_.nonEmpty).toArray
+            TextFile.read(path).map(_.strip).filter(_.nonEmpty).toArray
         }
         catch {
             case _: NoSuchFileException => defaults
@@ -479,7 +463,7 @@ object Properties {
         if (isDefaultList(defaults, paths) && !Files.isSymbolicLink(path))
             Files.deleteIfExists(path)
         else
-            TextFile.write(path, TextFile(paths.toList, System.lineSeparator, false))
+            TextFile.write(path, paths.toSeq)
     }
 
     def writeExclusions(path: Path, paths: Array[String]): Unit = writeList(path, Array.empty, paths)
