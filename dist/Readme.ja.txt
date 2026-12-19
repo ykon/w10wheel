@@ -455,6 +455,8 @@ URL:
                 RX2Trigger: # 同時押し
                         右から X2 か、X2 から右を押すとトリガーになります。
                         右、X2 ともに次のイベントを待つために遅延します。左クリックは遅延しません。
+                        一部のトラックボールでは、右と X2 を長押しすると減速モードに切り替わります。
+                        その場合は、すぐに離して固定として使うか (scrollLocktime)、他のトリガーを選んでください。
 
         processPriority: string (default: AboveNormal)
                 High: 高
