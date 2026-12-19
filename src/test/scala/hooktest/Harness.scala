@@ -433,6 +433,23 @@ object Harness {
     // it from the queue and passed its checks. False if it does not come within a second.
     def senderAtGateHeld(): Boolean = senderAtGate.await(1, TimeUnit.SECONDS)
 
+    // When each input is sent (SendInput called, System.nanoTime) while f runs: f waits for them
+    def timesOfSends(f: => Unit): List[Long] = {
+        val times = new ConcurrentLinkedQueue[java.lang.Long]()
+        val send = Host.sendInput
+        Host.sendInput = input => {
+            times.add(System.nanoTime)
+            send(input)
+        }
+        try {
+            f
+        }
+        finally {
+            Host.sendInput = send
+        }
+        times.toArray(Array.empty[java.lang.Long]).toList.map(_.longValue)
+    }
+
     // None sent within timeoutMs
     def noneSent(timeoutMs: Int): Boolean = takeSent(Int.MaxValue, timeoutMs).isEmpty
 

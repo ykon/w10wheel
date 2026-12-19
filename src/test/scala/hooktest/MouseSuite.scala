@@ -239,6 +239,20 @@ class MouseSuite extends munit.FunSuite {
         assert(noneSent(50))
     }
 
+    test("an up resent just after its down is sent 10 ms after it") {
+        // Released later than pollTimeout, before the timer ticks: the down and the up are queued
+        // together
+        reset(DataID.LR, DataID.None)
+        val times = timesOfSends {
+            assertEquals(down(Left, 10, 10, 100), Suppress)
+            assertEquals(up(Left, 10, 10, 305), Suppress)
+            assertEquals(buttonsOf(sentInputs(2)), List((Left, true), (Left, false)))
+        }
+        assertEquals(times.length, 2)
+        val ms = (times(1) - times(0)) / 1e6
+        assert(ms >= 10 && ms < 1000, ms)
+    }
+
     test("a waiting down resent by a move passes, and its up") {
         reset(DataID.LR, DataID.None)
         down(Left, 10, 10, 100)

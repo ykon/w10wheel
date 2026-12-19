@@ -48,6 +48,7 @@ object InputSender {
     // Interval between the inputs of one batch (the down and up of a click). If they are sent in
     // a single SendInput call, they arrive at the same moment, and tools that remap injected
     // input (e.g. X-Mouse Button Control) may miss the up, leaving the remapped button pressed.
+    // Also the least between a down sent alone and its up (waitAfterDown).
     private val BATCH_INPUT_INTERVAL_MS = 10L
 
     // While ups are unsent, they are tried again at this interval even if nothing is queued
@@ -93,6 +94,9 @@ object InputSender {
     // up is queued for them. Under sendLock.
     private val sentPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)
 
+    // When the last down was sent alone, None before the first (System.nanoTime). Under sendLock.
+    private var lastDownSent: Option[Long] = None
+
     // With the Pause generation now, to check a wheel event against when it is sent (the other
     // kinds are not checked: see Click and Down). On the hook thread, where the generation changes.
     def enqueue(kind: Kind, inputs: Array[INPUT]): Unit =
@@ -132,9 +136,29 @@ object InputSender {
         loop(0)
     }
 
+    // Until BATCH_INPUT_INTERVAL_MS after the last down sent alone: its up can be queued together
+    // with it (e.g. the double trigger's button released just after pollTimeout, before WM_TIMER:
+    // EventWaiter.expireIfDue). Counted from the last one, of any button: the down of the up to be
+    // sent is not later.
+    private def waitAfterDown(): Unit = {
+        def left = lastDownSent.fold(0L)(t =>
+            TimeUnit.MILLISECONDS.toNanos(BATCH_INPUT_INTERVAL_MS) - (System.nanoTime - t))
+
+        // Again if the sleep ended early
+        var ns = left
+        while (ns > 0) {
+            TimeUnit.NANOSECONDS.sleep(ns)
+            ns = left
+        }
+    }
+
+    // The ups of the downs sent alone are sent here only, at exit too (closeOnSender). One tried
+    // before is not waited for: no down is sent alone while an up is unsent (sendDown).
     private def retryUnsent(withRetry: Boolean): Unit = {
-        if (unsent.nonEmpty)
+        if (unsent.nonEmpty) {
+            waitAfterDown()
             unsent = sendInOrder(withRetry, unsent)
+        }
     }
 
     // Sends ups after the unsent ones (in order, with retries); the rest stays unsent
@@ -153,8 +177,10 @@ object InputSender {
         else if (Context.isPaused)
             // Paused (see Down): its up is dropped too (not sent, see Release)
             logger.debug("InputSender: dropped a down (Pause)")
-        else if (sendOne(b.inputs(0)))
+        else if (sendOne(b.inputs(0))) {
+            lastDownSent = Some(System.nanoTime)
             sentPresses(button).add(press)
+        }
         else
             logger.warn("InputSender: SendInput failed (down)")
     }

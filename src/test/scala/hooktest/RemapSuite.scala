@@ -226,6 +226,19 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(receive(x2Up.head), Pass)
     }
 
+    test("the up of a remapped button pressed and released at once is sent 10 ms after its down") {
+        reset(DataID.None, DataID.None)
+        setRemap(true, 3 -> Target.Button(1))
+        val times = timesOfSends {
+            assertEquals(down(X1, 10, 10, 100), Suppress)
+            assertEquals(up(X1, 10, 10, 101), Suppress)
+            assertEquals(sentButtons(2), List((Right, true), (Right, false)))
+        }
+        assertEquals(times.length, 2)
+        val ms = (times(1) - times(0)) / 1e6
+        assert(ms >= 10 && ms < 1000, ms)
+    }
+
     test("applying the mapping ends the presses held as remapped") {
         // 1. Turned off while X1 -> Right is held: Right is released at once, the X1 up is dropped,
         //    and the buttons pass as before remapping
