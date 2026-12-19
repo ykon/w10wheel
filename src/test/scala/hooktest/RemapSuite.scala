@@ -289,7 +289,7 @@ class RemapSuite extends munit.FunSuite {
         assert(noneSent(100))
 
         // 5. The LR trigger's resent down of a button not remapped (Left) held when another
-        //    button's mapping is applied: not reset, the up resent for the Left up passes
+        //    button's mapping is applied: not reset, the Left up passes
         reset(DataID.LR, DataID.None)
         setRemap(true, 3 -> Target.Button(1))
         assertEquals(down(Left, 10, 10, 100), Suppress)
@@ -299,10 +299,8 @@ class RemapSuite extends munit.FunSuite {
         receiveAll(lDown5)
         setRemap(true, 3 -> Target.Button(2))
         assert(noneSent(100))
-        assertEquals(up(Left, 10, 10, 400), Suppress)
-        val lUp5 = sentInputs(1)
-        assertEquals(buttonsOf(lUp5), List((Left, false)))
-        receiveAll(lUp5)
+        assertEquals(up(Left, 10, 10, 400), Pass)
+        assert(noneSent(100))
     }
 
     test("remap is inactive when not administrator, off, or for injected inputs") {
@@ -430,10 +428,9 @@ class RemapSuite extends munit.FunSuite {
         assert(pairs.contains((Left, false)), pairs)
         assert(pairs.contains((Right, true)), pairs)
         receiveAll(sent)
-        assertEquals(up(Right, 10, 10, 200), Suppress)
-        val rUp = sentInputs(1)
-        assertEquals(buttonsOf(rUp), List((Right, false)))
-        assertEquals(receive(rUp.head), Pass)
+        // Right, not remapped, was resent as itself: its up passes
+        assertEquals(up(Right, 10, 10, 200), Pass)
+        assert(noneSent(50))
     }
 
     test("Send MiddleClick is never remapped") {
@@ -888,10 +885,7 @@ class RemapSuite extends munit.FunSuite {
         val sent = sentInputs(1)
         assertEquals(buttonsOf(sent), List((Right, true)))
         receiveAll(sent)
-        assertEquals(up(Right, 20, 10, 150), Suppress)
-        val done = sentInputs(1)
-        assertEquals(buttonsOf(done), List((Right, false)))
-        receiveAll(done)
+        assertEquals(up(Right, 20, 10, 150), Pass)
         assert(noneSent(50))
     }
 

@@ -567,10 +567,17 @@ object Harness {
         (MOUSEEVENTF_RIGHTDOWN, (Right, true)), (MOUSEEVENTF_RIGHTUP, (Right, false)),
         (MOUSEEVENTF_MIDDLEDOWN, (Middle, true)), (MOUSEEVENTF_MIDDLEUP, (Middle, false)))
 
+    // The X button of an input, from mouseData as it is sent (the value itself): another value is a
+    // wrong input, not taken for X2
+    private def xOfInput(mouseData: Int): Button =
+        if (mouseData == XBUTTON1) X1
+        else if (mouseData == XBUTTON2) X2
+        else throw new IllegalStateException(s"an X button input with a wrong mouseData: $mouseData")
+
     def buttonOfInput(input: INPUT): Option[(Button, Boolean)] = {
         val mi = input.input.mi
         val flags = mi.dwFlags.intValue
-        def x = if (mi.mouseData.intValue == XBUTTON1) X1 else X2
+        def x = xOfInput(mi.mouseData.intValue)
         if ((flags & MOUSEEVENTF_XDOWN) != 0) Some((x, true))
         else if ((flags & MOUSEEVENTF_XUP) != 0) Some((x, false))
         else inputEvents.collectFirst { case (flag, e) if (flags & flag) != 0 => e }
@@ -592,7 +599,9 @@ object Harness {
     // The buttons' downs and ups the application has got since the last call, in its order
     def takeAppLog(): List[(Button, Boolean)] = {
         def ofMsg(msg: Int, mouseData: Int): Option[(Button, Boolean)] = {
-            def x = if (Mouse.isXButton1(mouseData)) X1 else X2
+            // Only for an X button message (the others have no button in mouseData): in its high
+            // word, as the hook gets it
+            def x = xOfInput(mouseData >>> 16)
             msg match {
                 case WM_LBUTTONDOWN => Some((Left, true))
                 case WM_LBUTTONUP => Some((Left, false))

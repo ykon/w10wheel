@@ -70,7 +70,7 @@ class MouseSuite extends munit.FunSuite {
         }
     }
 
-    test("the LR pair whose scroll cannot start resends both downs, and their ups") {
+    test("the LR pair whose scroll cannot start resends both downs, their ups pass") {
         // RawInput refused: both clicks reach the application in their order, as the other
         // triggers pass theirs
         reset(DataID.LR, DataID.None)
@@ -82,12 +82,10 @@ class MouseSuite extends munit.FunSuite {
             val downs = sentInputs(2)
             assertEquals(buttonsOf(downs), List((Left, true), (Right, true)))
             assertEquals(downs.map(receive), List(Pass, Pass))
-            assertEquals(up(Right, 10, 10, 200), Suppress)
-            assertEquals(up(Left, 10, 10, 220), Suppress)
-            val ups = sentInputs(2)
-            assertEquals(buttonsOf(ups), List((Right, false), (Left, false)))
-            assertEquals(ups.map(receive), List(Pass, Pass))
+            assertEquals(up(Right, 10, 10, 200), Pass)
+            assertEquals(up(Left, 10, 10, 220), Pass)
             notScrolling()
+            assert(noneSent(50))
         }
         finally {
             rawInputFails = false
@@ -152,7 +150,7 @@ class MouseSuite extends munit.FunSuite {
         notScrolling()
     }
 
-    test("the LR wait timed out resends its down, and the up for it") {
+    test("the LR wait timed out resends its down, and the up before it has passed") {
         reset(DataID.LR, DataID.None)
         assertEquals(down(Left, 50, 60, 100), Suppress)
         timesOut()
@@ -179,14 +177,14 @@ class MouseSuite extends munit.FunSuite {
         val downs = sentInputs(1)
         assertEquals(buttonsOf(downs), List((Left, true)))
         assertEquals(receive(downs.head), Pass)
-        // Right's wait times out in its turn: its down resent, both ups resent for them
+        // Right's wait times out in its turn: its down resent, both ups pass
         timesOut()
         val rDown = sentInputs(1)
         assertEquals(buttonsOf(rDown), List((Right, true)))
         assertEquals(receive(rDown.head), Pass)
-        assertEquals(up(Left, 10, 10, 700), Suppress)
-        assertEquals(up(Right, 10, 10, 720), Suppress)
-        assertEquals(buttonsOf(sentInputs(2)), List((Left, false), (Right, false)))
+        assertEquals(up(Left, 10, 10, 700), Pass)
+        assertEquals(up(Right, 10, 10, 720), Pass)
+        assert(noneSent(50))
 
         // Exactly at the timeout: still the pair (as the Rust version, later than it is not)
         reset(DataID.LR, DataID.None)
@@ -198,7 +196,7 @@ class MouseSuite extends munit.FunSuite {
 
     test("the LR wait whose timer cannot be started times out at once") {
         // No message window (or SetTimer failed): the down is resent at once, as at the timeout,
-        // so that a button held still reaches the application; its up is resent at its up
+        // so that a button held still reaches the application; its up passes
         reset(DataID.LR, DataID.None)
         setWaitTimerFails(true)
         assertEquals(down(Left, 10, 10, 100), Suppress)
@@ -209,8 +207,9 @@ class MouseSuite extends munit.FunSuite {
         // No pair: the other button is not taken for it
         assertEquals(down(Right, 10, 10, 150), Suppress)
         notScrolling()
-        assertEquals(up(Left, 10, 10, 1000), Suppress)
-        assertEquals(buttonsOf(sentInputs(2)), List((Right, true), (Left, false)))
+        assertEquals(up(Left, 10, 10, 1000), Pass)
+        assertEquals(buttonsOf(sentInputs(1)), List((Right, true)))
+        assert(noneSent(50))
     }
 
     test("the LR pair stops the timer of the wait") {
@@ -236,22 +235,82 @@ class MouseSuite extends munit.FunSuite {
         assertEquals(buttonsOf(downs), List((Left, true)))
         assertEquals(receive(downs.head), Pass)
         assertEquals(move(14, 10, 410), Pass)
-        assertEquals(up(Left, 14, 10, 500), Suppress)
-        assertEquals(buttonsOf(sentInputs(1)), List((Left, false)))
+        assertEquals(up(Left, 14, 10, 500), Pass)
+        assert(noneSent(50))
     }
 
-    test("a waiting down resent by a move passes, and the up for it") {
+    test("a waiting down resent by a move passes, and its up") {
         reset(DataID.LR, DataID.None)
         down(Left, 10, 10, 100)
         assertEquals(move(12, 10, 120), Suppress)
         val downs = sentInputs(1)
         assertEquals(buttonsOf(downs), List((Left, true)))
         assertEquals(receive(downs.head), Pass)
-        // Its up is resent for it
-        assertEquals(up(Left, 12, 10, 200), Suppress)
-        val ups = sentInputs(1)
-        assertEquals(buttonsOf(ups), List((Left, false)))
-        assertEquals(receive(ups.head), Pass)
+        // Its up passes as it is (not resent)
+        assertEquals(up(Left, 12, 10, 200), Pass)
+        assert(noneSent(50))
+        notScrolling()
+    }
+
+    test("a button whose down was resent, released and pressed again keeps its order") {
+        // The resent down has passed. Released, then pressed again over an excluded window (passed)
+        // before the sender could send anything: the application gets down, up, down and up. An up
+        // resent would come after the second down, and be dropped (down, down, up).
+        for ((trigger, b) <- List((DataID.LR, Left), (DataID.LR, Right), (DataID.LX1, X1), (DataID.RX2, X2))) {
+            reset(trigger, DataID.None)
+            exclude()
+            addExcludedPoint(100, 100)
+            assertEquals(down(b, 10, 10, 100), Suppress)
+            timesOut()
+            assertEquals(receive(sentInputs(1).head), Pass)
+            holdSender()
+            assertEquals(up(b, 10, 10, 400), Pass)
+            assertEquals(down(b, 100, 100, 450), Pass)
+            releaseSender()
+            assert(noneSent(50))
+            assertEquals(up(b, 100, 100, 500), Pass)
+            assertEquals(takeAppLog(), List((b, true), (b, false), (b, true), (b, false)))
+        }
+    }
+
+    test("the passed up of a resent down does not end the wait of the other button") {
+        // Left's down resent and passed, then Right (X1 after a trigger change) waits: Left's up
+        // passes, and the wait goes on, as in the Rust version. (The up of a down that passed as
+        // it was ends it: see "the passed up of the other button of the pair ends the LR wait".)
+        def resentLeft(): Unit = {
+            reset(DataID.LR, DataID.None)
+            assertEquals(down(Left, 10, 10, 100), Suppress)
+            timesOut()
+            val downs = sentInputs(1)
+            assertEquals(buttonsOf(downs), List((Left, true)))
+            assertEquals(receive(downs.head), Pass)
+        }
+
+        // The wait times out in its turn
+        resentLeft()
+        assertEquals(down(Right, 10, 10, 1000), Suppress)
+        assertEquals(up(Left, 10, 10, 1050), Pass)
+        assert(noneSent(50))
+        timesOut()
+        assertEquals(buttonsOf(sentInputs(1)), List((Right, true)))
+        notScrolling()
+
+        // Left pressed again within it makes the pair
+        resentLeft()
+        assertEquals(down(Right, 10, 10, 1000), Suppress)
+        assertEquals(up(Left, 10, 10, 1050), Pass)
+        assertEquals(down(Left, 10, 10, 1100), Suppress)
+        scrolling()
+        assert(noneSent(50))
+
+        // The trigger changed after the resend: Left is not of the new pair
+        resentLeft()
+        Context.ForTests.setTrigger(DataID.RX1)
+        assertEquals(down(X1, 10, 10, 1000), Suppress)
+        assertEquals(up(Left, 10, 10, 1050), Pass)
+        assert(noneSent(50))
+        timesOut()
+        assertEquals(buttonsOf(sentInputs(1)), List((X1, true)))
         notScrolling()
     }
 
@@ -599,17 +658,28 @@ class MouseSuite extends munit.FunSuite {
         assertEquals(up(Left, 0, 0, 350), Pass)
     }
 
-    test("the trigger changed after the LR wait resent its down: its up is resent") {
+    test("the trigger changed after the LR wait resent its down: the click is whole") {
+        // The resent down has passed: its up passes
         reset(DataID.LR, DataID.None)
         down(Left, 10, 10, 100)
         timesOut()
         val downs = sentInputs(1)
         assertEquals(receive(downs.head), Pass)
         Context.ForTests.setTrigger(DataID.Middle)
+        assertEquals(up(Left, 10, 10, 400), Pass)
+        assert(noneSent(50))
+
+        // It has not passed yet (the sender slow): its up is resent after it
+        reset(DataID.LR, DataID.None)
+        down(Left, 10, 10, 100)
+        holdSender()
+        timesOut()
+        Context.ForTests.setTrigger(DataID.Middle)
         assertEquals(up(Left, 10, 10, 400), Suppress)
-        val ups = sentInputs(1)
-        assertEquals(buttonsOf(ups), List((Left, false)))
-        assertEquals(receive(ups.head), Pass)
+        releaseSender()
+        val inputs = sentInputs(2)
+        assertEquals(buttonsOf(inputs), List((Left, true), (Left, false)))
+        assertEquals(inputs.map(receive), List(Pass, Pass))
     }
 
     test("the trigger changed while the LR wait is pending: the wait is canceled, the up suppressed") {
@@ -762,9 +832,9 @@ class MouseSuite extends munit.FunSuite {
         notScrolling()
     }
 
-    test("another button's down ends the LR wait: the waiting down is resent, and the up for it") {
+    test("another button's down ends the LR wait: the waiting down is resent, and its up passes") {
         // As the Rust version: the waiting down is resent at once (not after the timeout, nor after
-        // the other button's whole click), and its up is resent for it
+        // the other button's whole click), and its up passes
         for (b <- List(Middle, X1, X2)) {
             reset(DataID.LR, DataID.None)
             // Longer than the waits below: the timeout does not resend the down
@@ -775,10 +845,7 @@ class MouseSuite extends munit.FunSuite {
             assertEquals(buttonsOf(downs), List((Left, true)))
             assertEquals(receive(downs.head), Pass)
             assertEquals(up(b, 10, 10, 150), Pass)
-            assertEquals(up(Left, 10, 10, 200), Suppress)
-            val ups = sentInputs(1)
-            assertEquals(buttonsOf(ups), List((Left, false)))
-            assertEquals(receive(ups.head), Pass)
+            assertEquals(up(Left, 10, 10, 200), Pass)
             assert(noneSent(300))
             notScrolling()
         }
@@ -796,9 +863,8 @@ class MouseSuite extends munit.FunSuite {
             val inputs = sentInputs(1)
             assertEquals(buttonsOf(inputs), List((Left, true)))
             assertEquals(receive(inputs.head), Pass)
-            assertEquals(up(Left, 10, 10, 200), Suppress)
-            val ups = sentInputs(1)
-            assertEquals(buttonsOf(ups), List((Left, false)))
+            assertEquals(up(Left, 10, 10, 200), Pass)
+            assert(noneSent(50))
             notScrolling()
         }
     }
@@ -938,8 +1004,7 @@ class MouseSuite extends munit.FunSuite {
         assertEquals(buttonsOf(downs), List((Left, true)))
         assertEquals(receive(downs.head), Pass)
         assertEquals(up(Middle, 10, 10, 350), Suppress)
-        assertEquals(up(Left, 10, 10, 400), Suppress)
-        val ups = sentInputs(1)
-        assertEquals(buttonsOf(ups), List((Left, false)))
+        assertEquals(up(Left, 10, 10, 400), Pass)
+        assert(noneSent(50))
     }
 }

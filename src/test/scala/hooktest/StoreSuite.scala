@@ -255,6 +255,27 @@ class StoreSuite extends munit.FunSuite {
         assert(Context.isReinstallHooksAfterResume)
     }
 
+    test("the new double triggers are read by both names, stored by the long one") {
+        loadEmpty()
+        Context.ForTests.setTrigger(DataID.LX1)
+        Context.storeProperties
+        assert(Files.readString(propertiesPath).contains("firstTrigger=LX1Trigger\r\n"))
+        assert(Context.ForTests.reloadProperties())
+        assert(Context.isTrigger(LX1Trigger))
+
+        def load(line: String): Unit = {
+            Files.writeString(propertiesPath, line + "\r\n")
+            assert(Context.ForTests.reloadProperties())
+        }
+        for ((name, t) <- List(DataID.LX1 -> LX1Trigger, DataID.LX2 -> LX2Trigger,
+                               DataID.RX1 -> RX1Trigger, DataID.RX2 -> RX2Trigger)) {
+            load(s"firstTrigger=$name")
+            assert(Context.isTrigger(t), name)
+            load(s"firstTrigger=${name}Trigger")
+            assert(Context.isTrigger(t), name)
+        }
+    }
+
     test("the defaults are those of a start, not the settings of a test") {
         // Reset to defaults sets them back (resetSettings): kept before the tests changed any
         // setting
@@ -283,11 +304,9 @@ class StoreSuite extends munit.FunSuite {
         assert(!waitTimesOut())
         assertEquals(down(Right, 100, 100, 1050), Pass)
         assert(!isScrolling)
-        // The up resent for the resent down, the other button's up passes
-        assertEquals(up(Left, 100, 100, 1100), Suppress)
-        val ups = takeSent(1, 1000)
-        assertEquals(ups.flatMap(buttonOfInput), List((Left, false)))
-        assertEquals(receive(ups.head), Pass)
+        // The up of the resent down passes, and the other button's
+        assertEquals(up(Left, 100, 100, 1100), Pass)
+        assert(noneSent(50))
         assertEquals(up(Right, 100, 100, 1150), Pass)
     }
 

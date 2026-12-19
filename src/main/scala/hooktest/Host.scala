@@ -149,12 +149,12 @@ object Host {
         if (u32ex.SystemParametersInfoW(User32Ex.SPI_GETWHEELSCROLLCHARS, 0, n.getPointer, 0)) n.getValue else 3
     }
 
-    // The timer of the LR trigger's wait (EventWaiter): started for a time (ms) with what to call when
-    // it ticks (once), and stopped. A timer of the message window (SetTimer: WM_TIMER, see
-    // waitTimerTicked): it ticks on the hook thread, between the hook's calls, so the wait needs no
-    // thread of its own. Each start has a timer ID of its own: a tick of a timer stopped or started
-    // again is not raised. Whether it was started: not without the message window, nor if SetTimer
-    // fails (EventWaiter.start then times out at once). The tests tick it themselves.
+    // The timer of the double trigger's wait (EventWaiter): started for a time (ms) with what to
+    // call when it ticks (once), and stopped. A timer of the message window (SetTimer: WM_TIMER,
+    // see waitTimerTicked): it ticks on the hook thread, between the hook's calls, so the wait
+    // needs no thread of its own. Each start has a timer ID of its own: a tick of a timer stopped
+    // or started again is not raised. Whether it was started: not without the message window, nor
+    // if SetTimer fails (EventWaiter.start then times out at once). The tests tick it themselves.
     private var waitTick: () => Unit = () => ()
     private var waitTimerId = 0L
 

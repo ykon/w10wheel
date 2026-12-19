@@ -5,13 +5,13 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-// The wait of the LR trigger (and of the Left and Right triggers) for the second button: started by
-// the mouse hook at the trigger's down (suppressed), ended by the event that decides it (the other
-// button's down starts scroll mode, the same button's up resends a click, a move or another button
-// resends the down) or by the timeout (the down resent). All on the hook thread (HookThread): an
-// event is decided while the hook handles it, the timeout by a timer (Host.startWaitTimer, WM_TIMER)
-// or by the time of a later event (expireIfDue), whichever comes first. Nothing else changes the
-// state between the hook's calls, so it needs no lock. As W10Wheel.NET's EventWaiter.
+// The wait of the double triggers (Trigger.pair) for the second button: started by the mouse hook
+// at the trigger's down (suppressed), ended by the event that decides it (the other button's down
+// starts scroll mode, the same button's up resends a click, a move or another button resends the
+// down) or by the timeout (the down resent). All on the hook thread (HookThread): an event is
+// decided while the hook handles it, the timeout by a timer (Host.startWaitTimer, WM_TIMER) or by
+// the time of a later event (expireIfDue), whichever comes first. Nothing else changes the state
+// between the hook's calls, so it needs no lock. As W10Wheel.NET's EventWaiter.
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 
 object EventWaiter {
@@ -35,8 +35,8 @@ object EventWaiter {
     private def fromMove(w: Wait): Unit = {
         val down = w.down
         logger.debug(s"wait Trigger (${down.name} -->> Move): resend ${down.name}")
-        // The down first, then its flag: the up of the press resends its up after it (EventHandler.
-        // checkResentDown)
+        // The down first, then its flag: the up of the press comes after it (passed, or resent if
+        // the down is still queued: EventHandler.checkResentDown)
         Windows.resendDown(w.press, down)
         ctx.LastFlags.setResent(down)
     }
@@ -45,46 +45,31 @@ object EventWaiter {
     // the down, the click is done
     private def fromUp(w: Wait, up: MouseEvent): Unit = {
         val down = w.down
+        // sameButton is also true for an up and a down (in either order): both checked
+        if (!(down.isDown && up.isUp && down.sameButton(up)))
+            throw new IllegalStateException(s"Not matched: ${down.name}, ${up.name}")
 
-        def resendC(mc: MouseClick) = {
+        if (Mouse.samePoint(down, up)) {
+            val mc = Mouse.clickOf(down)
             logger.debug(s"wait Trigger (${down.name} -->> ${up.name}): resend ${mc.name}")
             Windows.resendClick(mc)
         }
-
-        def resendUD = {
+        else {
             logger.debug(s"wait Trigger (${down.name} -->> ${up.name}): resend ${down.name}, ${up.name}")
             Windows.resendDownUp(down, up)
-        }
-
-        (down, up) match {
-            case (LeftDown(_), LeftUp(_)) => {
-                if (Mouse.samePoint(down, up))
-                    resendC(LeftClick(down.info))
-                else
-                    resendUD
-            }
-            case (RightDown(_), RightUp(_)) => {
-                if (Mouse.samePoint(down, up))
-                    resendC(RightClick(down.info))
-                else
-                    resendUD
-            }
-            case x => {
-                throw new IllegalStateException("Not matched: " + x);
-            }
         }
     }
 
     // The other button's down: both downs are suppressed (their ups too, EventHandler.
-    // checkExitScrollUpLR, checkSuppressedDown), and scroll mode starts. Started in the hook, as the
-    // other triggers start it.
+    // checkExitScrollUpDouble, checkSuppressedDown), and scroll mode starts. Started in the hook, as
+    // the other triggers start it.
     private def fromDown(w: Wait, d2: MouseEvent): Unit = {
         ctx.LastFlags.setSuppressed(w.down)
         ctx.LastFlags.setSuppressed(d2)
 
-        // The keyboard trigger's scroll mode is on (see EventHandler.passPressedScrollMode): the LR
-        // trigger ends it instead of starting one, as another trigger does. Neither started if it
-        // was on when the wait started and has ended since (the keyboard trigger released in
+        // The keyboard trigger's scroll mode is on (see EventHandler.passPressedScrollMode): the
+        // double trigger ends it instead of starting one, as another trigger does. Neither started
+        // if it was on when the wait started and has ended since (the keyboard trigger released in
         // between): the trigger was pressed to end it.
         if (w.keyboardScroll || ctx.isKeyboardScrollMode) {
             logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): exit scroll mode (keyboard)")
@@ -101,9 +86,9 @@ object EventWaiter {
 
     // Scroll mode could not start (RawInput could not be registered, see Context.Scroll.start, or
     // W10Wheel is exiting): both downs are resent in their order, as a timeout resends the first
-    // (fromTimeout), and their ups at their physical ups (EventHandler.checkResentDown), as the
-    // other triggers pass their down and up then (EventHandler.passNotStartedScroll). Suppressed,
-    // both clicks would be lost.
+    // (fromTimeout), and their ups come at their physical ups (EventHandler.checkResentDown), as
+    // the other triggers pass their down and up then (EventHandler.passNotStartedScroll).
+    // Suppressed, both clicks would be lost.
     private def resendNotStarted(w: Wait, d2: MouseEvent): Unit = {
         logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): scroll mode not started, resend both")
         Windows.resendDown(w.press, w.down)
@@ -114,9 +99,9 @@ object EventWaiter {
 
     private def dispatchEvent(w: Wait, me: MouseEvent): Unit = me match {
         case Move(_) => fromMove(w)
-        case LeftUp(_) | RightUp(_) => fromUp(w, me)
-        case LeftDown(_) | RightDown(_) => fromDown(w, me)
         case Cancel(_) => logger.debug("dispatchEvent: cancel")
+        case _ if me.isUp => fromUp(w, me)
+        case _ if me.isDown => fromDown(w, me)
         case _ => throw new IllegalStateException(me.name)
     }
 
@@ -171,10 +156,11 @@ object EventWaiter {
         case _ => ()
     }
 
-    // Ends the wait in progress as a move does: its down is resent now, its up at its physical up
-    // (EventHandler.checkResentDown). For an event that passes as it is (me, at whose point): another
-    // button's down or up, or the up of the other button of the pair whose down passed (EventHandler.
-    // endWaitByOtherButton, checkPassedDown, offerEventWaiter). False if no wait is in progress.
+    // Ends the wait in progress as a move does: its down is resent now, its up comes at its
+    // physical up (EventHandler.checkResentDown). For an event that passes as it is (me, at whose
+    // point): another button's down or up, or the up of the other button of the pair whose down
+    // passed (EventHandler.endWaitByOtherButton, checkPassedDown, offerEventWaiter). False if no
+    // wait is in progress.
     def endByResend(me: MouseEvent): Boolean =
         offer(Move(me.info))
 
@@ -201,8 +187,8 @@ object EventWaiter {
         waiting.exists(w => Mouse.samePoint(w.down, me))
 
     // The excluded programs changed (a load: Context.selectProperties): a wait for a down at a point
-    // excluded now ends as a move ends it (its down resent, its up at its physical up), as the
-    // trigger pressed there would have passed (EventHandler.passExcludedWindowLR). Else the other
+    // excluded now ends as a move ends it (its down resent, its up passes or is resent), as the
+    // trigger pressed there would have passed (EventHandler.passExcludedWindowDouble). Else the other
     // button pressed there would start scroll mode over the program excluded.
     def endIfExcluded(): Unit = waiting match {
         case Some(w) if Windows.isExcludedWindowAt(w.down.info.pt) =>
@@ -211,7 +197,7 @@ object EventWaiter {
         case _ => ()
     }
 
-    // Called by the mouse hook when the physical down (RightDown or LeftDown) is received
+    // Called by the mouse hook when the physical down of a button of the pair is received
     // (suppressed). If the timer cannot be started (no message window, or SetTimer failed), the wait
     // times out at once (its down resent): it would last until the next event, and a button held
     // still would not reach the application (e.g. a long press). The pair cannot start scroll mode

@@ -43,7 +43,7 @@ class HarnessSuite extends munit.FunSuite {
         assertEquals(takeAppLog(), List((Right, true), (Right, false)))
     }
 
-    test("the LR trigger's wait resends its down at the timeout, its up at the physical up") {
+    test("the LR trigger's wait resends its down at the timeout, and its up passes") {
         reset(DataID.LR, DataID.None)
         assertEquals(down(Left, 10, 10, 100), Suppress)
         assert(waitTimesOut())
@@ -51,10 +51,9 @@ class HarnessSuite extends munit.FunSuite {
         assertEquals(downs.map(i => buttonOfInput(i).get), List((Left, true)))
         assertEquals(receive(downs.head), Pass)
 
-        assertEquals(up(Left, 10, 10, 400), Suppress)
-        val ups = takeSent(1, 1000)
-        assertEquals(ups.map(i => buttonOfInput(i).get), List((Left, false)))
-        assertEquals(receive(ups.head), Pass)
+        assertEquals(up(Left, 10, 10, 400), Pass)
+        assert(noneSent(50))
+        assertEquals(takeAppLog(), List((Left, true), (Left, false)))
         assert(!isScrolling)
     }
 

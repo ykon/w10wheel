@@ -53,8 +53,8 @@ object Context {
 
     // Incremented whenever Pause is turned on and the state is initialized. A wheel event queued
     // before is not sent (InputSender), even if Pause has been turned off again by then. (The
-    // resent downs and ups are checked by the hook: Windows.dropResent. The LR trigger's wait is
-    // canceled then: EventWaiter.) Changed on the hook thread, read by the sender too.
+    // resent downs and ups are checked by the hook: Windows.dropResent. The double trigger's wait
+    // is canceled then: EventWaiter.) Changed on the hook thread, read by the sender too.
     private val pauseGeneration = new AtomicInteger(0)
     def getPauseGeneration: Int = pauseGeneration.get
 
@@ -70,9 +70,9 @@ object Context {
             __mode = b
 
             // The mouse hook is removed while paused, so nothing the handlers wait for completes
-            // (e.g. the LR trigger wait would resend a down after its up has passed), and scroll
-            // mode could not be left: leave it, cancel the wait and reset their state, as at the
-            // exit
+            // (e.g. the double trigger's wait would resend a down after its up has passed), and
+            // scroll mode could not be left: leave it, cancel the wait and reset their state, as at
+            // the exit
             Scroll.setPaused(b)
             if (b) onPauseOn()
         }
@@ -104,9 +104,10 @@ object Context {
     }
 
     // The handlers' state reset as Pause is turned on (its scroll ended by Scroll.setPaused).
-    // A down resent by W10Wheel (LR trigger) waits for W10Wheel to resend its up when the physical
-    // up comes. While paused the physical up passes instead and releases it; a resent down not sent
-    // yet is not sent (InputSender.sendDown).
+    // A down resent by W10Wheel (double trigger) that has passed the hook as the button itself is
+    // released by the physical up, which passes while paused too. One sent as another button is
+    // released now (Windows.forgetPresses), and one not sent yet is not sent (InputSender.
+    // sendDown).
     private def onPauseOn(): Unit =
         resetState(RESET_PAUSE_ON)
 
@@ -385,7 +386,7 @@ object Context {
 
         def start(info: HookInfo) = {
             // Not while in scroll mode: the handlers end it before, another trigger's included (for
-            // the LR trigger, EventWaiter.fromDown). Without RawInput, the moves would be
+            // the double trigger, EventWaiter.fromDown). Without RawInput, the moves would be
             // suppressed with no scroll: refused.
             if (canStart && !mode && Windows.registerRawInput) {
                 stime = info.time
@@ -466,8 +467,8 @@ object Context {
     def isPressedScrollMode = Scroll.isMode && !Scroll.releasedMode
 
     // Pressed scroll mode started by a mouse trigger: the ups of mouse triggers end only this one.
-    // The keyboard trigger can start scroll mode while their downs are handled (e.g. during the LR
-    // trigger's wait); their ups are then suppressed like their downs.
+    // The keyboard trigger can start scroll mode while their downs are handled (e.g. during the
+    // double trigger's wait); their ups are then suppressed like their downs.
     def isPressedMouseScrollMode = isPressedScrollMode && !Scroll.isByKeyboard
     def isKeyboardScrollMode = Scroll.isMode && Scroll.isByKeyboard
     def isPressedKeyboardScrollMode = isPressedScrollMode && Scroll.isByKeyboard
@@ -518,42 +519,28 @@ object Context {
     // What became of the down of a button's press, for its up (whose up has not come yet): one at a
     // time, the last set kept. Reset at every physical down and up of the button
     // (EventHandler.procDown, procUp): the press is new, or over.
-    // - Suppressed: its down was suppressed (e.g. to leave scroll mode, or the LR trigger's pair):
-    //   its up is suppressed too.
-    // - Resent: its down was resent alone (the LR trigger's wait timed out or was ended by a move,
-    //   another button, or the other button's up; left and right only): its up is resent.
-    // - Passed: its down passed (in the LR trigger's pressed scroll mode, or over an excluded window;
-    //   left and right only): its up passes.
+    // - Suppressed: its down was suppressed (e.g. to leave scroll mode, or the double trigger's
+    //   pair): its up is suppressed too.
+    // - Resent: its down was resent alone (the double trigger's wait timed out or was ended by a
+    //   move, another button, or the other button's up): its up passes, or is resent if that down
+    //   has not passed as the button itself (EventHandler.endResentDown).
+    // - Passed: its down passed (in the double trigger's pressed scroll mode, or over an excluded
+    //   window): its up passes.
     private enum ButtonState {
         case Idle, Suppressed, Resent, Passed
     }
 
     object LastFlags {
         // What became of each button's down (ButtonState): left, right, middle, X1, X2. On the hook
-        // thread, the LR trigger's wait included (EventWaiter).
-        private val buttons = new AtomicReferenceArray[ButtonState](Array.fill(5)(ButtonState.Idle))
+        // thread, the double trigger's wait included (EventWaiter).
+        private val buttons = new AtomicReferenceArray[ButtonState](Array.fill(Remap.BUTTON_COUNT)(ButtonState.Idle))
 
-        private def buttonIndex(me: MouseEvent): Int = me match {
-            case LeftEvent(_) => 0
-            case RightEvent(_) => 1
-            case MiddleEvent(_) => 2
-            case X1Event(_) => 3
-            case X2Event(_) => 4
-            case _ => throw new IllegalArgumentException(s"Not a button event: ${me.name}")
-        }
-
-        private def isLR(me: MouseEvent): Boolean = me match {
-            case LeftEvent(_) | RightEvent(_) => true
-            case _ => false
-        }
-
-        // The button of a down (set) or an up (take): the left or right one only for Resent and
-        // Passed
-        private def indexOf(me: MouseEvent, isDown: Boolean, lrOnly: Boolean): Int = {
+        // The button of a down (set) or an up (take)
+        private def indexOf(me: MouseEvent, isDown: Boolean): Int = {
             val ok = if (isDown) me.isDown else me.isUp
-            if (!ok || (lrOnly && !isLR(me)))
+            if (!ok)
                 throw new IllegalArgumentException(me.name)
-            buttonIndex(me)
+            Mouse.buttonOf(me)
         }
 
         // The button is in state, which it leaves (Idle)
@@ -604,19 +591,19 @@ object Context {
 
 
         def setResent(down: MouseEvent): Unit =
-            buttons.set(indexOf(down, true, true), ButtonState.Resent)
+            buttons.set(indexOf(down, true), ButtonState.Resent)
 
         def getAndReset_ResentDown(up: MouseEvent): Boolean =
-            takeButton(indexOf(up, false, true), ButtonState.Resent)
+            takeButton(indexOf(up, false), ButtonState.Resent)
 
         def setPassed(down: MouseEvent): Unit =
-            buttons.set(indexOf(down, true, true), ButtonState.Passed)
+            buttons.set(indexOf(down, true), ButtonState.Passed)
 
         def getAndReset_PassedDown(up: MouseEvent): Boolean =
-            takeButton(indexOf(up, false, true), ButtonState.Passed)
+            takeButton(indexOf(up, false), ButtonState.Passed)
 
         def setSuppressed(down: MouseEvent): Unit =
-            buttons.set(indexOf(down, true, false), ButtonState.Suppressed)
+            buttons.set(indexOf(down, true), ButtonState.Suppressed)
 
         def setSuppressed(down: KeyboardEvent): Unit = down match {
             case KeyDown(_) => setKey(down.vkCode, KeyState.Suppressed)
@@ -650,14 +637,15 @@ object Context {
 
         // The downs suppressed whose up has not come yet (left, right, middle, X1, X2); resets them
         def takeSuppressedDowns: Array[Boolean] =
-            Array.tabulate(5)(i => takeButton(i, ButtonState.Suppressed))
+            Array.tabulate(buttons.length)(i => takeButton(i, ButtonState.Suppressed))
 
-        // The downs resent alone whose up has not come yet (left, right); resets them
+        // The downs resent alone whose up has not come yet (left, right, middle, X1, X2); resets
+        // them
         def takeResentDowns: Array[Boolean] =
-            Array.tabulate(2)(i => takeButton(i, ButtonState.Resent))
+            Array.tabulate(buttons.length)(i => takeButton(i, ButtonState.Resent))
 
         def getAndReset_SuppressedDown(up: MouseEvent): Boolean =
-            takeButton(indexOf(up, false, false), ButtonState.Suppressed)
+            takeButton(indexOf(up, false), ButtonState.Suppressed)
 
         def getAndReset_SuppressedDown(up: KeyboardEvent): Boolean = up match {
             case KeyUp(_) => takeKey(up.vkCode, KeyState.Suppressed)
@@ -667,14 +655,14 @@ object Context {
         // The down of the button of an event was suppressed and its up has not come yet
         def isSuppressedDown(me: MouseEvent): Boolean = me match {
             case LeftEvent(_) | RightEvent(_) | MiddleEvent(_) | X1Event(_) | X2Event(_) =>
-                buttons.get(buttonIndex(me)) == ButtonState.Suppressed
+                buttons.get(Mouse.buttonOf(me)) == ButtonState.Suppressed
             case _ => false
         }
 
         // The state of the press of the button of an event (ButtonState)
         def resetFor(me: MouseEvent): Unit = me match {
             case LeftEvent(_) | RightEvent(_) | MiddleEvent(_) | X1Event(_) | X2Event(_) =>
-                buttons.set(buttonIndex(me), ButtonState.Idle)
+                buttons.set(Mouse.buttonOf(me), ButtonState.Idle)
             case _ => ()
         }
 
@@ -687,7 +675,21 @@ object Context {
     }
 
     def isTrigger(e: Trigger) = firstTrigger == e
-    def isLRTrigger = isTrigger(LRTrigger)
+
+    // The two buttons of the double trigger (Mouse.buttonOf), None for another trigger
+    def getPair: Option[(Int, Int)] = firstTrigger.pair
+
+    // An event of a button of the double trigger's pair
+    def isPairButton(me: MouseEvent): Boolean = getPair match {
+        case Some((a, b)) =>
+            val i = Mouse.buttonOf(me)
+            i == a || i == b
+        case None => false
+    }
+
+    // A down of the button starts the double trigger's wait (Trigger.startsWait)
+    def isWaitStartEvent(me: MouseEvent): Boolean =
+        firstTrigger.startsWait(Mouse.buttonOf(me))
 
     def isTriggerEvent(e: MouseEvent): Boolean = isTrigger(Mouse.getTrigger(e))
 
@@ -857,9 +859,9 @@ object Context {
     // for a timeout): buttons may have been released, and pressed again, with no hook to see it, and
     // a scroll mode they started would not end (the moves suppressed). The mouse triggers' records
     // are reset (also those of the hook: Windows.forgetPresses) and that scroll mode is ended, or a
-    // pending LR trigger start canceled. A keyboard scroll goes on, and the keys' records are kept
-    // (the keyboard hook was not lost). A hook replaced while the old one was still installed missed
-    // nothing: this is not called then.
+    // pending double trigger's start canceled. A keyboard scroll goes on, and the keys' records are
+    // kept (the keyboard hook was not lost). A hook replaced while the old one was still installed
+    // missed nothing: this is not called then.
     private def mouseHookLost(): Unit = {
         logger.debug("mouseHookLost")
         // As initState: a wait timing out meanwhile does not resend its down, nor start scroll mode
@@ -1487,7 +1489,9 @@ object Context {
         DataID.Right -> s"${DataID.Right} (Right -->> Left)",
         DataID.Middle -> DataID.Middle, DataID.X1 -> DataID.X1, DataID.X2 -> DataID.X2,
         DataID.LeftDrag -> DataID.LeftDrag, DataID.RightDrag -> DataID.RightDrag,
-        DataID.MiddleDrag -> DataID.MiddleDrag, DataID.X1Drag -> DataID.X1Drag, DataID.X2Drag -> DataID.X2Drag)
+        DataID.MiddleDrag -> DataID.MiddleDrag, DataID.X1Drag -> DataID.X1Drag, DataID.X2Drag -> DataID.X2Drag,
+        DataID.LX1 -> s"${DataID.LX1} (Left <<-->> X1)", DataID.LX2 -> s"${DataID.LX2} (Left <<-->> X2)",
+        DataID.RX1 -> s"${DataID.RX1} (Right <<-->> X1)", DataID.RX2 -> s"${DataID.RX2} (Right <<-->> X2)")
 
     // The mouse trigger shown in the settings dialog: the last one while it is None
     private def getShownMouseTrigger: Trigger =
@@ -1687,9 +1691,9 @@ object Context {
                                  tip = Some("The key that starts scroll mode\nThe keys sent by other software (autofill, macros, key remapping tools) are not triggers"),
                                  key = Some(s"${DataID.keyboardHook}, ${DataID.targetVKCode}"))
         trigger.addGap()
-        // The wait for the second button: the LR, Left and Right triggers only (EventWaiter)
+        // The wait for the second button: the double triggers only (EventWaiter)
         addTime(trigger, DataID.pollTimeout, 50, 500, () => isDoubleTrigger,
-                "How long the LR, Left and Right triggers wait for the other button")
+                "How long the two-button triggers wait for the other button")
         // The lock by a quick release: not for the drag triggers (EventHandler.dragUp), but for the
         // keyboard trigger (KEventHandler.checkExitScrollUp)
         addTime(trigger, DataID.scrollLocktime, 150, 500,
@@ -2552,7 +2556,7 @@ object Context {
         }
         storedSettings = currentSettings
         programListFiles.zip(lists).foreach { case (f, read) => applyList(f, name, read) }
-        // An LR trigger wait in progress for a down over a program excluded now ends (its down
+        // A double trigger's wait in progress for a down over a program excluded now ends (its down
         // resent), as scroll mode has ended (applyProperties): the other button pressed there would
         // start scroll mode over it
         EventWaiter.endIfExcluded()
@@ -2769,14 +2773,14 @@ object Context {
 
     // What a reset ends of the triggers' state (resetState): each event ends what it may have left
     // behind, the table below (RESET_...)
-    // The scroll it ends: none, a mouse trigger's (or a pending LR trigger start), the keyboard
-    // trigger's, or any
+    // The scroll it ends: none, a mouse trigger's (or a pending double trigger's start), the
+    // keyboard trigger's, or any
     private enum ScrollReset {
         case Keep, Mouse, Keyboard, Any
     }
 
     // What it does with the buttons' records: keeps them; resets those of the mouse handlers (the
-    // LR trigger's wait canceled, LastFlags' buttons); or also forgets the presses of the hook
+    // double trigger's wait canceled, LastFlags' buttons); or also forgets the presses of the hook
     // (Windows.forgetPresses: their ups may have been missed)
     private enum ButtonsReset {
         case Keep, Reset, Forget
@@ -2813,7 +2817,7 @@ object Context {
             // resent before and sent after its physical up is dropped by the hook (Windows.
             // dropResent). As Pause does (again for it: as it is).
             newPauseGeneration()
-            // The LR trigger's wait canceled (its down not resent) before the buttons are reset
+            // The double trigger's wait canceled (its down not resent) before the buttons are reset
             EventWaiter.cancel()
             EventHandler.initState
         }
@@ -2856,6 +2860,8 @@ object Context {
     // does, without the dialogs and the files of a load
     private[hooktest] object ForTests {
         def setTrigger(name: String): Unit = Context.setTrigger(name)
+        // The mouse triggers of the settings dialog (value, text shown), in their order
+        def triggerItems: Seq[(String, String)] = Context.triggerItems
         def setTargetVKCode(name: String): Unit = Context.setTargetVKCode(name)
         def setNumber(name: String, n: Int): Unit = setNumberOfName(name, n)
         def setBoolean(name: String, b: Boolean): Unit = setBooleanOfName(name, b)
@@ -2880,7 +2886,7 @@ object Context {
         // Pause switched without the tray and the hooks
         def setPaused(b: Boolean): Unit = Pause.setModeCore(b)
         // The triggers' state reset as initState resets it, the buttons held as remapped kept (not
-        // released: Windows.resetRemapState), as W10Wheel.NET's initState
+        // released: Windows.resetRemapState)
         def resetTriggers(): Unit = resetState(RESET_INIT_STATE)
         // The remap settings dialog of the menu, not shown (on the Swing thread)
         def remapDialog: RemapDialog = getRemapDialog

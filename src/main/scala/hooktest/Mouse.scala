@@ -22,18 +22,6 @@ sealed trait MouseEvent {
         case _ => false
     }
 
-    def isSingle = this match {
-        case MiddleDown(_) | MiddleUp(_) => true
-        case X1Down(_) | X1Up(_) => true
-        case X2Down(_) | X2Up(_) => true
-        case _ => false
-    }
-
-    def isLR = this match {
-        case LeftDown(_) | LeftUp(_) | RightDown(_) | RightUp(_) => true
-        case _ => false
-    }
-
     def sameEvent(me2: MouseEvent) = {
         (this, me2) match {
             case (LeftDown(_), LeftDown(_)) | (LeftUp(_), LeftUp(_)) => true
@@ -121,7 +109,8 @@ case class X1Click (info: HookInfo) extends MouseClick
 case class X2Click (info: HookInfo) extends MouseClick
 
 enum Trigger {
-    case LRTrigger, LeftTrigger, RightTrigger, MiddleTrigger, X1Trigger, X2Trigger
+    case LRTrigger, LeftTrigger, RightTrigger, LX1Trigger, LX2Trigger, RX1Trigger, RX2Trigger
+    case MiddleTrigger, X1Trigger, X2Trigger
     case LeftDragTrigger, RightDragTrigger, MiddleDragTrigger, X1DragTrigger, X2DragTrigger
     case NoneTrigger
 
@@ -132,9 +121,25 @@ enum Trigger {
         case _ => false
     }
 
-    def isDouble = this match {
-        case LRTrigger | LeftTrigger | RightTrigger => true
-        case _ => false
+    // The two buttons of a double trigger (Mouse.buttonOf): those its wait takes
+    def pair: Option[(Int, Int)] = this match {
+        case LRTrigger | LeftTrigger | RightTrigger => Some((0, 1))
+        case LX1Trigger => Some((0, 3))
+        case LX2Trigger => Some((0, 4))
+        case RX1Trigger => Some((1, 3))
+        case RX2Trigger => Some((1, 4))
+        case _ => None
+    }
+
+    def isDouble = pair.isDefined
+
+    // Whether a down of the button starts the wait of the double trigger: either of its pair, but
+    // only the left button for the Left trigger and the right one for the Right trigger
+    def startsWait(button: Int): Boolean = (this, pair) match {
+        case (LeftTrigger, _) => button == 0
+        case (RightTrigger, _) => button == 1
+        case (_, Some((a, b))) => button == a || button == b
+        case (_, None) => false
     }
 
     def isDrag = this match {
@@ -144,15 +149,34 @@ enum Trigger {
 
     def isNone = (this == NoneTrigger)
 }
-export Trigger.{ LRTrigger, LeftTrigger, RightTrigger, MiddleTrigger, X1Trigger, X2Trigger, LeftDragTrigger,
-                 RightDragTrigger, MiddleDragTrigger, X1DragTrigger, X2DragTrigger, NoneTrigger }
+export Trigger.{ LRTrigger, LeftTrigger, RightTrigger, LX1Trigger, LX2Trigger, RX1Trigger, RX2Trigger,
+                 MiddleTrigger, X1Trigger, X2Trigger, LeftDragTrigger, RightDragTrigger, MiddleDragTrigger,
+                 X1DragTrigger, X2DragTrigger, NoneTrigger }
 
 object Mouse {
     def isXButton1(mouseData: Int) =
         (mouseData >>> 16) == XBUTTON1
 
-    def isXButton2(mouseData: Int) =
-        !isXButton1(mouseData)
+    // The button of an event (0: left, 1: right, 2: middle, 3: X1, 4: X2), as the records by button
+    // are indexed (Windows, Context.LastFlags, EventHandler)
+    def buttonOf(me: MouseEvent): Int = me match {
+        case LeftEvent(_) => 0
+        case RightEvent(_) => 1
+        case MiddleEvent(_) => 2
+        case X1Event(_) => 3
+        case X2Event(_) => 4
+        case _ => throw new IllegalArgumentException(s"Not a button event: ${me.name}")
+    }
+
+    // The click of the button of an event, at its point
+    def clickOf(me: MouseEvent): MouseClick = me match {
+        case LeftEvent(info) => LeftClick(info)
+        case RightEvent(info) => RightClick(info)
+        case MiddleEvent(info) => MiddleClick(info)
+        case X1Event(info) => X1Click(info)
+        case X2Event(info) => X2Click(info)
+        case _ => throw new IllegalArgumentException(s"Not a button event: ${me.name}")
+    }
 
     def getTrigger(me: MouseEvent): Trigger = me match {
         case LeftEvent(_) => LeftTrigger
@@ -163,20 +187,11 @@ object Mouse {
         case _ => throw new IllegalArgumentException(s"Not a button event: ${me.name}")
     }
 
-    def getTrigger(s: String): Trigger = s match {
-        case DataID.LR | "LRTrigger" => LRTrigger
-        case DataID.Left | "LeftTrigger" => LeftTrigger
-        case DataID.Right | "RightTrigger" => RightTrigger
-        case DataID.Middle | "MiddleTrigger" => MiddleTrigger
-        case DataID.X1 | "X1Trigger" => X1Trigger
-        case DataID.X2 | "X2Trigger" => X2Trigger
-        case DataID.LeftDrag | "LeftDragTrigger" => LeftDragTrigger
-        case DataID.RightDrag | "RightDragTrigger" => RightDragTrigger
-        case DataID.MiddleDrag | "MiddleDragTrigger" => MiddleDragTrigger
-        case DataID.X1Drag | "X1DragTrigger" => X1DragTrigger
-        case DataID.X2Drag | "X2DragTrigger" => X2DragTrigger
-        case DataID.None | "NoneTrigger" => NoneTrigger
-    }
+    // A trigger by its stored name (its case: LRTrigger) or its short name (DataID: LR, the stored
+    // name without "Trigger"), as the properties have it
+    def getTrigger(s: String): Trigger =
+        Trigger.values.find(t => t.name == s || t.name == s + "Trigger")
+            .getOrElse(throw new IllegalArgumentException(s"Not a trigger: $s"))
 
     def samePoint(me1: MouseEvent, me2: MouseEvent) =
         (me1.info.pt.x == me2.info.pt.x) && (me1.info.pt.y == me2.info.pt.y)
