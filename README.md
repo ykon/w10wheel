@@ -54,6 +54,10 @@ The default trigger is RightDragTrigger: hold the right button and move to scrol
 * MiddleDragTrigger: Press Middle and Drag. (lock-free)
 * X1DragTrigger: Press X1 and Drag. (lock-free)
 * X2DragTrigger: Press X2 and Drag. (lock-free)
+* LX1Trigger: Press Left to X1, or vice versa. (simultaneously)
+* LX2Trigger: Press Left to X2, or vice versa. (simultaneously)
+* RX1Trigger: Press Right to X1, or vice versa. (simultaneously)
+* RX2Trigger: Press Right to X2, or vice versa. (simultaneously)
 
 While scrolling with a trigger held, pressing another trigger (a mouse trigger or the keyboard trigger) ends scroll mode.  
 Keys sent by other software (e.g. the auto-type of a password manager, or macros) are not taken for the keyboard trigger.
