@@ -457,6 +457,10 @@ object Context {
     def closeScrollMode = Scroll.close
     def isScrollMode = Scroll.isMode
     def getScrollStartPoint = Scroll.getStartPoint
+    def getScrollStartTime = Scroll.getStartTime
+    // Whether a time (of an event) is before the start of the scroll: by the sign of the difference,
+    // as the time wraps around
+    def isBeforeScrollStart(time: Int): Boolean = time - Scroll.getStartTime < 0
     def checkExitScroll(time: Int) = Scroll.checkExit(time)
     def isReverseScroll = Scroll.reverse
     def isHorizontalScroll = Scroll.horizontal

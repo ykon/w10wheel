@@ -574,6 +574,9 @@ object Harness {
     def down(b: Button, x: Int, y: Int, time: Int): Decision = mouse(downMsg(b), mouseInfo(x, y, xData(b), 0, time, 0))
     def up(b: Button, x: Int, y: Int, time: Int): Decision = mouse(upMsg(b), mouseInfo(x, y, xData(b), 0, time, 0))
     def move(x: Int, y: Int, time: Int): Decision = mouse(WM_MOUSEMOVE, mouseInfo(x, y, 0, 0, time, 0))
+    // A move of RawInput in scroll mode (relative), at its start (or at a time)
+    def rawMove(dx: Int, dy: Int): Unit = rawMoveAt(Context.getScrollStartTime, dx, dy)
+    def rawMoveAt(time: Int, dx: Int, dy: Int): Unit = Windows.sendWheelRaw(time, dx, dy)
     // A move of other software (injected)
     def moveInjected(x: Int, y: Int, time: Int): Decision = mouse(WM_MOUSEMOVE, mouseInfo(x, y, 0, 1, time, 0))
 

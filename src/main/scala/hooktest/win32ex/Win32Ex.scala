@@ -144,6 +144,10 @@ trait User32ExTrait extends User32
     def RegisterRawInputDevices(pRawInputDevices: Array[RAWINPUTDEVICE], uiNumDevices: Int, cbSize: Int): Boolean
     def GetRawInputData(hRawInput: Pointer, uiCommand: Int, pData: Pointer, pcbSize: ByReference, cbSizeHeader: Int): Int
 
+    // The time of the last message got by GetMessage on this thread (as GetTickCount, the time of the
+    // hook events). Not in User32 of jna-platform.
+    def GetMessageTime(): Int
+
     // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registersuspendresumenotification
     // (HPOWERNOTIFY: null if it failed). Not in User32 of jna-platform.
     def RegisterSuspendResumeNotification(hRecipient: HWND, flags: Int): Pointer

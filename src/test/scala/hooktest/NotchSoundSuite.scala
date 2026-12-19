@@ -32,7 +32,7 @@ class NotchSoundSuite extends munit.FunSuite {
     private def scroll(moves: Seq[(Int, Int)]): (Int, Int) = {
         down(Middle, 100, 100, 100)
         assert(isScrolling)
-        moves.foreach((dx, dy) => Windows.sendWheelRaw(dx, dy))
+        moves.foreach((dx, dy) => rawMove(dx, dy))
         up(Middle, 100, 100, 1000)
         assert(!isScrolling)
         val sent = takeSent(Int.MaxValue, 200)

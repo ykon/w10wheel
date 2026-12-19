@@ -26,7 +26,7 @@ class HScrollSuite extends munit.FunSuite {
     private def scroll(x: Int, y: Int, moves: Seq[Int]): Unit = {
         down(Middle, x, y, 100)
         assert(isScrolling)
-        moves.foreach(dx => Windows.sendWheelRaw(dx, 0))
+        moves.foreach(dx => rawMove(dx, 0))
         up(Middle, x, y, 1000)
         assert(!isScrolling)
     }
@@ -212,10 +212,10 @@ class HScrollSuite extends munit.FunSuite {
         // The scroll bar gone: the same
         postsLeft = Int.MaxValue
         down(Middle, 100, 100, 100)
-        Windows.sendWheelRaw(400, 0)
+        rawMove(400, 0)
         assert(takePosted().nonEmpty)
         destroyWindow(LIST_HBAR)
-        Windows.sendWheelRaw(400, 0)
+        rawMove(400, 0)
         up(Middle, 100, 100, 1000)
         assertEquals(takePosted(), Nil)
         val gone = hWheels(takeSent(40, 500))
@@ -366,12 +366,12 @@ class HScrollSuite extends munit.FunSuite {
         val d = deltaOfMove(100, 100, 100)
         setPrograms(HSCROLL_PROGRAM)
         down(Middle, 100, 100, 100)
-        Windows.sendWheelRaw(100, 0)
+        rawMove(100, 0)
         assert(takePosted().nonEmpty)
         // Its parent still there (posting to it succeeds), e.g. the bar made again
         destroyWindow(LIST_HBAR)
-        Windows.sendWheelRaw(100, 0)
-        Windows.sendWheelRaw(100, 0)
+        rawMove(100, 0)
+        rawMove(100, 0)
         up(Middle, 100, 100, 1000)
         assertEquals(takePosted(), Nil)
         assertEquals(hWheels(takeSent(2, 500)), List(d, d))

@@ -59,7 +59,7 @@ object Windows {
 
                     if (isMouseMoveRelative(ri)) {
                         val rm = ri.mouse
-                        sendWheelRaw(rm.lLastX, rm.lLastY)
+                        sendWheelRaw(u32ex.GetMessageTime(), rm.lLastX, rm.lLastY)
                         return true
                     }
                 }
@@ -1146,15 +1146,18 @@ object Windows {
         sendWheelIf(new POINT(sx, sy), dx, dy)
     }
 
-    def sendWheelRaw(x: Int, y: Int): Unit = {
+    // A move of RawInput, with its time (of its message, as the time of the hook events)
+    def sendWheelRaw(time: Int, x: Int, y: Int): Unit = {
         //logger.debug("sendWheelRaw: " + x + "," + y)
 
         // x and y are relative moves (they were compared with the start point, so e.g. a vertical
         // move was dropped when the scroll started at the left edge). WM_INPUT already queued is
-        // still handled after scroll mode has ended (RawInput unregistered). The start point is read
-        // after checking scroll mode (see above). Dropped while the scroll of a drag trigger is
-        // held (its move within dragThreshold, see EventHandler.dragStart).
-        if (ctx.isScrollMode && !ctx.isScrollHeld && (x != 0 || y != 0)) {
+        // still handled after scroll mode has ended (RawInput unregistered), also after another has
+        // started (the hooks are called before the queued messages): a move before its start is
+        // dropped, it would be taken for a drag and the click of a drag trigger lost. The start
+        // point is read after checking scroll mode (see above). Dropped while the scroll of a drag
+        // trigger is held (its move within dragThreshold, see EventHandler.dragStart).
+        if (ctx.isScrollMode && !ctx.isScrollHeld && !ctx.isBeforeScrollStart(time) && (x != 0 || y != 0)) {
             val (sx, sy) = scrollStartPoint
             val (dx, dy) = swapIf(x, y)
             sendWheelIf(new POINT(sx, sy), dx, dy)
