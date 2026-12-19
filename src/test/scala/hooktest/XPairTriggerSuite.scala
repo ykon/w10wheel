@@ -354,6 +354,32 @@ class XPairTriggerSuite extends munit.FunSuite {
         }
     }
 
+    test("N16 the pair whose scroll cannot start resends both downs, and their ups") {
+        // RawInput refused: as the LR trigger, both clicks reach the application in their order
+        for (c <- cases; (first, second) <- orders(c)) {
+            reset(c.trigger, DataID.None)
+            rawInputFails = true
+            try {
+                assertEquals(down(first, 10, 10, 100), Suppress)
+                assertEquals(down(second, 10, 10, 120), Suppress)
+                notScrolling()
+                sentAndPassed(List((first, true), (second, true)))
+                assertEquals(up(second, 10, 10, 200), Suppress)
+                assertEquals(up(first, 10, 10, 220), Suppress)
+                sentAndPassed(List((second, false), (first, false)))
+                notScrolling()
+                assert(noneSent(50))
+            }
+            finally {
+                rawInputFails = false
+            }
+            // RawInput registered again: the pair starts the scroll
+            assertEquals(down(first, 10, 10, 300), Suppress)
+            assertEquals(down(second, 10, 10, 320), Suppress)
+            scrolling()
+        }
+    }
+
     test("R-1 the X button remapped: its resent down and up are of the target") {
         for (c <- cases) {
             reset(c.trigger, DataID.None)
