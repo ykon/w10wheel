@@ -2884,7 +2884,7 @@ object Context {
         // Pause switched without the tray and the hooks
         def setPaused(b: Boolean): Unit = Pause.setModeCore(b)
         // The triggers' state reset as initState resets it, the buttons held as remapped kept (not
-        // released: Windows.resetRemapState), as W10Wheel.NET's initState
+        // released: Windows.resetRemapState)
         def resetTriggers(): Unit = resetState(RESET_INIT_STATE)
         // The remap settings dialog of the menu, not shown (on the Swing thread)
         def remapDialog: RemapDialog = getRemapDialog
