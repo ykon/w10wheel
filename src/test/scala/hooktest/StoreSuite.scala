@@ -105,6 +105,57 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(Files.readString(propertiesPath), before)
     }
 
+    test("the lists of programs are read and stored at startup without the properties file, each on its own") {
+        val hScrollPath = Properties.getListPath(Properties.HSCROLL_EXT, Properties.DEFAULT_DEF)
+        val NOT_LOADED = Some("The properties file could not be read: changes are not saved")
+        loadEmpty()
+        Context.ForTests.setNumber(DataID.pollTimeout, 300)
+        Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
+        Context.ForTests.setHScrollPrograms(Seq(HSCROLL_PROGRAM, OTHER_PROGRAM))
+        Context.storeProperties
+        val before = Files.readString(propertiesPath)
+
+        // The properties file cannot be read: both lists are, and their changes are stored
+        Context.ForTests.forgetLoaded()
+        locked(propertiesPath) {
+            Context.loadProperties
+            assertEquals(status, NOT_LOADED)
+            assertEquals(Context.getExcludedPrograms, Vector(EXCLUDED_PROGRAM))
+            assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM, OTHER_PROGRAM))
+            Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM, OTHER_PROGRAM))
+            Context.storeProperties
+        }
+        assertEquals(Files.readString(exclusionsPath), s"$EXCLUDED_PROGRAM\r\n$OTHER_PROGRAM\r\n")
+        assertEquals(Files.readString(propertiesPath), before)
+
+        // Nor one of the lists: the other is read, and only that one is stored
+        Context.ForTests.forgetLoaded()
+        locked(propertiesPath) {
+            locked(exclusionsPath) {
+                Context.loadProperties
+            }
+            assertEquals(Context.getExcludedPrograms, Vector.empty)
+            assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM, OTHER_PROGRAM))
+            Context.ForTests.setExcludedPrograms(Seq(OTHER_PROGRAM))
+            Context.ForTests.setHScrollPrograms(Seq(OTHER_PROGRAM))
+            Context.storeProperties
+        }
+        assertEquals(Files.readString(exclusionsPath), s"$EXCLUDED_PROGRAM\r\n$OTHER_PROGRAM\r\n")
+        assertEquals(Files.readString(hScrollPath), s"$OTHER_PROGRAM\r\n")
+
+        // A Reload that fails changes nothing: the lists are not read again
+        Context.ForTests.forgetLoaded()
+        locked(propertiesPath) {
+            Context.loadProperties
+            Files.writeString(hScrollPath, s"$HSCROLL_PROGRAM\r\n")
+            assert(!Context.ForTests.reloadProperties())
+            assertEquals(Context.getHScrollPrograms, Vector(OTHER_PROGRAM))
+        }
+        assert(Context.ForTests.reloadProperties())
+        assertEquals(status, None)
+        assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM))
+    }
+
     test("the exclusions' store error is kept through a Reload that cannot read them") {
         loadEmpty()
         Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
