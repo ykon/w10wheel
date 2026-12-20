@@ -154,8 +154,13 @@ export Trigger.{ LRTrigger, LeftTrigger, RightTrigger, LX1Trigger, LX2Trigger, R
                  X1DragTrigger, X2DragTrigger, NoneTrigger }
 
 object Mouse {
-    def isXButton1(mouseData: Int) =
-        (mouseData >>> 16) == XBUTTON1
+    // The X button of WM_XBUTTONDOWN and WM_XBUTTONUP (3: X1, 4: X2, as buttonOf), in the high word of
+    // mouseData. None for another value (no button W10Wheel knows): the event is passed as it is.
+    def xButtonOf(mouseData: Int): Option[Int] = mouseData >>> 16 match {
+        case XBUTTON1 => Some(3)
+        case XBUTTON2 => Some(4)
+        case _ => None
+    }
 
     // The button of an event (0: left, 1: right, 2: middle, 3: X1, 4: X2), as the records by button
     // are indexed (Windows, Context.LastFlags, EventHandler)

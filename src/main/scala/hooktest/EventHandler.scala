@@ -805,13 +805,19 @@ object EventHandler {
     }
 
     def xDown(info: HookInfo): LRESULT = {
-        val xd = if (Mouse.isXButton1(info.mouseData)) X1Down(info) else X2Down(info)
-        procDown(xd)
+        Mouse.xButtonOf(info.mouseData) match {
+            case Some(3) => procDown(X1Down(info))
+            case Some(_) => procDown(X2Down(info))
+            case None => callNextHook.get
+        }
     }
 
     def xUp(info: HookInfo): LRESULT = {
-        val xu = if (Mouse.isXButton1(info.mouseData)) X1Up(info) else X2Up(info)
-        procUp(xu)
+        Mouse.xButtonOf(info.mouseData) match {
+            case Some(3) => procUp(X1Up(info))
+            case Some(_) => procUp(X2Up(info))
+            case None => callNextHook.get
+        }
     }
 
     // The press of the drag trigger is a drag (its click is not resent at the up) if the cursor

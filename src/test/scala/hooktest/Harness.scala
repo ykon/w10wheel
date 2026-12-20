@@ -573,6 +573,9 @@ object Harness {
     // Physical events (not injected) at a point and a time
     def down(b: Button, x: Int, y: Int, time: Int): Decision = mouse(downMsg(b), mouseInfo(x, y, xData(b), 0, time, 0))
     def up(b: Button, x: Int, y: Int, time: Int): Decision = mouse(upMsg(b), mouseInfo(x, y, xData(b), 0, time, 0))
+    // A physical X button event with the high word of its mouseData (1: X1, 2: X2)
+    def xEvent(isDown: Boolean, highWord: Int, x: Int, y: Int, time: Int): Decision =
+        mouse(if (isDown) WM_XBUTTONDOWN else WM_XBUTTONUP, mouseInfo(x, y, highWord << 16, 0, time, 0))
     def move(x: Int, y: Int, time: Int): Decision = mouse(WM_MOUSEMOVE, mouseInfo(x, y, 0, 0, time, 0))
     // A move of RawInput in scroll mode (relative), at its start (or at a time)
     def rawMove(dx: Int, dy: Int): Unit = rawMoveAt(Context.getScrollStartTime, dx, dy)

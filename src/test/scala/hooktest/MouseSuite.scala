@@ -670,6 +670,23 @@ class MouseSuite extends munit.FunSuite {
         }
     }
 
+    test("an X button that is neither X1 nor X2 is passed, not taken as X2") {
+        def pass(time: Int)(using munit.Location): Unit = for (n <- Seq(0, 3, 0x8000)) {
+            assertEquals(xEvent(true, n, 10, 10, time), Pass, s"$n")
+            assertEquals(xEvent(false, n, 10, 10, time + 1), Pass, s"$n")
+        }
+        reset(DataID.X2, DataID.None)
+        pass(100)
+        notScrolling()
+        // It does not end the scroll of X2, held as its up is not X2's
+        assertEquals(down(X2, 10, 10, 200), Suppress)
+        scrolling()
+        pass(1000)
+        scrolling()
+        assertEquals(up(X2, 10, 10, 1100), Suppress)
+        notScrolling()
+    }
+
     test("the Left trigger passes the right button alone") {
         reset(DataID.Left, DataID.None)
         assertEquals(down(Right, 10, 10, 100), Pass)

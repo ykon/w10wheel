@@ -23,9 +23,10 @@ object Hook {
     @volatile private var keyboardHhk: HHOOK = null
 
     // The button (0: left, 1: right, 2: middle, 3: X1, 4: X2) and whether it is a down, for the
-    // checks of Windows (dropResent, dropLoneUp)
+    // checks of Windows (dropResent, dropLoneUp). None for another event, also an X button that is
+    // neither X1 nor X2.
     private def buttonOf(msg: Int, info: HookInfo): Option[(Int, Boolean)] = {
-        def x = if (Mouse.isXButton1(info.mouseData)) 3 else 4
+        def x = Mouse.xButtonOf(info.mouseData)
         msg match {
             case WM_LBUTTONDOWN => Some((0, true))
             case WM_LBUTTONUP => Some((0, false))
@@ -33,8 +34,8 @@ object Hook {
             case WM_RBUTTONUP => Some((1, false))
             case WM_MBUTTONDOWN => Some((2, true))
             case WM_MBUTTONUP => Some((2, false))
-            case WM_XBUTTONDOWN => Some((x, true))
-            case WM_XBUTTONUP => Some((x, false))
+            case WM_XBUTTONDOWN => x.map((_, true))
+            case WM_XBUTTONUP => x.map((_, false))
             case _ => None
         }
     }
