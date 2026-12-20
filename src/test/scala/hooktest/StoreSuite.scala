@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{ AccessDeniedException, Files, Path }
 import java.nio.file.attribute.{ AclEntry, AclEntryPermission, AclEntryType, AclFileAttributeView }
 
+import javax.swing.SwingUtilities
+
 import scala.util.Using
 
 import com.sun.jna.platform.win32.{ Kernel32, WinBase, WinNT }
@@ -221,6 +223,30 @@ class StoreSuite extends munit.FunSuite {
             assertEquals(shown.length, 1)
         }
         finally Dialog.showErrorMessage = show
+    }
+
+    test("the error of the properties at startup is not shown once Exit is asked") {
+        val shown = scala.collection.mutable.ListBuffer.empty[String]
+        val show = Dialog.showErrorMessage
+        Dialog.showErrorMessage = (msg, _) => shown += msg
+        def flush(): Unit = SwingUtilities.invokeAndWait(() => ())
+        try {
+            W10Wheel.showStartupError("one")
+            flush()
+            assertEquals(shown.toList, List("one"))
+
+            // Asked after the error was passed to the Swing thread, before it is shown there
+            SwingUtilities.invokeAndWait { () =>
+                W10Wheel.showStartupError("two")
+                Context.ForTests.setExitRequested(true)
+            }
+            flush()
+            assertEquals(shown.toList, List("one"))
+        }
+        finally {
+            Context.ForTests.setExitRequested(false)
+            Dialog.showErrorMessage = show
+        }
     }
 
     test("the exclusions' store error is kept through a Reload that cannot read them") {

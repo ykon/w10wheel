@@ -2915,6 +2915,8 @@ object Context {
         def reloadProperties(): Boolean = tryReloadProperties()
         // Reload of the settings dialog
         def reloadFromDialog(): Boolean = Context.reloadFromDialog()
+        // As by Exit (exitAction), without ending the loop
+        def setExitRequested(b: Boolean): Unit = exitRequested = b
         // As before the first load (at startup): the properties not loaded, nor their lists
         def forgetLoaded(): Unit = storeLock.synchronized {
             propertiesFile.loaded = false

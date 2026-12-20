@@ -183,6 +183,11 @@ object W10Wheel {
         }
     }
 
+    // Not if Exit has been asked meanwhile (e.g. by the Restart Manager while starting): checked on
+    // the Swing thread, just before it is shown
+    private[hooktest] def showStartupError(err: String): Unit =
+        javax.swing.SwingUtilities.invokeLater(() => if (!ctx.isExitRequested) Dialog.errorMessage(err))
+
     // On the hook thread (the main thread), before its message loop: the hooks are installed on
     // the thread that runs it (Windows calls them from it)
     private def init(): Unit = {
@@ -197,8 +202,8 @@ object W10Wheel {
 
         // If the file cannot be read, the default settings are used, and not stored
         // (Context.storeProperties). The error is shown from the message loop, once the hooks are
-        // installed: they do not wait for the user to close it (Dialog.onUI).
-        ctx.loadProperties.foreach(err => HookThread.post(() => Dialog.errorMessage(err)))
+        // installed: they do not wait for the user to close it.
+        ctx.loadProperties.foreach(err => HookThread.post(() => showStartupError(err)))
         // The mapping of the buttons (a file of its own, for all the properties): after the trigger
         // (a conflict with it pauses remapping), before the mouse hook
         Remap.load()
