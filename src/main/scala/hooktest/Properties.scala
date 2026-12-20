@@ -20,6 +20,7 @@ import com.sun.jna.platform.win32.WinDef.DWORD
 import com.sun.jna.ptr.IntByReference
 
 import win32ex.Kernel32Ex
+import win32ex.Kernel32Ex.win32Path
 
 object Properties {
     private val logger = Logger.getLogger()
@@ -167,18 +168,6 @@ object Properties {
         }
         else
             None
-    }
-
-    // The path given to a function of Windows called directly (CreateFileW, ReplaceFileW): W10Wheel is
-    // not long path aware (no longPathAware in a manifest), so a long full path fails there, which
-    // the file APIs of Java open (they add the prefix of an extended-length path themselves, from
-    // 248 characters). The same prefix here: \\?\ (\\?\UNC\ for a network path), on the full path
-    // normalized (Windows does not normalize an extended-length path).
-    private def win32Path(path: Path): String = {
-        val full = path.toAbsolutePath.normalize.toString
-        if (full.length < 248 || full.startsWith("""\\?\""") || full.startsWith("""\\.\""")) full
-        else if (full.startsWith("""\\""")) """\\?\UNC\""" + full.substring(2)
-        else """\\?\""" + full
     }
 
     // The characters (UTF-16) a file name can have

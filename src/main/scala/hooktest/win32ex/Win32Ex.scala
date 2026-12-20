@@ -188,6 +188,18 @@ object Kernel32Ex {
     val AUMID_MAX_LENGTH = 130
 
     val INSTANCE = Native.load("kernel32", classOf[Kernel32ExTrait])
+
+    // The path given to a function of Windows called directly (CreateFileW, ReplaceFileW): W10Wheel is
+    // not long path aware (no longPathAware in a manifest), so a long full path fails there, which
+    // the file APIs of Java open (they add the prefix of an extended-length path themselves, from
+    // 248 characters). The same prefix here: \\?\ (\\?\UNC\ for a network path), on the full path
+    // normalized (Windows does not normalize an extended-length path).
+    def win32Path(path: java.nio.file.Path): String = {
+        val full = path.toAbsolutePath.normalize.toString
+        if (full.length < 248 || full.startsWith("""\\?\""") || full.startsWith("""\\.\""")) full
+        else if (full.startsWith("""\\""")) """\\?\UNC\""" + full.substring(2)
+        else """\\?\""" + full
+    }
 }
 
 trait Kernel32ExTrait extends com.sun.jna.win32.StdCallLibrary {

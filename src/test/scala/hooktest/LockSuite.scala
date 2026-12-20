@@ -68,6 +68,33 @@ class LockSuite extends munit.FunSuite {
         }
     }
 
+    // A long temp folder: up to 260 characters, the file in it longer than CreateFile takes as it is
+    test("a file of a long path is locked, as by the older versions") {
+        withFile { path =>
+            val top = path.resolveSibling("d" * 60)
+            val dir = (1 to 3).foldLeft(top)((d, i) => d.resolve(i.toString * 60))
+            val long = dir.resolve("a.lock")
+            assert(long.toString.length > 260, long.toString)
+            Files.createDirectories(dir)
+            try {
+                val lock = acquire(long.toString, 0) match {
+                    case Right(l) => l
+                    case Left(code) => fail(s"error $code")
+                }
+                try {
+                    assertConflict(long, WinError.ERROR_LOCK_VIOLATION)
+                    val older = new RandomAccessFile(long.toFile, "rw")
+                    try assertEquals(older.getChannel.tryLock(), null) finally older.close()
+                }
+                finally lock.release()
+            }
+            finally {
+                Files.deleteIfExists(long)
+                Iterator.iterate(dir)(_.getParent).take(4).foreach(Files.delete)
+            }
+        }
+    }
+
     test("a file that denies the access is a conflict") {
         withFile { path =>
             Files.createFile(path)

@@ -6,6 +6,7 @@ package hooktest
  */
 
 import java.io.File
+import java.nio.file.Paths
 
 import com.sun.jna.Native
 import com.sun.jna.platform.win32.{ Kernel32, Kernel32Util, WinBase, WinError, WinNT }
@@ -40,10 +41,11 @@ object PreventMultiInstance {
 
     // Opened and locked as Java does it (RandomAccessFile, FileChannel.tryLock: the older versions,
     // which the lock must exclude too): shared to read and write, the whole file locked. Through
-    // Kernel32 (JNA) for the error code (Left), which Java does not tell.
+    // Kernel32 (JNA) for the error code (Left), which Java does not tell; a long path too, as Java
+    // opens it (win32Path: the temp folder can have up to 260 characters).
     private def lockOnce(path: String): Either[Int, Lock] = {
         val k32 = Kernel32.INSTANCE
-        val handle = k32.CreateFile(path, WinNT.GENERIC_READ | WinNT.GENERIC_WRITE,
+        val handle = k32.CreateFile(Kernel32Ex.win32Path(Paths.get(path)), WinNT.GENERIC_READ | WinNT.GENERIC_WRITE,
                                     WinNT.FILE_SHARE_READ | WinNT.FILE_SHARE_WRITE, null,
                                     WinNT.OPEN_ALWAYS, WinNT.FILE_ATTRIBUTE_NORMAL, null)
         if (handle == null || WinBase.INVALID_HANDLE_VALUE.equals(handle))
