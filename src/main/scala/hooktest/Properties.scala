@@ -393,6 +393,15 @@ object Properties {
         Option(new File(USER_DIR).listFiles()).getOrElse(Array.empty[File]).filter(isPropFile)
     }
      
+    // The names of the properties in the order of the list of the settings dialog: without case, as
+    // Windows compares the names of files (those that differ in case only, in a folder made
+    // case-sensitive: by their chars)
+    def getUserDefNames: Seq[String] =
+        sortNames(getPropFiles.toSeq.map(getUserDefName))
+
+    private[hooktest] def sortNames(names: Seq[String]): Seq[String] =
+        names.sortBy(n => (Context.ProgramList.keyOf(n), n))
+
     def getDefaultPath =
         Paths.get(USER_DIR, DEFAULT_PROP_NAME)
     

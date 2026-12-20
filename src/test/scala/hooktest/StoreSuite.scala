@@ -667,6 +667,19 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(Properties.tempName("n" * (max - 1) + pair, suffix), "n" * (max - 1) + suffix)
     }
 
+    test("the names of the properties are listed without case, as Windows compares them") {
+        assertEquals(Properties.sortNames(Seq("cherry", "Banana", "apple", "a_b", "aZ", "a", "A")),
+                     Seq("A", "a", "apple", "aZ", "a_b", "Banana", "cherry"))
+        // U+00E9 (e acute) sorts as its upper case, U+0131 (dotless i) as itself
+        assertEquals(Properties.sortNames(Seq("\u00e9b", "\u00c9a", "\u0131", "j")),
+                     Seq("j", "\u00c9a", "\u00e9b", "\u0131"))
+
+        loadEmpty()
+        for (n <- Seq("cherry", "Banana", "apple"))
+            Files.writeString(Properties.getPath(n), "pollTimeout=300\r\n")
+        assertEquals(Properties.getUserDefNames, Seq("apple", "Banana", "cherry"))
+    }
+
     test("properties are found by name in any case, but not a file of the name of Default") {
         loadEmpty()
         val other = Properties.getPath("Other")

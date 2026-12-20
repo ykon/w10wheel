@@ -1607,7 +1607,7 @@ object Context {
         dialog.addPropertiesComboBox(
             // Only Default is translated: the other names are the user's
             () => (DEFAULT_DEF -> convLang(DEFAULT_DEF)) +:
-                  Properties.getPropFiles.toSeq.map(Properties.getUserDefName).sorted.map(n => n -> n),
+                  Properties.getUserDefNames.map(n => n -> n),
             name => name == selectedProperties,
             name => switchProperties(owner, name))
         dialog.addPropertiesButton("Add", () => addProperties(owner))
