@@ -391,7 +391,7 @@ object Context {
             if (canStart && !mode && Windows.registerRawInput) {
                 stime = info.time
                 setStartPoint(info.pt.x, info.pt.y)
-                Windows.initScroll
+                Windows.initScroll()
 
                 if (cursorChange && !firstTrigger.isDrag)
                     Windows.changeCursorV
@@ -406,9 +406,10 @@ object Context {
         def start(kinfo: KHookInfo) = {
             if (canStart && !mode && Windows.registerRawInput) {
                 stime = kinfo.time
+                // Scrolls without it too: the wheel goes where the cursor is, whatever its point
                 val pt = Windows.getCursorPos
-                setStartPoint(pt.x, pt.y)
-                Windows.initScroll
+                setStartPoint(pt.fold(0)(_.x), pt.fold(0)(_.y))
+                Windows.initScroll(pt.isDefined)
 
                 if (cursorChange)
                     Windows.changeCursorV

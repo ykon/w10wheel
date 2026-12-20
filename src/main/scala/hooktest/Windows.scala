@@ -593,17 +593,13 @@ object Windows {
         InputSender.enqueue(InputSender.Release(srcButton, press),
             Array(createButtonInput(pt, targetButton, false, resendExtra(ResendKind.Release, srcButton, press))))
 
-    private def cursorPos: POINT = {
-        val pt = new POINT()
-        if (Host.getCursorPos(pt)) pt else new POINT(0, 0)
-    }
-
     // Releases the buttons sent for remapped buttons that are still held: held by direct remapping,
     // a down resent as another button that has passed the hook, or one still queued (resendDown).
     // Their ups are queued (InputSender sends each only if its down was sent). At exit (before the
     // hooks are removed), and by forgetPresses and resetRemapState (on the hook thread).
     def releaseRemappedDowns(): Unit = {
-        val pt = cursorPos
+        // (The point of a button sent is not used: it goes where the cursor is)
+        val pt = getCursorPos.getOrElse(new POINT(0, 0))
         // (source button, press, button sent, remapped directly)
         val toRelease = scala.collection.mutable.ArrayBuffer.empty[(Int, Int, Int, Boolean)]
 
@@ -1039,7 +1035,9 @@ object Windows {
         sendWheelStdIfHorizontal = if (ctx.isHorizontalScroll) sendWheelStdHorizontal else sendWheelStdNone
     }
 
-    def initScroll: Unit = {
+    // hasPoint: false if the start point is not known (the keyboard trigger's, the cursor position
+    // could not be read): no window is looked up at it
+    def initScroll(hasPoint: Boolean = true): Unit = {
         scrollStartPoint = ctx.getScrollStartPoint
         initFuncs
 
@@ -1053,7 +1051,7 @@ object Windows {
         else
             initStdMode
 
-        initHScroll()
+        initHScroll(hasPoint)
     }
     
     private def changeCursorVHD(vhd: VHDirection): Unit = vhd match {
@@ -1388,11 +1386,9 @@ object Windows {
         }
     }
 
-    def getCursorPos = {
-        val pos = new POINT
-        Host.getCursorPos(pos)
-        pos
-    }
+    // None if it cannot be read (e.g. the desktop of the input is another one)
+    def getCursorPos: Option[POINT] =
+        Host.getCursorPos()
 
     private def createRawInputDevice =
         new RAWINPUTDEVICE().toArray(1).asInstanceOf[Array[RAWINPUTDEVICE]]
@@ -1477,15 +1473,10 @@ object Windows {
     def isExcludedWindowAt(pt: POINT): Boolean =
         isListedWindowAt(ctx.exclusions, pt)
 
-    // For the keyboard trigger: the window under the cursor, where it scrolls
-    def isExcludedWindowAtCursor: Boolean = {
-        if (!ctx.exclusions.hasAny)
-            false
-        else {
-            val pt = new POINT
-            Host.getCursorPos(pt) && isExcludedWindowAt(pt)
-        }
-    }
+    // For the keyboard trigger: the window under the cursor, where it scrolls (not excluded if the
+    // cursor position cannot be read)
+    def isExcludedWindowAtCursor: Boolean =
+        ctx.exclusions.hasAny && getCursorPos.exists(isExcludedWindowAt)
 
     // A horizontal ScrollBar control (not a size box or grip), enabled and shown, of some size (not
     // folded to none, shown still)
@@ -1554,10 +1545,10 @@ object Windows {
     // When scroll mode starts: the scroll bar of H-Scroll Compatibility at its start point if the
     // horizontal scroll is used and the window there is of a program in its list (looked up only
     // then: with an empty list, nothing), else None (WM_MOUSEHWHEEL)
-    private def initHScroll(): Unit = {
+    private def initHScroll(hasPoint: Boolean): Unit = {
         hScrollRest = 0
         hScrollTarget =
-            if (ctx.isHorizontalScroll && ctx.hScrollPrograms.hasAny) {
+            if (hasPoint && ctx.isHorizontalScroll && ctx.hScrollPrograms.hasAny) {
                 // The window found once: the one in the list is the one scrolled
                 val pt = new POINT(scrollStartPoint._1, scrollStartPoint._2)
                 val hWnd = Host.windowFromPoint(pt)
