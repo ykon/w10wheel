@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{ AccessDeniedException, Files, Path }
 import java.nio.file.attribute.{ AclEntry, AclEntryPermission, AclEntryType, AclFileAttributeView }
 
+import scala.util.Using
+
 import com.sun.jna.platform.win32.{ Kernel32, WinBase, WinNT }
 import com.sun.jna.ptr.IntByReference
 
@@ -449,6 +451,12 @@ class StoreSuite extends munit.FunSuite {
         }
     }
 
+    // The folder with all in it
+    private def deleteAll(dir: Path): Unit =
+        Using.resource(Files.walk(dir)) { paths =>
+            paths.sorted(java.util.Comparator.reverseOrder[Path]).forEach(p => Files.delete(p))
+        }
+
     // The file written (a list of one program) in a folder of its own, given to f with its folder: no
     // other file is left there
     private def withFile(f: Path => Unit): Unit = {
@@ -460,7 +468,7 @@ class StoreSuite extends munit.FunSuite {
             assertEquals(dir.toFile.list().toList, List("a.exclusions"))
         }
         finally {
-            Files.walk(dir).sorted(java.util.Comparator.reverseOrder[Path]).forEach(p => Files.delete(p))
+            deleteAll(dir)
         }
     }
 
@@ -548,14 +556,15 @@ class StoreSuite extends munit.FunSuite {
             }
             assertEquals(Files.readString(long), "two\r\n")
             assertEquals(dir.toFile.list().toList, List("long.exclusions"))
-            Files.walk(top).sorted(java.util.Comparator.reverseOrder[Path]).forEach(p => Files.delete(p))
+            deleteAll(top)
         }
     }
 
     test("a file of the longest name (255 characters) is made and replaced") {
         withFile { path =>
-            // The second: surrogate pairs where the name of the file written first is cut
-            for (chars <- Seq("n" * 244, "\ud83d\ude00" * 122)) {
+            // The second: the name of the file written first would be cut within a surrogate pair
+            // (at 242 characters, an even number: the pairs start at an odd one)
+            for (chars <- Seq("n" * 244, "n" + "\ud83d\ude00" * 121 + "n")) {
                 val long = path.resolveSibling(chars + ".exclusions")
                 assertEquals(long.getFileName.toString.length, 255)
                 def files: Set[String] = path.getParent.toFile.list().toSet
