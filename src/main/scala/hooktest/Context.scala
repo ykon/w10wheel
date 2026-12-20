@@ -480,7 +480,13 @@ object Context {
     def setReleasedScrollMode = Scroll.releasedMode = true
 
     def isScrolled = Scroll.scrolled
-    def setScrolled(): Unit = Scroll.scrolled = true
+    // Before each wheel event is sent: the first tells the drag trigger's handler
+    def setScrolled(): Unit = {
+        if (!Scroll.scrolled) {
+            Scroll.scrolled = true
+            EventHandler.dragScrolled()
+        }
+    }
     def getDragThreshold = Scroll.dragThreshold
     // The scroll of a drag trigger held until its move passes dragThreshold (see Scroll.start), and
     // let go (EventHandler.dragStart)
