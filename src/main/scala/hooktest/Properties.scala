@@ -181,6 +181,21 @@ object Properties {
         else """\\?\""" + full
     }
 
+    // The characters (UTF-16) a file name can have
+    private val FILE_NAME_MAX = 255
+
+    // The name of the file written before it replaces the file of name: name and suffix, name cut if
+    // it would be too long (the names of properties have no limit of their own), not within a
+    // surrogate pair
+    private[hooktest] def tempName(name: String, suffix: String): String = {
+        val max = FILE_NAME_MAX - suffix.length
+        val end =
+            if (name.length <= max) name.length
+            else if (Character.isSurrogatePair(name.charAt(max - 1), name.charAt(max))) max - 1
+            else max
+        name.substring(0, end) + suffix
+    }
+
     // The lines of a text file (the properties, the lists of programs), read and written as
     // W10Wheel.NET does (File.ReadAllLines, File.WriteAllLines): read in the encoding its BOM tells,
     // with any line break, always written in UTF-8 without a BOM, with CRLF, whatever it was before
@@ -233,7 +248,7 @@ object Properties {
 
             val bytes = bytesOf(lines)
             val dir = Option(target.toAbsolutePath.getParent).getOrElse(Paths.get(USER_DIR))
-            val tmp = Files.createTempFile(dir, target.getFileName.toString + "-", ".tmp")
+            val tmp = createTemp(dir, target.getFileName.toString)
             val replaceError =
                 try {
                     writeTo(tmp, bytes)
@@ -256,6 +271,23 @@ object Properties {
                         throw direct
                 }
             }
+        }
+
+        // A new file in dir, of a name no file has. Not Files.createTempFile: the length of its random
+        // part is not fixed, so how much of name fits is not known.
+        @scala.annotation.tailrec
+        private def createTemp(dir: Path, name: String): Path = {
+            val random = java.util.UUID.randomUUID.toString.substring(0, 8)
+            val path = dir.resolve(tempName(name, s"-$random.tmp"))
+            val created =
+                try {
+                    Files.createFile(path)
+                    true
+                }
+                catch {
+                    case _: FileAlreadyExistsException => false
+                }
+            if (created) path else createTemp(dir, name)
         }
 
         // The file opened and truncated (made if there is none), not made again: its attributes stay,

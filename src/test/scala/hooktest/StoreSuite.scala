@@ -531,6 +531,61 @@ class StoreSuite extends munit.FunSuite {
         }
     }
 
+    test("a file of the longest name (255 characters) is made and replaced") {
+        withFile { path =>
+            // The second: surrogate pairs where the name of the file written first is cut
+            for (chars <- Seq("n" * 244, "\ud83d\ude00" * 122)) {
+                val long = path.resolveSibling(chars + ".exclusions")
+                assertEquals(long.getFileName.toString.length, 255)
+                def files: Set[String] = path.getParent.toFile.list().toSet
+                val expected = Set(path, long).map(_.getFileName.toString)
+
+                Properties.writeExclusions(long, Array("one"))
+                assertEquals(Files.readString(long), "one\r\n")
+                assertEquals(files, expected)
+
+                // Replaced, not written directly
+                held(long, SHARE_ALL) { h =>
+                    Properties.writeExclusions(long, Array("two"))
+                    assertEquals(readHeld(h), "one\r\n")
+                }
+                assertEquals(Files.readString(long), "two\r\n")
+                assertEquals(files, expected)
+                Files.delete(long)
+            }
+        }
+    }
+
+    test("properties of the longest name are stored") {
+        loadEmpty()
+        val name = "n" * (255 - ".W10Wheel.".length - ".properties".length)
+        val path = Properties.getPath(name)
+        assertEquals(path.getFileName.toString.length, 255)
+        def files: List[String] = new File(Properties.USER_DIR).list().toList
+        val p = new Properties.SProperties
+        p.setProperty("a", "1")
+        p.store(path)
+        assertBytes(path, utf8("a=1"), "new")
+        assertEquals(files, List(path.getFileName.toString))
+        p.setProperty("a", "2")
+        p.update(path, Seq("a"))
+        assertBytes(path, utf8("a=2"), "updated")
+        assertEquals(files, List(path.getFileName.toString))
+        Files.delete(path)
+    }
+
+    test("the name of the file written first is cut to 255 characters, not within a surrogate pair") {
+        val suffix = "-01234567.tmp"
+        val max = 255 - suffix.length
+        val pair = "\ud83d\ude00"
+        assertEquals(Properties.tempName("a.properties", suffix), "a.properties" + suffix)
+        assertEquals(Properties.tempName("n" * max, suffix), "n" * max + suffix)
+        assertEquals(Properties.tempName("n" * (max + 1), suffix), "n" * max + suffix)
+        // The pair fits whole, or is left out whole
+        assertEquals(Properties.tempName("n" * (max - 2) + pair + "n", suffix), "n" * (max - 2) + pair + suffix)
+        assertEquals(Properties.tempName("n" * (max - 1) + pair, suffix), "n" * (max - 1) + suffix)
+    }
+
     test("a symbolic link stays a link, the file it points to is written, made if there is none") {
         withFile { path =>
             val link = path.resolveSibling("link.exclusions")
