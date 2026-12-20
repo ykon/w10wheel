@@ -416,9 +416,13 @@ object Properties {
         if (name.equalsIgnoreCase(DEFAULT_DEF) || !exists(name))
             None
         else {
+            // Compared as Windows does: equalsIgnoreCase takes some names of different files as the
+            // same (e.g. U+00B5, the micro sign, and U+039C, the Greek capital mu)
+            import Context.ProgramList.keyOf
+            val key = keyOf(name)
             val names = try getPropFiles.map(getUserDefName) catch { case _: Exception => Array.empty[String] }
             names.find(_ == name)
-                .orElse(names.find(_.equalsIgnoreCase(name)))
+                .orElse(names.find(keyOf(_) == key))
                 .orElse(Some(name))
         }
     }

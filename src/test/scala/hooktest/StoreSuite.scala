@@ -606,6 +606,28 @@ class StoreSuite extends munit.FunSuite {
         }
     }
 
+    test("properties are found by name in another case as Windows compares the names of files") {
+        loadEmpty()
+        // The micro sign and the Greek capital mu: two files. The small mu is the second for
+        // Windows, both for Java (equalsIgnoreCase).
+        val micro = Properties.getPath("\u00b5")
+        val capital = Properties.getPath("\u039c")
+        try {
+            // Told apart by what they have (Files.isSameFile compares the paths as Java does)
+            Files.writeString(micro, "pollTimeout=300\r\n")
+            Files.writeString(capital, "pollTimeout=350\r\n")
+            assertEquals(Files.readString(micro), "pollTimeout=300\r\n")
+            assertEquals(Files.readString(Properties.getPath("\u03bc")), "pollTimeout=350\r\n")
+            assertEquals(Properties.findName("\u03bc"), Some("\u039c"))
+            for (name <- Seq("\u00b5", "\u039c"))
+                assertEquals(Properties.findName(name), Some(name))
+        }
+        finally {
+            Files.deleteIfExists(micro)
+            Files.deleteIfExists(capital)
+        }
+    }
+
     test("a symbolic link stays a link, the file it points to is written, made if there is none") {
         withFile { path =>
             val link = path.resolveSibling("link.exclusions")
