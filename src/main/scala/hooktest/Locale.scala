@@ -34,6 +34,7 @@ object Locale {
 private object LocaleData {
     private val JapaneseMessage = Map(
         "W10Wheel is already running. This instance will exit." -> "二重起動を検出したため終了します。",
+        "The lock file could not be opened" -> "ロックファイルを開けませんでした",
         "W10Wheel is not running as administrator" -> "W10Wheel は管理者として実行されていません",
         Dialog.AdminMessage -> "そのため、一部のプログラム (管理者として実行されているもの) のウィンドウでは機能しません。管理者として実行することを推奨します。",
         "Restart as administrator" -> "管理者として再起動",

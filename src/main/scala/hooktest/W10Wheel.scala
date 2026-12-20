@@ -147,11 +147,18 @@ object W10Wheel {
 
     // The lock of the old instance is waited for after a restart (30 s at most): it is released when
     // the old one has exited (it stored the properties before starting this one, which then loads
-    // them: Context.restartAsAdmin)
+    // them: Context.restartAsAdmin). Another error is told as it is, at once: no other instance may be
+    // running.
     private def lockInstance(): Unit = {
-        if (!PreventMultiInstance.tryLock(if (waitForLock) 30000 else 0)) {
-            messageDoubleLaunch
-            System.exit(1)
+        import PreventMultiInstance.Result
+        PreventMultiInstance.tryLock(if (waitForLock) 30000 else 0) match {
+            case Result.Locked => ()
+            case Result.Running =>
+                messageDoubleLaunch
+                System.exit(1)
+            case Result.Failed(reason) =>
+                Dialog.errorMessage(s"${convLang("The lock file could not be opened")}\n\n$reason")
+                System.exit(1)
         }
     }
 
