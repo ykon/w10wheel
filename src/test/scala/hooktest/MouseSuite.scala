@@ -239,6 +239,20 @@ class MouseSuite extends munit.FunSuite {
         assert(noneSent(50))
     }
 
+    test("an up resent just after its down is sent 10 ms after it") {
+        // Released later than pollTimeout, before the timer ticks: the down and the up are queued
+        // together
+        reset(DataID.LR, DataID.None)
+        val times = timesOfSends {
+            assertEquals(down(Left, 10, 10, 100), Suppress)
+            assertEquals(up(Left, 10, 10, 305), Suppress)
+            assertEquals(buttonsOf(sentInputs(2)), List((Left, true), (Left, false)))
+        }
+        assertEquals(times.length, 2)
+        val ms = (times(1) - times(0)) / 1e6
+        assert(ms >= 10 && ms < 1000, ms)
+    }
+
     test("a waiting down resent by a move passes, and its up") {
         reset(DataID.LR, DataID.None)
         down(Left, 10, 10, 100)
@@ -507,6 +521,29 @@ class MouseSuite extends munit.FunSuite {
     private def wheelsOf(inputs: List[INPUT]): Int =
         inputs.count(i => (i.input.mi.dwFlags.intValue & win32ex.User32Ex.MOUSEEVENTF_WHEEL) != 0)
 
+    test("a move of RawInput before the start of the scroll is dropped, and the click is resent") {
+        reset(DataID.RightDrag, DataID.None)
+        // Also with the time wrapped around (0xFFFFFFFE before 5, Int.MaxValue before Int.MinValue)
+        for ((start, before) <- List((1000, 999), (5, -2), (Int.MinValue, Int.MaxValue))) {
+            assertEquals(down(Right, 10, 10, start), Suppress)
+            scrolling()
+            rawMoveAt(before, 0, 30)
+            assertEquals(up(Right, 10, 10, start + 50), Suppress)
+            notScrolling()
+            val sent = sentInputs(2)
+            assertEquals(wheelsOf(sent), 0)
+            assert(isClick(sent, Right))
+        }
+
+        // One at the same time scrolls: a drag
+        assertEquals(down(Right, 10, 10, 2000), Suppress)
+        rawMoveAt(2000, 0, 30)
+        assertEquals(up(Right, 10, 10, 2050), Suppress)
+        val sent = takeSent(3, 100)
+        assertEquals(wheelsOf(sent), 1)
+        assertEquals(buttonsOf(sent), Nil)
+    }
+
     test("the drag trigger: a move within dragThreshold is not a drag, nothing scrolled") {
         // The moves added up by axis (x: 2 + 3, y: 1) are within it: the scroll is held (the move
         // of RawInput dropped), the up ends the scroll and the click is resent
@@ -516,9 +553,9 @@ class MouseSuite extends munit.FunSuite {
         assertEquals(down(Middle, 10, 10, 100), Suppress)
         scrolling()
         assertEquals(move(12, 10, 110), Suppress)
-        Windows.sendWheelRaw(0, 30)
+        rawMove(0, 30)
         assertEquals(move(13, 11, 120), Suppress)
-        Windows.sendWheelRaw(0, 30)
+        rawMove(0, 30)
         assertEquals(up(Middle, 10, 10, 200), Suppress)
         notScrolling()
         val clicked = sentInputs(2)
@@ -529,9 +566,9 @@ class MouseSuite extends munit.FunSuite {
         // released (draggedLock) with no click
         assertEquals(down(Middle, 10, 10, 300), Suppress)
         assertEquals(move(13, 10, 310), Suppress)
-        Windows.sendWheelRaw(0, 30)
+        rawMove(0, 30)
         assertEquals(move(7, 10, 320), Suppress)
-        Windows.sendWheelRaw(0, 30)
+        rawMove(0, 30)
         assertEquals(up(Middle, 10, 10, 400), Suppress)
         scrolling()
         assertEquals(down(Middle, 10, 10, 500), Suppress)
@@ -548,7 +585,7 @@ class MouseSuite extends munit.FunSuite {
     private def isDragOf(x: Int, y: Int, hook: List[(Int, Int)], raw: List[(Int, Int)], time: Int): Boolean = {
         assertEquals(down(Right, x, y, time), Suppress)
         for ((hx, hy) <- hook) assertEquals(move(hx, hy, time + 10), Suppress)
-        for ((rx, ry) <- raw) Windows.sendWheelRaw(rx, ry)
+        for ((rx, ry) <- raw) rawMove(rx, ry)
         assertEquals(up(Right, x, y, time + 100), Suppress)
         val dragged = isScrolling
         if (dragged) {
@@ -582,7 +619,7 @@ class MouseSuite extends munit.FunSuite {
         Context.ForTests.setNumber(DataID.dragThreshold, 5)
         assertEquals(down(Middle, 10, 10, 100), Suppress)
         scrolling()
-        Windows.sendWheelRaw(0, 30)
+        rawMove(0, 30)
         assertEquals(up(Middle, 10, 10, 1000), Suppress)
         notScrolling()
         assert(wheelsOf(takeSent(Int.MaxValue, 200)) > 0)
@@ -597,7 +634,7 @@ class MouseSuite extends munit.FunSuite {
         Context.ForTests.setBoolean(DataID.vhAdjusterMode, false)
         assertEquals(down(Right, 500, 0, 100), Suppress)
         assertEquals(move(500, 0, 110), Suppress)
-        Windows.sendWheelRaw(0, -30)
+        rawMove(0, -30)
         assertEquals(up(Right, 500, 0, 200), Suppress)
         scrolling()
         val changes = cursorSets.get

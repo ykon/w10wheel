@@ -433,6 +433,23 @@ object Harness {
     // it from the queue and passed its checks. False if it does not come within a second.
     def senderAtGateHeld(): Boolean = senderAtGate.await(1, TimeUnit.SECONDS)
 
+    // When each input is sent (SendInput called, System.nanoTime) while f runs: f waits for them
+    def timesOfSends(f: => Unit): List[Long] = {
+        val times = new ConcurrentLinkedQueue[java.lang.Long]()
+        val send = Host.sendInput
+        Host.sendInput = input => {
+            times.add(System.nanoTime)
+            send(input)
+        }
+        try {
+            f
+        }
+        finally {
+            Host.sendInput = send
+        }
+        times.toArray(Array.empty[java.lang.Long]).toList.map(_.longValue)
+    }
+
     // None sent within timeoutMs
     def noneSent(timeoutMs: Int): Boolean = takeSent(Int.MaxValue, timeoutMs).isEmpty
 
@@ -557,6 +574,9 @@ object Harness {
     def down(b: Button, x: Int, y: Int, time: Int): Decision = mouse(downMsg(b), mouseInfo(x, y, xData(b), 0, time, 0))
     def up(b: Button, x: Int, y: Int, time: Int): Decision = mouse(upMsg(b), mouseInfo(x, y, xData(b), 0, time, 0))
     def move(x: Int, y: Int, time: Int): Decision = mouse(WM_MOUSEMOVE, mouseInfo(x, y, 0, 0, time, 0))
+    // A move of RawInput in scroll mode (relative), at its start (or at a time)
+    def rawMove(dx: Int, dy: Int): Unit = rawMoveAt(Context.getScrollStartTime, dx, dy)
+    def rawMoveAt(time: Int, dx: Int, dy: Int): Unit = Windows.sendWheelRaw(time, dx, dy)
     // A move of other software (injected)
     def moveInjected(x: Int, y: Int, time: Int): Decision = mouse(WM_MOUSEMOVE, mouseInfo(x, y, 0, 1, time, 0))
 

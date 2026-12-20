@@ -32,7 +32,7 @@ class NotchSoundSuite extends munit.FunSuite {
     private def scroll(moves: Seq[(Int, Int)]): (Int, Int) = {
         down(Middle, 100, 100, 100)
         assert(isScrolling)
-        moves.foreach((dx, dy) => Windows.sendWheelRaw(dx, dy))
+        moves.foreach((dx, dy) => rawMove(dx, dy))
         up(Middle, 100, 100, 1000)
         assert(!isScrolling)
         val sent = takeSent(Int.MaxValue, 200)
@@ -115,6 +115,20 @@ class NotchSoundSuite extends munit.FunSuite {
         Context.ForTests.setNumber(DataID.hWheelMove, 10)
         assertEquals(scroll(Seq((40, 0)))._2, 4)
         assertEquals(takeNotchesPlayed(), Nil)
+    }
+
+    test("a move sends no more than 256 notches, whatever it is") {
+        reset(DataID.Middle, DataID.None)
+        Context.ForTests.setBoolean(DataID.realWheelMode, true)
+        Context.ForTests.setNumber(DataID.horizontalThreshold, 0)
+        Context.ForTests.setNumber(DataID.vWheelMove, 10)
+        Context.ForTests.setNumber(DataID.hWheelMove, 10)
+        // Half of a notch counted at the start: 5 + 3001 leaves 6, not the notches dropped
+        assertEquals(scroll(Seq((3001, 3001))), (256, 256))
+        assertEquals(scroll(Seq((3001, 3001), (3, 3))), (256, 256))
+        assertEquals(scroll(Seq((3001, 3001), (4, 4))), (257, 257))
+        for (d <- Seq(Int.MinValue, Int.MaxValue))
+            assertEquals(scroll(Seq((d, d))), (256, 256))
     }
 
     // The Default properties loaded from the folder of the tests emptied (see StoreSuite): the

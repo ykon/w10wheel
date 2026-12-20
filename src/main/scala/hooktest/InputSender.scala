@@ -34,7 +34,8 @@ object InputSender {
     // would not drop it, and nothing would release it.
     case class Down(button: Int, press: Int) extends Kind
     // The up for that down: sent only if that down was sent, or it would be an up without a down
-    // (e.g. a right up opens a context menu)
+    // (e.g. a right up opens a context menu). Queued after it: both are queued on the hook thread,
+    // the down as its press is handled.
     case class Release(button: Int, press: Int) extends Kind
 
     // What the sender thread takes from the queue
@@ -47,6 +48,7 @@ object InputSender {
     // Interval between the inputs of one batch (the down and up of a click). If they are sent in
     // a single SendInput call, they arrive at the same moment, and tools that remap injected
     // input (e.g. X-Mouse Button Control) may miss the up, leaving the remapped button pressed.
+    // Also the least between a down sent alone and its up (waitAfterDown).
     private val BATCH_INPUT_INTERVAL_MS = 10L
 
     // While ups are unsent, they are tried again at this interval even if nothing is queued
@@ -72,31 +74,28 @@ object InputSender {
     private final class Presses {
         private val ids = Latest.set[Int](MAX_PRESSES)
 
-        def contains(id: Int): Boolean = ids.contains(id)
-
         def add(id: Int): Unit = {
             ids -= id
             ids += id
         }
 
+        // Whether it was one of them
         def remove(id: Int): Boolean = ids.remove(id)
     }
 
     private val MAX_PRESSES = 16
 
     // The physical presses of the buttons (the IDs given by the hook, see Windows.pressIdOf), by
-    // physical button (0..4): a down resent alone or remapped and its up are matched by them. Under
-    // sendLock:
-    // - the downs sent alone and not released yet. Several: a press whose up was missed (e.g. the
-    //   double trigger's down resent as another button) is still released by the up queued for it
-    //   later (Windows.releaseRemappedDowns), after a later press of the button. Those released by
-    //   their physical up (Windows.takeResentDownPassed) stay until forgotten (past MAX_PRESSES):
-    //   no up is queued for them.
+    // physical button (0..4): a down resent alone or remapped and its up are matched by them. These
+    // are the downs sent alone and not released yet. Several: a press whose up was missed (e.g. the
+    // double trigger's down resent as another button) is still released by the up queued for it
+    // later (Windows.releaseRemappedDowns), after a later press of the button. Those released by
+    // their physical up (Windows.takeResentDownPassed) stay until forgotten (past MAX_PRESSES): no
+    // up is queued for them. Under sendLock.
     private val sentPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)
-    // - the downs sent alone or dropped
-    private val handledPresses = Array.fill(Remap.BUTTON_COUNT)(new Presses)
-    // - an up queued before its down was handled
-    private val earlyRelease: Array[Option[Batch]] = Array.fill(Remap.BUTTON_COUNT)(None)
+
+    // When the last down was sent alone, None before the first (System.nanoTime). Under sendLock.
+    private var lastDownSent: Option[Long] = None
 
     // With the Pause generation now, to check a wheel event against when it is sent (the other
     // kinds are not checked: see Click and Down). On the hook thread, where the generation changes.
@@ -137,9 +136,29 @@ object InputSender {
         loop(0)
     }
 
+    // Until BATCH_INPUT_INTERVAL_MS after the last down sent alone: its up can be queued together
+    // with it (e.g. the double trigger's button released just after pollTimeout, before WM_TIMER:
+    // EventWaiter.expireIfDue). Counted from the last one, of any button: the down of the up to be
+    // sent is not later.
+    private def waitAfterDown(): Unit = {
+        def left = lastDownSent.fold(0L)(t =>
+            TimeUnit.MILLISECONDS.toNanos(BATCH_INPUT_INTERVAL_MS) - (System.nanoTime - t))
+
+        // Again if the sleep ended early
+        var ns = left
+        while (ns > 0) {
+            TimeUnit.NANOSECONDS.sleep(ns)
+            ns = left
+        }
+    }
+
+    // The ups of the downs sent alone are sent here only, at exit too (closeOnSender). One tried
+    // before is not waited for: no down is sent alone while an up is unsent (sendDown).
     private def retryUnsent(withRetry: Boolean): Unit = {
-        if (unsent.nonEmpty)
+        if (unsent.nonEmpty) {
+            waitAfterDown()
             unsent = sendInOrder(withRetry, unsent)
+        }
     }
 
     // Sends ups after the unsent ones (in order, with retries); the rest stays unsent
@@ -151,45 +170,19 @@ object InputSender {
     private def isPausedSince(generation: Int): Boolean =
         Context.isPaused || Context.getPauseGeneration != generation
 
-    private def sendRelease(button: Int, press: Int, b: Batch): Unit = {
-        sentPresses(button).remove(press)
-        sendUps(b.inputs.toSeq)
-    }
-
     private def sendDown(b: Batch, button: Int, press: Int): Unit = {
-        handledPresses(button).add(press)
-
-        val sent =
-            if (unsent.nonEmpty) {
-                // Not before unsent ups: they would be sent after it, releasing it
-                logger.debug("InputSender: dropped a down (unsent ups)")
-                false
-            }
+        if (unsent.nonEmpty)
+            // Not before unsent ups: they would be sent after it, releasing it
+            logger.debug("InputSender: dropped a down (unsent ups)")
+        else if (Context.isPaused)
             // Paused (see Down): its up is dropped too (not sent, see Release)
-            else if (Context.isPaused) {
-                logger.debug("InputSender: dropped a down (Pause)")
-                false
-            }
-            else if (sendOne(b.inputs(0)))
-                true
-            else {
-                logger.warn("InputSender: SendInput failed (down)")
-                false
-            }
-
-        if (sent) sentPresses(button).add(press)
-
-        // The up of this press was queued before this down was (see sendNow): send it now, or
-        // drop it with its down. An earlier press's up is dropped: its down was handled before.
-        val early = earlyRelease(button)
-        earlyRelease(button) = None
-        early.foreach(r => r.kind match {
-            case Release(_, p) if p == press && sent =>
-                Thread.sleep(BATCH_INPUT_INTERVAL_MS)
-                sendRelease(button, press, r)
-            case _ =>
-                logger.debug("InputSender: dropped an up (its down was not sent)")
-        })
+            logger.debug("InputSender: dropped a down (Pause)")
+        else if (sendOne(b.inputs(0))) {
+            lastDownSent = Some(System.nanoTime)
+            sentPresses(button).add(press)
+        }
+        else
+            logger.warn("InputSender: SendInput failed (down)")
     }
 
     private def sendNow(b: Batch): Unit = {
@@ -206,12 +199,8 @@ object InputSender {
             case Down(button, press) =>
                 sendDown(b, button, press)
             case Release(button, press) =>
-                if (press != 0 && sentPresses(button).contains(press))
-                    sendRelease(button, press, b)
-                else if (press != 0 && !handledPresses(button).contains(press))
-                    // Its down is still queued (the up came first): wait for it. (If it never
-                    // comes, the up is dropped when the next down of the button is handled.)
-                    earlyRelease(button) = Some(b)
+                if (press != 0 && sentPresses(button).remove(press))
+                    sendUps(b.inputs.toSeq)
                 else
                     logger.debug("InputSender: dropped an up (its down was not sent)")
             case Click =>
@@ -234,8 +223,7 @@ object InputSender {
     // The hooks are removed (or about to be), and nothing drops the up of a down resent alone that
     // was not sent: it is sent only if that down was, or it would be an up without a down.
     private def upsAtExit(b: Batch): Seq[INPUT] = b.kind match {
-        case Release(button, press) if press != 0 && sentPresses(button).contains(press) =>
-            sentPresses(button).remove(press)
+        case Release(button, press) if press != 0 && sentPresses(button).remove(press) =>
             b.inputs.toSeq
         case _ =>
             logger.debug("InputSender: dropped (closing)")
