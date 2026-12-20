@@ -556,7 +556,7 @@ object Properties {
 
     // The same entries as the defaults (a path without case, as the lists look them up)
     private def isDefaultList(defaults: Array[String], entries: Array[String]): Boolean =
-        entries.length == defaults.length && entries.zip(defaults).forall { case (e, d) => e.equalsIgnoreCase(d) }
+        entries.map(Context.ProgramList.keyOf).sameElements(defaults.map(Context.ProgramList.keyOf))
 
     // A path on each line (no comments), the spaces at the ends and the empty lines ignored. Not
     // found: the defaults of the list (an empty file: none). Another error (e.g. locked) is thrown.

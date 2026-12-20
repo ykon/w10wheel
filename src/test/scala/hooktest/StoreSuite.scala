@@ -215,6 +215,27 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(status, None)
     }
 
+    test("a list is deleted as its defaults only if Windows takes the paths as the same") {
+        withFile { path =>
+            val list = path.resolveSibling("a.hscroll")
+            val defaults = Array("C:\\Windows\\explorer.exe")
+            def write(entry: String): Unit = {
+                Files.writeString(list, "old\r\n")
+                Properties.writeList(list, defaults, Array(entry))
+            }
+            // In another case: the defaults, deleted
+            write("c:\\WINDOWS\\Explorer.EXE")
+            assert(!Files.exists(list))
+            // Another folder, the dotless i (U+0131): "I" in upper case for Java, not for Windows
+            for (entry <- Seq("C:\\W\u0131ndows\\explorer.exe", "C:\\Other\\explorer.exe")) {
+                write(entry)
+                assert(Files.exists(list), entry)
+                assertEquals(Properties.readList(list, defaults).toList, List(entry))
+                Files.delete(list)
+            }
+        }
+    }
+
     test("dragThreshold is loaded in 0 - 500, else it is its default 0") {
         loadEmpty()
         assertEquals(Context.ForTests.defaultSetting(DataID.dragThreshold), Some("0"))
