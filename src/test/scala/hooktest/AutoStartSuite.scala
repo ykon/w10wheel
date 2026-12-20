@@ -83,6 +83,20 @@ class AutoStartSuite extends munit.FunSuite {
             .foreach(a => assert(!AutoStart.isCommandArguments(a), a))
     }
 
+    test("a command without the name of W10Wheel is not looked for, the others are") {
+        val read = scala.collection.mutable.ListBuffer.empty[String]
+        def starts(command: String): Boolean =
+            AutoStart.startsW10Wheel(command, c => { read += c; AutoStart.commandParts(c) })
+        for (c <- Seq("""\\server\share\tool.exe /start""", "notepad.exe", ""))
+            assert(!starts(c), c)
+        assertEquals(read.toList, Nil)
+
+        val commands = List("\"C:\\Tools\\w10wheel\" Left", "\"C:\\Tools\\W10WHEEL.EXE\"",
+                            "\"C:\\W10Wheel\\tool.exe\"", "\"C:\\Tools\\W10Wheel.exe\" --sendExit")
+        assertEquals(commands.map(starts), List(true, true, false, false))
+        assertEquals(read.toList, commands)
+    }
+
     private def cmdExe = new File(AutoStart.systemDirectory, "cmd.exe").getPath
 
     private def assertSamePath(found: Option[String], expected: String)(using munit.Location): Unit =
