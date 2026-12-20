@@ -1174,9 +1174,10 @@ object Context {
         startupProps.flatMap(_.getOption(DataID.adminCheck)).forall(s => !s.equalsIgnoreCase("false"))
 
     // Do not ask again (at startup, before the load): adminCheck false written in the file of the
-    // selected properties at once, its other lines kept. A new file has all the settings, as at a
-    // first store (their default values). Not if it cannot be written: asked again at the next
-    // startup.
+    // selected properties at once, its other lines kept. A new file of Default has all the settings,
+    // as at a first store (their default values). That of other properties, deleted during the
+    // question, is not written again (see storeProperties): the load after it fails, and tells it.
+    // Not stored then, nor if the file cannot be written: asked again at the next startup.
     def storeNoAdminCheck(): Unit = storeLock.synchronized {
         try {
             val path = getSelectedPropertiesPath
@@ -1185,7 +1186,7 @@ object Context {
                 file.setBoolean(DataID.adminCheck, false)
                 file.update(path, List(DataID.adminCheck))
             }
-            else {
+            else if (selectedProperties == DEFAULT_DEF) {
                 val file = currentSettings
                 file.setBoolean(DataID.adminCheck, false)
                 file.store(path)

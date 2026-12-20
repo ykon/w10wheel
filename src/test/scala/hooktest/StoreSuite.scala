@@ -156,6 +156,41 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM))
     }
 
+    test("do not ask again is stored in the properties selected, not in a new file of other than Default") {
+        loadEmpty()
+        val game = Properties.getPath("Game")
+        def files: List[String] = new File(Properties.USER_DIR).list().toList
+        Context.setSelectedProperties("Game")
+        try {
+            // Its other lines are kept
+            Files.writeString(game, "# mine\r\npollTimeout=400\r\n")
+            Context.storeNoAdminCheck()
+            assertEquals(Files.readString(game), "# mine\r\npollTimeout=400\r\nadminCheck=false\r\n")
+
+            // Deleted during the question of the administrator: not written again, nor by the load
+            // after it (which fails, and tells it), nor by a store
+            Files.delete(game)
+            Context.storeNoAdminCheck()
+            assertEquals(files, Nil)
+            Context.ForTests.forgetLoaded()
+            assert(Context.loadProperties.exists(_.contains("Game")))
+            Context.ForTests.setNumber(DataID.pollTimeout, 300)
+            Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
+            Context.storeProperties
+            assertEquals(files, Nil)
+        }
+        finally {
+            loadEmpty()
+        }
+
+        // Default may have no file yet: a new one with all the settings
+        Context.storeNoAdminCheck()
+        val text = Files.readString(propertiesPath)
+        assert(text.contains("adminCheck=false\r\n"), text)
+        assert(text.contains("pollTimeout=200\r\n"), text)
+        loadEmpty()
+    }
+
     test("a properties file not read is told at startup (returned) and by the Reload button, not by --sendReloadProp") {
         loadEmpty()
         Context.storeProperties
