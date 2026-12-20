@@ -156,6 +156,38 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM))
     }
 
+    test("a properties file not read is told at startup (returned) and by the Reload button, not by --sendReloadProp") {
+        loadEmpty()
+        Context.storeProperties
+        assertEquals(Context.loadProperties, None)
+        val shown = scala.collection.mutable.ListBuffer.empty[String]
+        val show = Dialog.showErrorMessage
+        Dialog.showErrorMessage = (msg, _) => shown += msg
+        try {
+            locked(propertiesPath) {
+                // At startup: for W10Wheel.init to show it once the hooks are installed
+                Context.ForTests.forgetLoaded()
+                val err = Context.loadProperties
+                assert(err.exists(_.contains(Properties.DEFAULT_DEF)), s"$err")
+                assertEquals(shown.toList, Nil)
+
+                Context.reloadProperties
+                assertEquals(shown.toList, Nil)
+
+                assert(!Context.ForTests.reloadFromDialog())
+                assertEquals(shown.toList, err.toList)
+            }
+            assert(Context.ForTests.reloadProperties())
+            locked(propertiesPath) {
+                // The settings dialog tells it
+                Context.reloadProperties
+                assertEquals(status, NOT_READ)
+            }
+            assertEquals(shown.length, 1)
+        }
+        finally Dialog.showErrorMessage = show
+    }
+
     test("the exclusions' store error is kept through a Reload that cannot read them") {
         loadEmpty()
         Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))

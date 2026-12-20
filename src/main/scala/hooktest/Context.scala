@@ -930,11 +930,12 @@ object Context {
         whyNotFileName(name).orElse(
             if (Properties.exists(name)) Some("Properties of this name already exist") else None)
 
-    // Reload, --sendReloadProp: the file of the selected properties read again (true if it has
-    // been). If it cannot be (e.g. locked), nothing changes: the settings stay as they are (still
-    // stored, if they were loaded), and why is shown.
+    // --sendReloadProp: the file of the selected properties read again (true if it has been). If it
+    // cannot be (e.g. locked), nothing changes: the settings stay as they are (still stored, if they
+    // were loaded). No box is shown (it would come over the program of the user, e.g. for a command
+    // of a script): the settings dialog tells it (storeStatus).
     private def tryReloadProperties(): Boolean =
-        loadPropertiesOf(selectedProperties, startup = false)
+        loadPropertiesOf(selectedProperties, startup = false).isRight
 
     def reloadProperties: Unit =
         tryReloadProperties()
@@ -988,10 +989,13 @@ object Context {
             case Left(e) =>
                 propertiesFile.loadError = Some(e)
                 refreshSettingsLater()
-                Dialog.errorMessage(s"${convLang("The properties file could not be read")}: $name\n\n${messageOf(e)}")
+                Dialog.errorMessage(notReadMessage(name, e))
                 false
         }
     }
+
+    private def notReadMessage(name: String, e: Throwable): String =
+        s"${convLang("The properties file could not be read")}: $name\n\n${messageOf(e)}"
 
     // The name of properties as shown: only Default is translated
     private def shownPropertiesName(name: String) =
@@ -2473,7 +2477,7 @@ object Context {
     }
 
     // The default values are kept (defaultProp) once, before the first read of a properties file is
-    // tried (readPropertiesOrShowError, at startup): the settings are the default values only then.
+    // tried (loadPropertiesOf, at startup): the settings are the default values only then.
     // Not after the first read that succeeds: if the one at startup fails, the settings changed
     // before the next would be taken for the default values.
     private var defaultSaved = false
@@ -2509,13 +2513,16 @@ object Context {
     }
 
     // Loads the selected properties at startup. If their file cannot be read, their lists of programs
-    // are still read and applied, each on its own.
-    def loadProperties: Boolean =
-        loadPropertiesOf(selectedProperties, startup = true)
+    // are still read and applied, each on its own, and the error to show is returned: later, not
+    // here, the hooks are not installed yet (W10Wheel.init).
+    def loadProperties: Option[String] = {
+        val name = selectedProperties
+        loadPropertiesOf(name, startup = true).left.toOption.map(e => notReadMessage(name, e))
+    }
 
     // Loads the properties name and selects them. If their file cannot be read, nothing changes
-    // (the settings, the properties selected, and whether they can be stored, see storeProperties)
-    // and an error is shown: false. Otherwise a failed Reload would keep the settings but stop
+    // (the settings, the properties selected, and whether they can be stored, see storeProperties):
+    // why (Left). Otherwise a failed Reload would keep the settings but stop
     // storing them, and switching to properties deleted since would apply the default values and
     // write the file again at the next store. At startup, the lists of programs do not depend on it:
     // nothing runs yet that would be kept (e.g. a program excluded would scroll).
@@ -2524,9 +2531,11 @@ object Context {
     // of the stores (see storeLock). Read before, it could be read before a store in progress on the
     // Swing thread had written it, and its older settings applied after (the store's would run
     // until the next load, and be written over by the next store).
-    private def loadPropertiesOf(name: String, startup: Boolean): Boolean = storeLock.synchronized {
-        readPropertiesOrShowError(name) match {
-            case None =>
+    private def loadPropertiesOf(name: String, startup: Boolean): Either[Throwable, Unit] = storeLock.synchronized {
+        saveDefaultsOnce()
+        readProperties(name) match {
+            case Left(e) =>
+                propertiesFile.loadError = Some(e)
                 if (startup) {
                     // The settings running (the default values): those changed from now on are not
                     // stored. The lists are, as their files were read (storeProperties).
@@ -2534,22 +2543,10 @@ object Context {
                     applyLists(name, readLists(name))
                 }
                 refreshSettingsLater()
-                false
-            case Some(p) =>
+                Left(e)
+            case Right(p) =>
                 selectProperties(name, p, readLists(name))
-                true
-        }
-    }
-
-    // readProperties, with an error shown if the file cannot be read
-    private def readPropertiesOrShowError(name: String): Option[Properties.SProperties] = {
-        saveDefaultsOnce()
-        readProperties(name) match {
-            case Right(p) => Some(p)
-            case Left(e) =>
-                propertiesFile.loadError = Some(e)
-                Dialog.errorMessage(s"${convLang("The properties file could not be read")}: $name\n\n${messageOf(e)}")
-                None
+                Right(())
         }
     }
 
@@ -2915,6 +2912,8 @@ object Context {
         def remapDialog: RemapDialog = getRemapDialog
         // The properties files (in Properties.USER_DIR)
         def reloadProperties(): Boolean = tryReloadProperties()
+        // Reload of the settings dialog
+        def reloadFromDialog(): Boolean = Context.reloadFromDialog()
         // As before the first load (at startup): the properties not loaded, nor their lists
         def forgetLoaded(): Unit = storeLock.synchronized {
             propertiesFile.loaded = false

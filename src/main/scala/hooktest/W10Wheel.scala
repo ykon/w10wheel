@@ -195,9 +195,10 @@ object W10Wheel {
         // restored already: nothing done).
         Runtime.getRuntime.addShutdownHook(new Thread(() => Windows.closeCursor(), "W10Wheel cursor"))
 
-        // If the file cannot be read (an error is shown), the default settings are used, and not
-        // stored (Context.storeProperties)
-        ctx.loadProperties
+        // If the file cannot be read, the default settings are used, and not stored
+        // (Context.storeProperties). The error is shown from the message loop, once the hooks are
+        // installed: they do not wait for the user to close it (Dialog.onUI).
+        ctx.loadProperties.foreach(err => HookThread.post(() => Dialog.errorMessage(err)))
         // The mapping of the buttons (a file of its own, for all the properties): after the trigger
         // (a conflict with it pauses remapping), before the mouse hook
         Remap.load()

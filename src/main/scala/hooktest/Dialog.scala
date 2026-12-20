@@ -16,7 +16,7 @@ import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
 // The message boxes (Swing, JOptionPane), in the language of W10Wheel.
 //
 // The thread: shown at once on the Swing thread. From the hook thread while its loop runs (e.g. an
-// error of a load by --sendReloadProp), later on the Swing thread: the hooks must not wait for it.
+// error of the load at startup), later on the Swing thread: the hooks must not wait for it.
 // Else (at startup and exit, before the hooks run), shown and waited for.
 object Dialog {
     private val logger = Logger.getLogger()
