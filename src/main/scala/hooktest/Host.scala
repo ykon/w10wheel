@@ -68,9 +68,11 @@ object Host {
     private def callNextHook(hhk: HHOOK, nCode: Int, wParam: WPARAM, ptr: Pointer): LRESULT =
         u32.CallNextHookEx(hhk, nCode, wParam, new LPARAM(Pointer.nativeValue(ptr)))
 
-    // The cursor position (GetCursorPos) in pt: whether it could be read
-    @volatile var getCursorPos: POINT => Boolean =
-        pt => u32.GetCursorPos(pt)
+    // The cursor position (GetCursorPos): None if it cannot be read
+    @volatile var getCursorPos: () => Option[POINT] = () => {
+        val pt = new POINT
+        if (u32.GetCursorPos(pt)) Some(pt) else None
+    }
 
     // The window at a point (WindowFromPoint: null if none), its top-level window (GetAncestor
     // GA_ROOT), the process of a window (GetWindowThreadProcessId: 0 if the window is gone) and the

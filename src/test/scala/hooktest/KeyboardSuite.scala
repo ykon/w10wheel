@@ -177,6 +177,24 @@ class KeyboardSuite extends munit.FunSuite {
         notScrolling()
     }
 
+    test("the trigger key scrolls if the cursor position cannot be read, no window looked up at (0, 0)") {
+        val vk = kb()
+        exclude()
+        addExcludedPoint(0, 0)
+        setCursor(0, 0)
+        assertEquals(keyDown(vk, 10), Pass)
+        assertEquals(keyUp(vk, 20), Pass)
+
+        cursorFails = true
+        assertEquals(Windows.getCursorPos, None)
+        assertEquals(keyDown(vk, 100), Suppress)
+        scrolling()
+        rawMove(0, 30)
+        assertEquals(keyUp(vk, 1000), Suppress)
+        notScrolling()
+        assert(takeSent(1, 500).nonEmpty)
+    }
+
     test("a lost keyboard hook forgets the passed keys") {
         val vk = kb()
         exclude()

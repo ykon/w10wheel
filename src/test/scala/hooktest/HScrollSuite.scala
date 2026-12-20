@@ -67,6 +67,22 @@ class HScrollSuite extends munit.FunSuite {
         assertEquals(takePosted(), linesPosted(LIST_SINK, code, Math.abs(lines), LIST_HBAR))
     }
 
+    test("the keyboard trigger takes the window under the cursor, none if its position cannot be read") {
+        for (fails <- Seq(false, true)) {
+            reset(DataID.None, DataID.VK_LMENU)
+            addHScrollPoint(0, 0, LIST_VIEW)
+            setPrograms(HSCROLL_PROGRAM)
+            setCursor(0, 0)
+            cursorFails = fails
+            keyDown(VK_LMENU, 100)
+            assert(isScrolling)
+            rawMove(100, 0)
+            keyUp(VK_LMENU, 1000)
+            assertEquals(hWheels(takeSent(if (fails) 1 else Int.MaxValue, if (fails) 500 else 100)).nonEmpty, fails)
+            assertEquals(takePosted().nonEmpty, !fails)
+        }
+    }
+
     test("a window with its own horizontal scroll bar gets the messages itself") {
         reset(DataID.Middle, DataID.None)
         addHScrollPoint(100, 100, TREE_VIEW)

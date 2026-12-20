@@ -711,6 +711,14 @@ object AutoStart {
         }
     }
 
+    // Whether a command line starts W10Wheel (not a command: isCommandArguments). One without its name
+    // does not: its parts are not looked for (commandParts looks for files: those of the other
+    // programs, e.g. on a network drive not connected, could take long).
+    private[hooktest] def startsW10Wheel(command: String,
+                                         parts: String => Option[(String, String)] = commandParts): Boolean =
+        command.toLowerCase(java.util.Locale.ROOT).contains("w10wheel") &&
+        parts(command).exists((program, args) => isW10WheelProgram(program) && !isCommandArguments(args))
+
     // The Run values of this user and of all users (also those of the 32-bit programs) that start
     // W10Wheel (not a command: isCommandArguments)
     private def findRunValues(): Seq[Found] = {
@@ -718,7 +726,7 @@ object AutoStart {
             (hive, view) <- Seq((Hive.CurrentUser, View.Default), (Hive.LocalMachine, View.Registry64),
                                 (Hive.LocalMachine, View.Registry32))
             (name, c) <- runValues(hive, view)
-            if commandParts(c).exists((program, args) => isW10WheelProgram(program) && !isCommandArguments(args))
+            if startsW10Wheel(c)
         } yield Found.RunValue(hive, view, name, c)
     }
 

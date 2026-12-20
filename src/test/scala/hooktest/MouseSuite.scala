@@ -625,19 +625,22 @@ class MouseSuite extends munit.FunSuite {
         assert(wheelsOf(takeSent(Int.MaxValue, 200)) > 0)
     }
 
-    test("a drag that only scrolled changes the cursor at its first move, also once released") {
-        // dragThreshold 0, at the top edge: a move up scrolls with no move of the hook, released
-        // (draggedLock), then a move down changes the cursor (once: the three system cursors)
+    test("a drag changes the cursor at its first wheel event if it has not moved, once") {
+        // dragThreshold 0, at the top edge: a move up scrolls with no move of the hook, and changes
+        // the cursor (once: the three system cursors), not again when it moves once released
+        // (draggedLock)
         reset(DataID.RightDrag, DataID.None)
         Context.ForTests.setDraggedLock(true)
         Context.ForTests.setBoolean(DataID.cursorChange, true)
         Context.ForTests.setBoolean(DataID.vhAdjusterMode, false)
         assertEquals(down(Right, 500, 0, 100), Suppress)
         assertEquals(move(500, 0, 110), Suppress)
+        val changes = cursorSets.get
+        rawMove(0, -30)
+        assertEquals(cursorSets.get, changes + 3)
         rawMove(0, -30)
         assertEquals(up(Right, 500, 0, 200), Suppress)
         scrolling()
-        val changes = cursorSets.get
         assertEquals(move(500, 5, 300), Suppress)
         assertEquals(cursorSets.get, changes + 3)
         assertEquals(move(500, 9, 310), Suppress)
@@ -646,6 +649,41 @@ class MouseSuite extends munit.FunSuite {
         notScrolling()
         assertEquals(up(Right, 500, 0, 450), Suppress)
         assertEquals(buttonsOf(takeSent(Int.MaxValue, 200)), Nil)
+    }
+
+    test("a drag changes the cursor by the same conditions at its first move and its first wheel event") {
+        def changesOf(cursorChange: Boolean, vhAdjuster: Boolean)(f: => Unit): Int = {
+            reset(DataID.RightDrag, DataID.None)
+            Context.ForTests.setBoolean(DataID.cursorChange, cursorChange)
+            Context.ForTests.setBoolean(DataID.vhAdjusterMode, vhAdjuster)
+            assertEquals(down(Right, 500, 400, 100), Suppress)
+            val changes = cursorSets.get
+            f
+            val res = cursorSets.get - changes
+            up(Right, 500, 400, 1000)
+            notScrolling()
+            res
+        }
+        def moved(): Unit = assertEquals(move(500, 405, 110), Suppress)
+        def scrolled(): Unit = rawMove(0, 30)
+        try {
+            // Moved before it scrolls: not changed again
+            assertEquals(changesOf(true, false) { moved(); scrolled(); moved() }, 3)
+            assertEquals(changesOf(true, false)(scrolled()), 3)
+            // A move that sends no wheel event (within verticalThreshold) does not change it
+            Context.ForTests.setNumber(DataID.verticalThreshold, 50)
+            assertEquals(changesOf(true, false)(scrolled()), 0)
+            Context.ForTests.setNumber(DataID.verticalThreshold, 0)
+            assertEquals(changesOf(false, false) { scrolled(); moved() }, 0)
+            // VH Adjuster: by the direction of the scroll only
+            assertEquals(changesOf(true, true)(moved()), 0)
+            assertEquals(changesOf(true, true)(scrolled()), 3)
+        }
+        finally {
+            Context.ForTests.setNumber(DataID.verticalThreshold, 0)
+            Context.ForTests.setBoolean(DataID.vhAdjusterMode, false)
+            Context.ForTests.setBoolean(DataID.cursorChange, true)
+        }
     }
 
     test("a click of the drag trigger leaves nothing to the keyboard trigger's scroll") {
@@ -668,6 +706,23 @@ class MouseSuite extends munit.FunSuite {
             assertEquals(keyUp(VK_LMENU, 1000), Suppress)
             notScrolling()
         }
+    }
+
+    test("an X button that is neither X1 nor X2 is passed, not taken as X2") {
+        def pass(time: Int)(using munit.Location): Unit = for (n <- Seq(0, 3, 0x8000)) {
+            assertEquals(xEvent(true, n, 10, 10, time), Pass, s"$n")
+            assertEquals(xEvent(false, n, 10, 10, time + 1), Pass, s"$n")
+        }
+        reset(DataID.X2, DataID.None)
+        pass(100)
+        notScrolling()
+        // It does not end the scroll of X2, held as its up is not X2's
+        assertEquals(down(X2, 10, 10, 200), Suppress)
+        scrolling()
+        pass(1000)
+        scrolling()
+        assertEquals(up(X2, 10, 10, 1100), Suppress)
+        notScrolling()
     }
 
     test("the Left trigger passes the right button alone") {

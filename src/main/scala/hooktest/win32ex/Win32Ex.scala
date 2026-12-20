@@ -179,8 +179,8 @@ trait User32ExTrait extends User32
                             lpdwResult: BaseTSD.ULONG_PTRByReference): LRESULT
 }
 // The apps (UWP and the packaged programs) known by their AUMID (Application User Model ID):
-// Host.appIdOfProcess, Host.appIdOfFrame, Apps. The replacement of a file: Properties. Not in
-// jna-platform.
+// Host.appIdOfProcess, Host.appIdOfFrame, Apps. The replacement of a file: Properties. The lock of
+// a file: PreventMultiInstance. Not in jna-platform.
 object Kernel32Ex {
     val REPLACEFILE_IGNORE_MERGE_ERRORS = 0x2
 
@@ -188,6 +188,18 @@ object Kernel32Ex {
     val AUMID_MAX_LENGTH = 130
 
     val INSTANCE = Native.load("kernel32", classOf[Kernel32ExTrait])
+
+    // The path given to a function of Windows called directly (CreateFileW, ReplaceFileW): W10Wheel is
+    // not long path aware (no longPathAware in a manifest), so a long full path fails there, which
+    // the file APIs of Java open (they add the prefix of an extended-length path themselves, from
+    // 248 characters). The same prefix here: \\?\ (\\?\UNC\ for a network path), on the full path
+    // normalized (Windows does not normalize an extended-length path).
+    def win32Path(path: java.nio.file.Path): String = {
+        val full = path.toAbsolutePath.normalize.toString
+        if (full.length < 248 || full.startsWith("""\\?\""") || full.startsWith("""\\.\""")) full
+        else if (full.startsWith("""\\""")) """\\?\UNC\""" + full.substring(2)
+        else """\\?\""" + full
+    }
 }
 
 trait Kernel32ExTrait extends com.sun.jna.win32.StdCallLibrary {
@@ -208,6 +220,11 @@ trait Kernel32ExTrait extends com.sun.jna.win32.StdCallLibrary {
     // the last two are reserved (null).
     def ReplaceFileW(replaced: WString, replacement: WString, backup: WString, flags: Int, exclude: Pointer,
                      reserved: Pointer): Boolean
+
+    // A part of a file locked (its offset and length, each in two halves), not waited for: fails with
+    // ERROR_LOCK_VIOLATION if another handle has a lock in it. Released when the handle is closed.
+    def LockFile(file: com.sun.jna.platform.win32.WinNT.HANDLE, offsetLow: Int, offsetHigh: Int, lengthLow: Int,
+                 lengthHigh: Int): Boolean
 }
 
 object Shell32Ex {

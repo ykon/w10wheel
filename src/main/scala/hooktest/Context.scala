@@ -391,7 +391,7 @@ object Context {
             if (canStart && !mode && Windows.registerRawInput) {
                 stime = info.time
                 setStartPoint(info.pt.x, info.pt.y)
-                Windows.initScroll
+                Windows.initScroll()
 
                 if (cursorChange && !firstTrigger.isDrag)
                     Windows.changeCursorV
@@ -406,9 +406,10 @@ object Context {
         def start(kinfo: KHookInfo) = {
             if (canStart && !mode && Windows.registerRawInput) {
                 stime = kinfo.time
+                // Scrolls without it too: the wheel goes where the cursor is, whatever its point
                 val pt = Windows.getCursorPos
-                setStartPoint(pt.x, pt.y)
-                Windows.initScroll
+                setStartPoint(pt.fold(0)(_.x), pt.fold(0)(_.y))
+                Windows.initScroll(pt.isDefined)
 
                 if (cursorChange)
                     Windows.changeCursorV
@@ -480,7 +481,13 @@ object Context {
     def setReleasedScrollMode = Scroll.releasedMode = true
 
     def isScrolled = Scroll.scrolled
-    def setScrolled(): Unit = Scroll.scrolled = true
+    // Before each wheel event is sent: the first tells the drag trigger's handler
+    def setScrolled(): Unit = {
+        if (!Scroll.scrolled) {
+            Scroll.scrolled = true
+            EventHandler.dragScrolled()
+        }
+    }
     def getDragThreshold = Scroll.dragThreshold
     // The scroll of a drag trigger held until its move passes dragThreshold (see Scroll.start), and
     // let go (EventHandler.dragStart)
@@ -923,11 +930,12 @@ object Context {
         whyNotFileName(name).orElse(
             if (Properties.exists(name)) Some("Properties of this name already exist") else None)
 
-    // Reload, --sendReloadProp: the file of the selected properties read again (true if it has
-    // been). If it cannot be (e.g. locked), nothing changes: the settings stay as they are (still
-    // stored, if they were loaded), and why is shown.
+    // --sendReloadProp: the file of the selected properties read again (true if it has been). If it
+    // cannot be (e.g. locked), nothing changes: the settings stay as they are (still stored, if they
+    // were loaded). No box is shown (it would come over the program of the user, e.g. for a command
+    // of a script): the settings dialog tells it (storeStatus).
     private def tryReloadProperties(): Boolean =
-        loadProperties
+        loadPropertiesOf(selectedProperties, startup = false).isRight
 
     def reloadProperties: Unit =
         tryReloadProperties()
@@ -981,10 +989,13 @@ object Context {
             case Left(e) =>
                 propertiesFile.loadError = Some(e)
                 refreshSettingsLater()
-                Dialog.errorMessage(s"${convLang("The properties file could not be read")}: $name\n\n${messageOf(e)}")
+                Dialog.errorMessage(notReadMessage(name, e))
                 false
         }
     }
+
+    private def notReadMessage(name: String, e: Throwable): String =
+        s"${convLang("The properties file could not be read")}: $name\n\n${messageOf(e)}"
 
     // The name of properties as shown: only Default is translated
     private def shownPropertiesName(name: String) =
@@ -1163,9 +1174,10 @@ object Context {
         startupProps.flatMap(_.getOption(DataID.adminCheck)).forall(s => !s.equalsIgnoreCase("false"))
 
     // Do not ask again (at startup, before the load): adminCheck false written in the file of the
-    // selected properties at once, its other lines kept. A new file has all the settings, as at a
-    // first store (their default values). Not if it cannot be written: asked again at the next
-    // startup.
+    // selected properties at once, its other lines kept. A new file of Default has all the settings,
+    // as at a first store (their default values). That of other properties, deleted during the
+    // question, is not written again (see storeProperties): the load after it fails, and tells it.
+    // Not stored then, nor if the file cannot be written: asked again at the next startup.
     def storeNoAdminCheck(): Unit = storeLock.synchronized {
         try {
             val path = getSelectedPropertiesPath
@@ -1174,7 +1186,7 @@ object Context {
                 file.setBoolean(DataID.adminCheck, false)
                 file.update(path, List(DataID.adminCheck))
             }
-            else {
+            else if (selectedProperties == DEFAULT_DEF) {
                 val file = currentSettings
                 file.setBoolean(DataID.adminCheck, false)
                 file.store(path)
@@ -1607,7 +1619,7 @@ object Context {
         dialog.addPropertiesComboBox(
             // Only Default is translated: the other names are the user's
             () => (DEFAULT_DEF -> convLang(DEFAULT_DEF)) +:
-                  Properties.getPropFiles.toSeq.map(Properties.getUserDefName).sorted.map(n => n -> n),
+                  Properties.getUserDefNames.map(n => n -> n),
             name => name == selectedProperties,
             name => switchProperties(owner, name))
         dialog.addPropertiesButton("Add", () => addProperties(owner))
@@ -2241,7 +2253,7 @@ object Context {
     }
 
     // The properties file: not loaded if it could not be read (e.g. locked), then its settings are
-    // not stored. Its errors are told in the settings dialog, and cleared by a load that succeeds.
+    // not stored (the lists of programs, in files of their own, are). Its errors are told in the settings dialog, and cleared by a load that succeeds.
     private val propertiesFile = new FileState
 
     // The message of an error as shown (some have none)
@@ -2385,7 +2397,8 @@ object Context {
             }
         }
 
-    // With the properties of name (selectProperties: they are loaded), read (readLists). If the
+    // With the properties of name (selectProperties, or at startup if their file could not be read:
+    // loadPropertiesOf), read (readLists). If the
     // file could not be read (e.g. being written by an editor, or scanned), at a Reload (the same
     // properties): the list running is kept, as Reload keeps the settings when the properties file
     // cannot be read (they were in the list until then), and its changes are not stored until the
@@ -2414,12 +2427,16 @@ object Context {
         f.name = Some(name)
     }
 
+    // The lists read (readLists, in the order of programListFiles)
+    private def applyLists(name: String, lists: Seq[Either[Throwable, Array[String]]]): Unit =
+        programListFiles.zip(lists).foreach { case (f, read) => applyList(f, name, read) }
+
     // The changes of a list are not stored yet (or could not be)
     private def listsUnstored: Boolean =
         programListFiles.exists(_.unstored)
 
-    // With the settings (storeProperties), for the properties of name: only if they have been loaded
-    // and have changed. The whole file written, or deleted if the list is the defaults.
+    // With the settings (storeProperties), for the properties of name: only if its file has been read
+    // (whether the settings have been or not) and it has changed. The whole file written, or deleted if the list is the defaults.
     private def storeList(f: ProgramListFile, name: String): Unit = {
         val current = f.list.programs
         if (f.file.loaded && f.unstored) {
@@ -2461,7 +2478,7 @@ object Context {
     }
 
     // The default values are kept (defaultProp) once, before the first read of a properties file is
-    // tried (readPropertiesOrShowError, at startup): the settings are the default values only then.
+    // tried (loadPropertiesOf, at startup): the settings are the default values only then.
     // Not after the first read that succeeds: if the one at startup fails, the settings changed
     // before the next would be taken for the default values.
     private var defaultSaved = false
@@ -2496,43 +2513,41 @@ object Context {
         }
     }
 
-    // Loads the selected properties (Reload, and at startup)
-    def loadProperties: Boolean =
-        loadPropertiesOf(selectedProperties)
+    // Loads the selected properties at startup. If their file cannot be read, their lists of programs
+    // are still read and applied, each on its own, and the error to show is returned: later, not
+    // here, the hooks are not installed yet (W10Wheel.init).
+    def loadProperties: Option[String] = {
+        val name = selectedProperties
+        loadPropertiesOf(name, startup = true).left.toOption.map(e => notReadMessage(name, e))
+    }
 
     // Loads the properties name and selects them. If their file cannot be read, nothing changes
-    // (the settings, the properties selected, and whether they can be stored, see storeProperties)
-    // and an error is shown: false. Otherwise a failed Reload would keep the settings but stop
+    // (the settings, the properties selected, and whether they can be stored, see storeProperties):
+    // why (Left). Otherwise a failed Reload would keep the settings but stop
     // storing them, and switching to properties deleted since would apply the default values and
-    // write the file again at the next store.
+    // write the file again at the next store. At startup, the lists of programs do not depend on it:
+    // nothing runs yet that would be kept (e.g. a program excluded would scroll).
     //
     // On the hook thread (at startup, --sendReloadProp): the file is read and applied under the lock
     // of the stores (see storeLock). Read before, it could be read before a store in progress on the
     // Swing thread had written it, and its older settings applied after (the store's would run
     // until the next load, and be written over by the next store).
-    private def loadPropertiesOf(name: String): Boolean = storeLock.synchronized {
-        readPropertiesOrShowError(name) match {
-            case None =>
-                // At startup: the settings running (the default values), those changed from now on
-                // are not stored
-                if (!propertiesFile.loaded) storedSettings = currentSettings
-                refreshSettingsLater()
-                false
-            case Some(p) =>
-                selectProperties(name, p, readLists(name))
-                true
-        }
-    }
-
-    // readProperties, with an error shown if the file cannot be read
-    private def readPropertiesOrShowError(name: String): Option[Properties.SProperties] = {
+    private def loadPropertiesOf(name: String, startup: Boolean): Either[Throwable, Unit] = storeLock.synchronized {
         saveDefaultsOnce()
         readProperties(name) match {
-            case Right(p) => Some(p)
             case Left(e) =>
                 propertiesFile.loadError = Some(e)
-                Dialog.errorMessage(s"${convLang("The properties file could not be read")}: $name\n\n${messageOf(e)}")
-                None
+                if (startup) {
+                    // The settings running (the default values): those changed from now on are not
+                    // stored. The lists are, as their files were read (storeProperties).
+                    storedSettings = currentSettings
+                    applyLists(name, readLists(name))
+                }
+                refreshSettingsLater()
+                Left(e)
+            case Right(p) =>
+                selectProperties(name, p, readLists(name))
+                Right(())
         }
     }
 
@@ -2559,7 +2574,7 @@ object Context {
             case e: Exception => logger.warn(s"load: ${e.toString}")
         }
         storedSettings = currentSettings
-        programListFiles.zip(lists).foreach { case (f, read) => applyList(f, name, read) }
+        applyLists(name, lists)
         // A double trigger's wait in progress for a down over a program excluded now ends (its down
         // resent), as scroll mode has ended (applyProperties): the other button pressed there would
         // start scroll mode over it
@@ -2730,27 +2745,29 @@ object Context {
         // settings have changed, they are not stored, which is told. Not stored if the properties
         // could not be loaded (the settings would be those of other properties, or defaults). The
         // lists of programs are stored too, in their files (storeList), whether the settings could
-        // be written or not; not for other properties whose file is not found (their lists would
+        // be read, or written, or not; not for other properties whose file is not found (their lists would
         // remain without them).
         try {
+            val name = selectedProperties
+            val path = getSelectedPropertiesPath
+            val exists = java.nio.file.Files.exists(path)
+            def notFound() =
+                new NoSuchFileException(path.toString, null, s"${convLang("Properties does not exist")}: $name")
+
+            if (exists || name == DEFAULT_DEF)
+                programListFiles.foreach(storeList(_, name))
+            else
+                // The lists changed are not stored either (not for these properties): told as their
+                // error, also if only they have changed (none if they are as stored)
+                programListFiles.foreach(f => f.file.storeError = if (f.unstored) Some(notFound()) else None)
+
             if (!propertiesFile.loaded)
                 logger.debug("Not loaded properties")
             else {
-                val name = selectedProperties
-                val path = getSelectedPropertiesPath
                 val current = currentSettings
                 val changed = changedSettings(current)
-                val exists = java.nio.file.Files.exists(path)
-
-                if (exists || name == DEFAULT_DEF)
-                    programListFiles.foreach(storeList(_, name))
 
                 if (!exists && name != DEFAULT_DEF) {
-                    def notFound() =
-                        new NoSuchFileException(path.toString, null, s"${convLang("Properties does not exist")}: $name")
-                    // The lists changed are not stored either (not for these properties): told as
-                    // their error, also if only they have changed (none if they are as stored)
-                    programListFiles.foreach(f => f.file.storeError = if (f.unstored) Some(notFound()) else None)
                     if (changed.nonEmpty)
                         throw notFound()
                     logger.debug("Properties file not found, not changed")
@@ -2896,8 +2913,19 @@ object Context {
         def remapDialog: RemapDialog = getRemapDialog
         // The properties files (in Properties.USER_DIR)
         def reloadProperties(): Boolean = tryReloadProperties()
-        // As before the first load (at startup): the properties not loaded
-        def forgetLoaded(): Unit = storeLock.synchronized { propertiesFile.loaded = false }
+        // Reload of the settings dialog
+        def reloadFromDialog(): Boolean = Context.reloadFromDialog()
+        // As by Exit (exitAction), without ending the loop
+        def setExitRequested(b: Boolean): Unit = exitRequested = b
+        // As before the first load (at startup): the properties not loaded, nor their lists
+        def forgetLoaded(): Unit = storeLock.synchronized {
+            propertiesFile.loaded = false
+            programListFiles.foreach { f =>
+                f.list.setPrograms(Seq.empty)
+                f.file.loaded = false
+                f.name = None
+            }
+        }
         def storeStatus: Option[String] = Context.storeStatus
         def unstoredReason(settingsUnstored: Boolean): Option[Throwable] = Context.unstoredReason(settingsUnstored)
         def defaultSetting(key: String): Option[String] = defaultProp.getOption(key)

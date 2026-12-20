@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{ AccessDeniedException, Files, Path }
 import java.nio.file.attribute.{ AclEntry, AclEntryPermission, AclEntryType, AclFileAttributeView }
 
+import javax.swing.SwingUtilities
+
 import scala.util.Using
 
 import com.sun.jna.platform.win32.{ Kernel32, WinBase, WinNT }
@@ -103,6 +105,148 @@ class StoreSuite extends munit.FunSuite {
         Context.ForTests.setNumber(DataID.pollTimeout, 400)
         Context.storeProperties
         assertEquals(Files.readString(propertiesPath), before)
+    }
+
+    test("the lists of programs are read and stored at startup without the properties file, each on its own") {
+        val hScrollPath = Properties.getListPath(Properties.HSCROLL_EXT, Properties.DEFAULT_DEF)
+        val NOT_LOADED = Some("The properties file could not be read: changes are not saved")
+        loadEmpty()
+        Context.ForTests.setNumber(DataID.pollTimeout, 300)
+        Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
+        Context.ForTests.setHScrollPrograms(Seq(HSCROLL_PROGRAM, OTHER_PROGRAM))
+        Context.storeProperties
+        val before = Files.readString(propertiesPath)
+
+        // The properties file cannot be read: both lists are, and their changes are stored
+        Context.ForTests.forgetLoaded()
+        locked(propertiesPath) {
+            Context.loadProperties
+            assertEquals(status, NOT_LOADED)
+            assertEquals(Context.getExcludedPrograms, Vector(EXCLUDED_PROGRAM))
+            assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM, OTHER_PROGRAM))
+            Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM, OTHER_PROGRAM))
+            Context.storeProperties
+        }
+        assertEquals(Files.readString(exclusionsPath), s"$EXCLUDED_PROGRAM\r\n$OTHER_PROGRAM\r\n")
+        assertEquals(Files.readString(propertiesPath), before)
+
+        // Nor one of the lists: the other is read, and only that one is stored
+        Context.ForTests.forgetLoaded()
+        locked(propertiesPath) {
+            locked(exclusionsPath) {
+                Context.loadProperties
+            }
+            assertEquals(Context.getExcludedPrograms, Vector.empty)
+            assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM, OTHER_PROGRAM))
+            Context.ForTests.setExcludedPrograms(Seq(OTHER_PROGRAM))
+            Context.ForTests.setHScrollPrograms(Seq(OTHER_PROGRAM))
+            Context.storeProperties
+        }
+        assertEquals(Files.readString(exclusionsPath), s"$EXCLUDED_PROGRAM\r\n$OTHER_PROGRAM\r\n")
+        assertEquals(Files.readString(hScrollPath), s"$OTHER_PROGRAM\r\n")
+
+        // A Reload that fails changes nothing: the lists are not read again
+        Context.ForTests.forgetLoaded()
+        locked(propertiesPath) {
+            Context.loadProperties
+            Files.writeString(hScrollPath, s"$HSCROLL_PROGRAM\r\n")
+            assert(!Context.ForTests.reloadProperties())
+            assertEquals(Context.getHScrollPrograms, Vector(OTHER_PROGRAM))
+        }
+        assert(Context.ForTests.reloadProperties())
+        assertEquals(status, None)
+        assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM))
+    }
+
+    test("do not ask again is stored in the properties selected, not in a new file of other than Default") {
+        loadEmpty()
+        val game = Properties.getPath("Game")
+        def files: List[String] = new File(Properties.USER_DIR).list().toList
+        Context.setSelectedProperties("Game")
+        try {
+            // Its other lines are kept
+            Files.writeString(game, "# mine\r\npollTimeout=400\r\n")
+            Context.storeNoAdminCheck()
+            assertEquals(Files.readString(game), "# mine\r\npollTimeout=400\r\nadminCheck=false\r\n")
+
+            // Deleted during the question of the administrator: not written again, nor by the load
+            // after it (which fails, and tells it), nor by a store
+            Files.delete(game)
+            Context.storeNoAdminCheck()
+            assertEquals(files, Nil)
+            Context.ForTests.forgetLoaded()
+            assert(Context.loadProperties.exists(_.contains("Game")))
+            Context.ForTests.setNumber(DataID.pollTimeout, 300)
+            Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
+            Context.storeProperties
+            assertEquals(files, Nil)
+        }
+        finally {
+            loadEmpty()
+        }
+
+        // Default may have no file yet: a new one with all the settings
+        Context.storeNoAdminCheck()
+        val text = Files.readString(propertiesPath)
+        assert(text.contains("adminCheck=false\r\n"), text)
+        assert(text.contains("pollTimeout=200\r\n"), text)
+        loadEmpty()
+    }
+
+    test("a properties file not read is told at startup (returned) and by the Reload button, not by --sendReloadProp") {
+        loadEmpty()
+        Context.storeProperties
+        assertEquals(Context.loadProperties, None)
+        val shown = scala.collection.mutable.ListBuffer.empty[String]
+        val show = Dialog.showErrorMessage
+        Dialog.showErrorMessage = (msg, _) => shown += msg
+        try {
+            locked(propertiesPath) {
+                // At startup: for W10Wheel.init to show it once the hooks are installed
+                Context.ForTests.forgetLoaded()
+                val err = Context.loadProperties
+                assert(err.exists(_.contains(Properties.DEFAULT_DEF)), s"$err")
+                assertEquals(shown.toList, Nil)
+
+                Context.reloadProperties
+                assertEquals(shown.toList, Nil)
+
+                assert(!Context.ForTests.reloadFromDialog())
+                assertEquals(shown.toList, err.toList)
+            }
+            assert(Context.ForTests.reloadProperties())
+            locked(propertiesPath) {
+                // The settings dialog tells it
+                Context.reloadProperties
+                assertEquals(status, NOT_READ)
+            }
+            assertEquals(shown.length, 1)
+        }
+        finally Dialog.showErrorMessage = show
+    }
+
+    test("the error of the properties at startup is not shown once Exit is asked") {
+        val shown = scala.collection.mutable.ListBuffer.empty[String]
+        val show = Dialog.showErrorMessage
+        Dialog.showErrorMessage = (msg, _) => shown += msg
+        def flush(): Unit = SwingUtilities.invokeAndWait(() => ())
+        try {
+            W10Wheel.showStartupError("one")
+            flush()
+            assertEquals(shown.toList, List("one"))
+
+            // Asked after the error was passed to the Swing thread, before it is shown there
+            SwingUtilities.invokeAndWait { () =>
+                W10Wheel.showStartupError("two")
+                Context.ForTests.setExitRequested(true)
+            }
+            flush()
+            assertEquals(shown.toList, List("one"))
+        }
+        finally {
+            Context.ForTests.setExitRequested(false)
+            Dialog.showErrorMessage = show
+        }
     }
 
     test("the exclusions' store error is kept through a Reload that cannot read them") {
@@ -614,6 +758,19 @@ class StoreSuite extends munit.FunSuite {
         // The pair fits whole, or is left out whole
         assertEquals(Properties.tempName("n" * (max - 2) + pair + "n", suffix), "n" * (max - 2) + pair + suffix)
         assertEquals(Properties.tempName("n" * (max - 1) + pair, suffix), "n" * (max - 1) + suffix)
+    }
+
+    test("the names of the properties are listed without case, as Windows compares them") {
+        assertEquals(Properties.sortNames(Seq("cherry", "Banana", "apple", "a_b", "aZ", "a", "A")),
+                     Seq("A", "a", "apple", "aZ", "a_b", "Banana", "cherry"))
+        // U+00E9 (e acute) sorts as its upper case, U+0131 (dotless i) as itself
+        assertEquals(Properties.sortNames(Seq("\u00e9b", "\u00c9a", "\u0131", "j")),
+                     Seq("j", "\u00c9a", "\u00e9b", "\u0131"))
+
+        loadEmpty()
+        for (n <- Seq("cherry", "Banana", "apple"))
+            Files.writeString(Properties.getPath(n), "pollTimeout=300\r\n")
+        assertEquals(Properties.getUserDefNames, Seq("apple", "Banana", "cherry"))
     }
 
     test("properties are found by name in any case, but not a file of the name of Default") {

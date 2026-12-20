@@ -171,8 +171,8 @@ object HookThread {
             }
             threadId = 0
             // Those queued meanwhile (none can be queued from now on: see call). Still looping: the
-            // Swing thread may wait for one of them (call), so a dialog it shows (e.g. an error of a
-            // load) must not wait for the Swing thread (see Dialog.onUI)
+            // Swing thread may wait for one of them (call), so a dialog it shows (e.g. the keyboard
+            // hook not installed) must not wait for the Swing thread (see Dialog.onUI)
             runTasks()
             looping = false
         }

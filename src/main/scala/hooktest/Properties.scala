@@ -20,6 +20,7 @@ import com.sun.jna.platform.win32.WinDef.DWORD
 import com.sun.jna.ptr.IntByReference
 
 import win32ex.Kernel32Ex
+import win32ex.Kernel32Ex.win32Path
 
 object Properties {
     private val logger = Logger.getLogger()
@@ -167,18 +168,6 @@ object Properties {
         }
         else
             None
-    }
-
-    // The path given to a function of Windows called directly (CreateFileW, ReplaceFileW): W10Wheel is
-    // not long path aware (no longPathAware in a manifest), so a long full path fails there, which
-    // the file APIs of Java open (they add the prefix of an extended-length path themselves, from
-    // 248 characters). The same prefix here: \\?\ (\\?\UNC\ for a network path), on the full path
-    // normalized (Windows does not normalize an extended-length path).
-    private def win32Path(path: Path): String = {
-        val full = path.toAbsolutePath.normalize.toString
-        if (full.length < 248 || full.startsWith("""\\?\""") || full.startsWith("""\\.\""")) full
-        else if (full.startsWith("""\\""")) """\\?\UNC\""" + full.substring(2)
-        else """\\?\""" + full
     }
 
     // The characters (UTF-16) a file name can have
@@ -393,6 +382,15 @@ object Properties {
         Option(new File(USER_DIR).listFiles()).getOrElse(Array.empty[File]).filter(isPropFile)
     }
      
+    // The names of the properties in the order of the list of the settings dialog: without case, as
+    // Windows compares the names of files (those that differ in case only, in a folder made
+    // case-sensitive: by their chars)
+    def getUserDefNames: Seq[String] =
+        sortNames(getPropFiles.toSeq.map(getUserDefName))
+
+    private[hooktest] def sortNames(names: Seq[String]): Seq[String] =
+        names.sortBy(n => (Context.ProgramList.keyOf(n), n))
+
     def getDefaultPath =
         Paths.get(USER_DIR, DEFAULT_PROP_NAME)
     

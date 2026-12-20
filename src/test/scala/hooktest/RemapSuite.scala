@@ -118,6 +118,19 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(Remap.validateConfig(disabledBoth.copy(enabled = true)), Some("No Left or Right button"))
     }
 
+    test("an X button that is neither X1 nor X2 is passed, not remapped as X2") {
+        reset(DataID.RightDrag, DataID.None)
+        setRemap(true, 4 -> Target.Disabled)
+        def pass(time: Int)(using munit.Location): Unit = {
+            assertEquals(xEvent(true, 3, 10, 10, time), Pass)
+            assertEquals(xEvent(false, 3, 10, 10, time + 1), Pass)
+        }
+        pass(100)
+        assertEquals(down(X2, 10, 10, 200), Suppress)
+        pass(210)
+        assertEquals(up(X2, 10, 10, 300), Suppress)
+    }
+
     test("the remap file: defaults, a round trip, the errors, apart from the properties") {
         reset(DataID.RightDrag, DataID.None)
         cleanRemapFile()

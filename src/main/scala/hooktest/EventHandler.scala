@@ -23,9 +23,12 @@ object EventHandler {
     private var drag: HookInfo => Unit = dragDefault
     private var dragMoveX = 0
     private var dragMoveY = 0
+    // The cursor has not been changed yet for the scroll of the drag trigger (changeDragCursor)
+    private var dragCursorLeft = false
 
     private def resetDrag(): Unit = {
         drag = dragDefault
+        dragCursorLeft = false
         dragMoveX = 0
         dragMoveY = 0
     }
@@ -448,6 +451,7 @@ object EventHandler {
 
             resetDrag()
             drag = dragStart
+            dragCursorLeft = true
             dragged = false
 
             suppress
@@ -805,13 +809,19 @@ object EventHandler {
     }
 
     def xDown(info: HookInfo): LRESULT = {
-        val xd = if (Mouse.isXButton1(info.mouseData)) X1Down(info) else X2Down(info)
-        procDown(xd)
+        Mouse.xButtonOf(info.mouseData) match {
+            case Some(3) => procDown(X1Down(info))
+            case Some(_) => procDown(X2Down(info))
+            case None => callNextHook.get
+        }
     }
 
     def xUp(info: HookInfo): LRESULT = {
-        val xu = if (Mouse.isXButton1(info.mouseData)) X1Up(info) else X2Up(info)
-        procUp(xu)
+        Mouse.xButtonOf(info.mouseData) match {
+            case Some(3) => procUp(X1Up(info))
+            case Some(_) => procUp(X2Up(info))
+            case None => callNextHook.get
+        }
     }
 
     // The press of the drag trigger is a drag (its click is not resent at the up) if the cursor
@@ -840,8 +850,7 @@ object EventHandler {
             val threshold = ctx.getDragThreshold
             if (dragMoveX > threshold || dragMoveY > threshold) {
                 ctx.releaseScrollHeld()
-                if (ctx.isCursorChange && !ctx.isVhAdjusterMode)
-                    Windows.changeCursorV
+                changeDragCursor()
 
                 drag = dragDefault
                 dragged = true
@@ -849,11 +858,28 @@ object EventHandler {
         }
     }
 
+    // Once a drag: at its first move, or at its first wheel event if it comes before (VH Adjuster
+    // changes it by the direction instead: Windows.changeCursorVHD)
+    private def changeDragCursor(): Unit = {
+        if (dragCursorLeft) {
+            dragCursorLeft = false
+            if (ctx.isCursorChange && !ctx.isVhAdjusterMode)
+                Windows.changeCursorV
+        }
+    }
+
+    // The first wheel event of a scroll is sent (Context.setScrolled): the cursor of a drag may not
+    // have moved (e.g. a move toward the edge of the screen from it). Not for the keyboard trigger's
+    // scroll, which changes it at its start.
+    def dragScrolled(): Unit = {
+        if (!ctx.isKeyboardScrollMode)
+            changeDragCursor()
+    }
+
     def move(info: HookInfo): LRESULT = {
         if (ctx.isScrollMode) {
-            // Only for the drag trigger's own scroll, pressed or locked after it (draggedLock: a
-            // drag by the scroll alone changes the cursor at its first move): the keyboard
-            // trigger's is not its drag
+            // Only for the drag trigger's own scroll, pressed or locked after it (draggedLock): the
+            // keyboard trigger's is not its drag
             if (!ctx.isKeyboardScrollMode)
                 drag(info)
             //Windows.sendWheel(info.pt)

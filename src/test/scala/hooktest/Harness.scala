@@ -18,7 +18,7 @@ import scala.collection.mutable.ListBuffer
 
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.BaseTSD.ULONG_PTR
-import com.sun.jna.platform.win32.WinDef.{ HWND, LRESULT, WPARAM }
+import com.sun.jna.platform.win32.WinDef.{ HWND, LRESULT, POINT, WPARAM }
 import com.sun.jna.platform.win32.WinUser
 import com.sun.jna.platform.win32.WinUser.{ INPUT, WM_KEYDOWN, WM_KEYUP }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
@@ -45,6 +45,8 @@ object Harness {
     @volatile private var cursor = (500, 400)
     private val excludedPoints = ConcurrentHashMap.newKeySet[(Int, Int)]()
     @volatile var rawInputFails = false
+    // The cursor position cannot be read (GetCursorPos), until the next reset
+    @volatile var cursorFails = false
     private val sent = new ConcurrentLinkedQueue[INPUT]()
 
     // The inputs SendInput fails to send (setFailSendInput)
@@ -254,11 +256,7 @@ object Harness {
             new LRESULT(PASSED)
         }
         Host.callNextKeyboardHook = (_, _, _, _) => new LRESULT(PASSED)
-        Host.getCursorPos = pt => {
-            pt.x = cursor._1
-            pt.y = cursor._2
-            true
-        }
+        Host.getCursorPos = () => if (cursorFails) None else Some(new POINT(cursor._1, cursor._2))
         Host.windowFromPoint = pt => {
             val found = windowOf(Option(pointWindows.get((pt.x, pt.y))).map(_.intValue).getOrElse(
                 if (excludedPoints.contains((pt.x, pt.y))) EXCLUDED_WINDOW else OTHER_WINDOW))
@@ -495,6 +493,7 @@ object Harness {
         pathLookups.set(0)
         cursor = (500, 400)
         rawInputFails = false
+        cursorFails = false
         Context.ForTests.setExcludedPrograms(Nil)
         Context.ForTests.setHScrollPrograms(Nil)
         posted.clear()
@@ -573,6 +572,9 @@ object Harness {
     // Physical events (not injected) at a point and a time
     def down(b: Button, x: Int, y: Int, time: Int): Decision = mouse(downMsg(b), mouseInfo(x, y, xData(b), 0, time, 0))
     def up(b: Button, x: Int, y: Int, time: Int): Decision = mouse(upMsg(b), mouseInfo(x, y, xData(b), 0, time, 0))
+    // A physical X button event with the high word of its mouseData (1: X1, 2: X2)
+    def xEvent(isDown: Boolean, highWord: Int, x: Int, y: Int, time: Int): Decision =
+        mouse(if (isDown) WM_XBUTTONDOWN else WM_XBUTTONUP, mouseInfo(x, y, highWord << 16, 0, time, 0))
     def move(x: Int, y: Int, time: Int): Decision = mouse(WM_MOUSEMOVE, mouseInfo(x, y, 0, 0, time, 0))
     // A move of RawInput in scroll mode (relative), at its start (or at a time)
     def rawMove(dx: Int, dy: Int): Unit = rawMoveAt(Context.getScrollStartTime, dx, dy)
