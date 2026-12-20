@@ -410,9 +410,10 @@ object Properties {
     // system tells): name may differ in case (e.g. typed as an argument), which Windows ignores, but
     // not the list of the settings dialog, which compares the names (the selected properties would
     // not be shown). The same name if it is listed (only a folder made case-sensitive can have both
-    // cases).
+    // cases). Not the name of Default in any case: a file of that name is not listed (isPropFile).
+    // Default itself is for the caller to accept, it needs no file.
     def findName(name: String): Option[String] = {
-        if (!exists(name))
+        if (name.equalsIgnoreCase(DEFAULT_DEF) || !exists(name))
             None
         else {
             val names = try getPropFiles.map(getUserDefName) catch { case _: Exception => Array.empty[String] }

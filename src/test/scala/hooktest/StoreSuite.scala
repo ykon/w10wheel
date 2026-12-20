@@ -586,6 +586,26 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(Properties.tempName("n" * (max - 1) + pair, suffix), "n" * (max - 1) + suffix)
     }
 
+    test("properties are found by name in any case, but not a file of the name of Default") {
+        loadEmpty()
+        val other = Properties.getPath("Other")
+        val bad = Properties.getPath("default")
+        assertEquals(bad.getFileName.toString, ".W10Wheel.default.properties")
+        try {
+            for (path <- Seq(other, bad))
+                Files.writeString(path, "pollTimeout=300\r\n")
+            for (name <- Seq("default", "DEFAULT", "Default"))
+                assertEquals(Properties.findName(name), None, name)
+            for (name <- Seq("Other", "other", "OTHER"))
+                assertEquals(Properties.findName(name), Some("Other"), name)
+            assertEquals(Properties.findName("none"), None)
+        }
+        finally {
+            Files.deleteIfExists(other)
+            Files.deleteIfExists(bad)
+        }
+    }
+
     test("a symbolic link stays a link, the file it points to is written, made if there is none") {
         withFile { path =>
             val link = path.resolveSibling("link.exclusions")
