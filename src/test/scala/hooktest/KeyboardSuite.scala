@@ -310,9 +310,15 @@ class KeyboardSuite extends munit.FunSuite {
         assert(!Context.ForTests.needsKeyboardHook(true))
         setPaused(false)
 
+        // The trigger on only with the setting on (also what a reinstall checks)
+        assert(!Context.isKeyboardTrigger)
+        Context.ForTests.setBoolean(DataID.keyboardHook, true)
+        assert(Context.isKeyboardTrigger)
+
         // keyboardHook=true with targetVKCode=None (from old properties)
         Context.ForTests.setTargetVKCode(DataID.None)
         assert(!Context.ForTests.needsKeyboardHook(true))
+        assert(!Context.isKeyboardTrigger)
     }
 
     test("the installed keyboard hook passes the trigger key held") {

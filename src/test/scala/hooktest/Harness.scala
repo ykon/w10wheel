@@ -518,6 +518,7 @@ object Harness {
         Context.ForTests.setNumber(DataID.notchSoundVolume, 50)
         Context.ForTests.setNumber(DataID.dragThreshold, 0)
         Context.ForTests.setTrigger(trigger)
+        Context.ForTests.setBoolean(DataID.keyboardHook, false)
         Context.ForTests.setTargetVKCode(targetVK)
         // Nothing kept of the trigger before (changeTrigger), nor of the presses
         Context.inputLost()
