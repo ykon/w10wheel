@@ -184,10 +184,11 @@ object Windows {
     // Events injected from a lower integrity level process have both bits set (flags = 3),
     // so test the bits instead of comparing the whole value.
     def isInjectedEvent(me: MouseEvent): Boolean =
-        (me.info.flags & 0x3) != 0
+        isInjected(me.info)
 
+    // Not the inputs of the test agent in the E2E test build (E2E.isInput)
     private def isInjected(info: HookInfo): Boolean =
-        (info.flags & 0x3) != 0
+        (info.flags & 0x3) != 0 && !E2E.isInput(info.dwExtraInfo.longValue())
 
     // Not the same as resendTag and resendClickTag: the buttons sent for a remapped button (see
     // applyDirectRemap), passed by the triggers and not remapped again
