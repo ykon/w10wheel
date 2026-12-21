@@ -5,7 +5,7 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-// The E2E test build only (sbt -De2e=true, dist/build-e2e.ps1), never a release: the inputs of the
+// The E2E test build only (sbt -DW10WheelE2E=true, dist/build-e2e.ps1), never a release: the inputs of the
 // test agent (the E2E tests of W10Wheel.NET, run in Windows Sandbox), injected with this marker in
 // dwExtraInfo, are taken as physical (injected input is ignored). A release must not have it:
 // running as administrator, W10Wheel would then resend the input of any program of a lower

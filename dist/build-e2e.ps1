@@ -4,7 +4,7 @@
     W10Wheel.NET (E2E/Run-E2E.ps1), run in Windows Sandbox.
 
 .DESCRIPTION
-    sbt -De2e=true: the inputs of the test agent are taken as physical (src/e2e/scala). Never a
+    sbt -DW10WheelE2E=true: the inputs of the test agent are taken as physical (src/e2e/scala). Never a
     release: its jpackage input is staged in target/jpackage-e2e, not in target/jpackage, and the app
     image goes to OutDir only.
 
@@ -46,7 +46,7 @@ if ($SbtCommand -eq "sbt" -and -not (Get-Command sbt -ErrorAction SilentlyContin
 
 Push-Location $RepoRoot
 try {
-    & $SbtCommand -De2e=true --server stageJpackageInput
+    & $SbtCommand -DW10WheelE2E=true --server stageJpackageInput
     if ($LASTEXITCODE -ne 0) { throw "sbt stageJpackageInput failed with exit code $LASTEXITCODE" }
 }
 finally {

@@ -35,6 +35,12 @@ if (-not $SkipSbt) {
         }
     }
 
+    # Staged again from nothing: sbt taking -DW10WheelE2E=true from JAVA_OPTS, SBT_OPTS or .jvmopts (a
+    # -DW10WheelE2E=false here would not override them) stages the E2E test build in
+    # target/jpackage-e2e (build.sbt), and an older target/jpackage would be packaged. Not there, its
+    # check below stops.
+    $stagedDir = Join-Path $RepoRoot "target\jpackage"
+    if (Test-Path $stagedDir) { Remove-Item $stagedDir -Recurse -Force }
     Push-Location $RepoRoot
     try {
         & $SbtCommand --server stageJpackageInput
@@ -53,7 +59,7 @@ $mainJarFile = Join-Path $jpackageDir "main-jar.txt"
 $versionFile = Join-Path $jpackageDir "version.txt"
 
 if (-not (Test-Path $inputDir)) {
-    throw "Staged input directory not found: $inputDir"
+    throw "Staged input directory not found: $inputDir (sbt with -DW10WheelE2E=true? See build.sbt)"
 }
 if (-not (Test-Path $mainJarFile)) {
     throw "main-jar.txt not found: $mainJarFile"

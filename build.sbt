@@ -4,11 +4,12 @@ import java.nio.file.Files
 val stageJpackageInput = taskKey[File]("Stage application JAR and runtime dependencies for jpackage")
 val logOptions = settingKey[Seq[String]]("The w10wheel.* system properties given to sbt, as options of the forked run")
 
-// The E2E test build (sbt -De2e=true, see dist/build-e2e.ps1), never a release: src/e2e/scala instead
-// of src/release/scala (E2E.isInput), and the jpackage input in target/jpackage-e2e: not in
-// target/jpackage, which build-portable-zip.ps1 packages. A build without it compiles the release
-// source again.
-val e2e = sys.props.get("e2e").contains("true")
+// The E2E test build (sbt -DW10WheelE2E=true, see dist/build-e2e.ps1), never a release: src/e2e/scala
+// instead of src/release/scala (E2E.isInput), and the jpackage input in target/jpackage-e2e: not in
+// target/jpackage, which build-portable-zip.ps1 empties first and packages (so not an older one
+// when sbt takes it from JAVA_OPTS or SBT_OPTS). A name of its own, not one that other tools may
+// set. A build without it compiles the release source again.
+val e2e = sys.props.get("W10WheelE2E").contains("true")
 
 lazy val root = (project in file("."))
   .settings(
