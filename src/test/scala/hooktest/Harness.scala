@@ -538,6 +538,8 @@ object Harness {
         val info = new KHookInfo()
         info.vkCode = vk
         info.time = time
+        // As a hook gets it: the checks of injected input read it
+        info.dwExtraInfo = new ULONG_PTR(0)
         info
     }
 

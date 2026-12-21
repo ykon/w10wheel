@@ -4,6 +4,13 @@ import java.nio.file.Files
 val stageJpackageInput = taskKey[File]("Stage application JAR and runtime dependencies for jpackage")
 val logOptions = settingKey[Seq[String]]("The w10wheel.* system properties given to sbt, as options of the forked run")
 
+// The E2E test build (sbt -DW10WheelE2E=true, see dist/build-e2e.ps1), never a release: src/e2e/scala
+// instead of src/release/scala (E2E.isInput), and the jpackage input in target/jpackage-e2e: not in
+// target/jpackage, which build-portable-zip.ps1 empties first and packages (so not an older one
+// when sbt takes it from JAVA_OPTS or SBT_OPTS). A name of its own, not one that other tools may
+// set. A build without it compiles the release source again.
+val e2e = sys.props.get("W10WheelE2E").contains("true")
+
 lazy val root = (project in file("."))
   .settings(
     name := "W10Wheel",
@@ -14,6 +21,7 @@ lazy val root = (project in file("."))
     javacOptions ++= Seq("--release", "25"),
     Compile / compile / javacOptions += "-Xlint:all",
     Compile / mainClass := Some("hooktest.W10Wheel"),
+    Compile / unmanagedSourceDirectories += baseDirectory.value / "src" / (if (e2e) "e2e" else "release") / "scala",
     run / fork := true,
     run / javaOptions += "--enable-native-access=ALL-UNNAMED",
     // The log options given to sbt (e.g. sbt -Dw10wheel.log=debug run) are passed to the forked run.
@@ -36,7 +44,7 @@ lazy val root = (project in file("."))
     Test / javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"),
     stageJpackageInput := Def.uncached {
       val conv = fileConverter.value
-      val jpackageDir = baseDirectory.value / "target" / "jpackage"
+      val jpackageDir = baseDirectory.value / "target" / (if (e2e) "jpackage-e2e" else "jpackage")
       val inputDir = jpackageDir / "input"
       IO.delete(inputDir)
       IO.createDirectory(inputDir)

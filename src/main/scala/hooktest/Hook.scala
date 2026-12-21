@@ -139,8 +139,9 @@ object Hook {
 
     // LLKHF_INJECTED (0x10), LLKHF_LOWER_IL_INJECTED (0x02, set with LLKHF_INJECTED): the bits are
     // tested, as for the mouse (Windows.isInjectedEvent). Not LLKHF_EXTENDED (0x01).
+    // Not the keys of the test agent in the E2E test build (E2E.isInput)
     private def isInjectedKey(info: KHookInfo): Boolean =
-        (info.flags & 0x12) != 0
+        (info.flags & 0x12) != 0 && !E2E.isInput(info.dwExtraInfo.longValue())
 
     private def procKeyboardEvent(nCode: Int, wParam: WPARAM, info: KHookInfo, callNextHook: () => LRESULT): LRESULT = {
         val keh = KEventHandler
