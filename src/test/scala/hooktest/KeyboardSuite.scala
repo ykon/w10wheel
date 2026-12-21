@@ -302,6 +302,19 @@ class KeyboardSuite extends munit.FunSuite {
         assertEquals(keyUp(VK_A, 1200), Pass)
     }
 
+    test("the keyboard hook is not installed without a trigger key") {
+        kb()
+        assert(Context.ForTests.needsKeyboardHook(true))
+        assert(!Context.ForTests.needsKeyboardHook(false))
+        setPaused(true)
+        assert(!Context.ForTests.needsKeyboardHook(true))
+        setPaused(false)
+
+        // keyboardHook=true with targetVKCode=None (from old properties)
+        Context.ForTests.setTargetVKCode(DataID.None)
+        assert(!Context.ForTests.needsKeyboardHook(true))
+    }
+
     test("the installed keyboard hook passes the trigger key held") {
         val vk = kb()
 

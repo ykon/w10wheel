@@ -222,6 +222,9 @@ object Context {
     def getTargetVKCode = targetVKCode
     def isTriggerKey(ke: KeyboardEvent) = ke.vkCode == targetVKCode
     def isNoneTriggerKey = targetVKCode == 0
+    // A key that starts scroll mode: the setting on and a key (not None, from old properties:
+    // Keyboard is shown unchecked then, and checking it sets the default key)
+    def isKeyboardTrigger = keyboardHook && !isNoneTriggerKey
 
     def isSendMiddleClick = sendMiddleClick
 
@@ -759,14 +762,19 @@ object Context {
             KEventHandler.changeTrigger(old, true)
     }
 
-    // The keyboard hook installed (again) if the keyboard trigger is on (on), else removed. Also
-    // removed while paused: nothing of the keyboard is seen then (the up of a key held
-    // when the pause starts passes alone; the trigger key held when it ends passes until its up,
-    // KEventHandler.hookInstalled, the other keys pass anyway). Installed again when the pause ends
-    // (reinstallKeyboardHook). The mouse hook is removed too (see Pause.mode).
+    // Whether the keyboard hook is to be installed for its setting (on): not without a trigger key
+    // (None: the keyboard is not used then, see isKeyboardTrigger), nor while paused
+    private def needsKeyboardHook(on: Boolean): Boolean =
+        on && !isNoneTriggerKey && !Pause.mode
+
+    // The keyboard hook installed (again) if the keyboard trigger is on (on, needsKeyboardHook),
+    // else removed. Also removed while paused: nothing of the keyboard is seen then (the up of a
+    // key held when the pause starts passes alone; the trigger key held when it ends passes until
+    // its up, KEventHandler.hookInstalled, the other keys pass anyway). Installed again when the
+    // pause ends (reinstallKeyboardHook). The mouse hook is removed too (see Pause.mode).
     private def setKeyboardHookOf(on: Boolean): Unit = {
         import Hook.KeyboardHookResult._
-        val b = on && !Pause.mode
+        val b = needsKeyboardHook(on)
         Hook.setOrUnsetKeyboardHook(b) match {
             case Failed(err) =>
                 // Not installed (there was none): off, and the settings dialog shows it. Not stored
@@ -822,7 +830,7 @@ object Context {
     // Not installed where there was none (at the end of a pause): turned off as at a load, not
     // stored, and shown by the settings dialog (setKeyboardHookOf)
     private def reinstallKeyboardHook(): Unit =
-        if (keyboardHook)
+        if (isKeyboardTrigger)
             setKeyboardHookOf(true)
 
     // How many times the mouse hook is tried at the end of a pause, and the wait in between
@@ -1513,8 +1521,8 @@ object Context {
     private def getShownMouseTrigger: Trigger =
         if (firstTrigger.isNone) lastMouseTrigger else firstTrigger
 
-    // Not None: Keyboard unchecked turns the keyboard trigger off. (None, the hook without a trigger
-    // key, is still read from the properties: the dialog then shows no key.)
+    // Not None: Keyboard unchecked turns the keyboard trigger off. (None, no trigger key, is still
+    // read from the properties: the dialog then shows no key, and the keyboard hook is not installed.)
     private val keyboardItems = Seq(
         DataID.VK_TAB -> " (Tab)", DataID.VK_PAUSE -> " (Pause)", DataID.VK_CAPITAL -> " (Caps Lock)",
         DataID.VK_CONVERT -> " (Henkan)", DataID.VK_NONCONVERT -> " (Muhenkan)",
@@ -1670,9 +1678,6 @@ object Context {
         general.addStatus(() => autoStartNote())
 
         val trigger = dialog.addPage("Trigger")
-        // A key that starts scroll mode: the hook on and a key (not None, from old properties:
-        // Keyboard is shown unchecked then, and checking it sets the default key)
-        val isKeyboardTrigger = () => keyboardHook && !isNoneTriggerKey
         // Mouse unchecked is the trigger None, as Keyboard unchecked is the keyboard hook off
         trigger.addCheckComboBox("Mouse", () => !isNoneTrigger,
                                  b => onHook(setTrigger(if (b) lastMouseTrigger.name else DataID.None)),
@@ -1696,7 +1701,7 @@ object Context {
                           tip = Some("A Drag trigger pressed with a key checked is not a trigger: the button works as it is (e.g. Alt + right drag of another tool)"),
                           key = Some(Seq(DataID.ignoreDragWithShift, DataID.ignoreDragWithCtrl,
                                          DataID.ignoreDragWithAlt, DataID.ignoreDragWithWin).mkString(", ")))
-        trigger.addCheckComboBox("Keyboard", isKeyboardTrigger, b => onHook {
+        trigger.addCheckComboBox("Keyboard", () => isKeyboardTrigger, b => onHook {
                                      // Without a key (None, from old properties: not in the list), the
                                      // default key: Keyboard checked would do nothing
                                      if (b && isNoneTriggerKey) setTargetVKCode(DataID.VK_NONCONVERT)
@@ -1713,7 +1718,7 @@ object Context {
         // The lock by a quick release: not for the drag triggers (EventHandler.dragUp), but for the
         // keyboard trigger (KEventHandler.checkExitScrollUp)
         addTime(trigger, DataID.scrollLocktime, 150, 500,
-                () => isSingleTrigger || isDoubleTrigger || isKeyboardTrigger(),
+                () => isSingleTrigger || isDoubleTrigger || isKeyboardTrigger,
                 "A trigger released within this time locks scroll mode")
         // The drag triggers only (EventHandler.dragStart)
         addNumberIf(trigger, DataID.dragThreshold, 0, 500, () => isDragTrigger, always,
@@ -1724,7 +1729,7 @@ object Context {
         // shown when the search has found others of the page only.
         trigger.addStatus(() => {
             val message =
-                if (isNoneTrigger && !isKeyboardTrigger()) Some("Scrolling is disabled")
+                if (isNoneTrigger && !isKeyboardTrigger) Some("Scrolling is disabled")
                 else
                     (if (Host.isAdmin()) Remap.getPausedMessage else None).orElse(
                         if (isTrigger(LeftDragTrigger) && getDragThreshold == 0)
@@ -2888,6 +2893,7 @@ object Context {
         def setBoolean(name: String, b: Boolean): Unit = setBooleanOfName(name, b)
         def setSendMiddleClick(b: Boolean): Unit = sendMiddleClick = b
         def setDraggedLock(b: Boolean): Unit = Scroll.draggedLock = b
+        def needsKeyboardHook(on: Boolean): Boolean = Context.needsKeyboardHook(on)
         def setExcludedPrograms(entries: Seq[String]): Unit = exclusions.setPrograms(entries)
         def setHScrollPrograms(entries: Seq[String]): Unit = hScrollPrograms.setPrograms(entries)
         // Reset to defaults, without its confirmation (on the test's thread: no hook thread runs)
