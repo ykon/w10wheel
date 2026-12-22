@@ -19,6 +19,7 @@ W10Wheel is written in Scala 3 with Swing ([FlatLaf](https://www.formdev.com/fla
 | `src/main/` | The program |
 | `src/test/` | The tests (MUnit) |
 | `src/release/`, `src/e2e/` | What differs between a release and the E2E test build |
+| `src/nolog/`, `src/log/` | What differs between a build without the log (every release) and one with it |
 | `dist/` | The packaging scripts and the installer (Inno Setup) |
 | `dist/release-notes/` | The release notes of each version |
 | `icon/` | The program icon |
@@ -41,7 +42,7 @@ Only one W10Wheel can run at a time, so exit the running one first.
 
 ### Log
 
-The log is off by default. The system property `w10wheel.log` turns it on at a level (`debug`, `info` or `warn`). It is written to stderr, or appended to the file given by `w10wheel.logFile`.
+The log is for development only: a release does not contain it. The system property `w10wheel.log`, given to sbt, builds W10Wheel with the log and sets its level (`debug`, `info` or `warn`). It is written to stderr, or appended to the file given by `w10wheel.logFile`.
 
 ```powershell
 sbt '-Dw10wheel.log=debug' run
@@ -49,12 +50,7 @@ sbt '-Dw10wheel.log=debug' run
 
 PowerShell needs the quotes: it would split the option at the dot.
 
-For a packaged W10Wheel, add the options to `app\W10Wheel.cfg`, under `[JavaOptions]`:
-
-```
-java-options=-Dw10wheel.log=debug
-java-options=-Dw10wheel.logFile=$ROOTDIR\W10Wheel.log
-```
+With the keyboard trigger on, the `debug` log includes the virtual-key codes of all the keys you press, not only the trigger. Do not type passwords while logging, and check the log before sharing it.
 
 ## Test
 
