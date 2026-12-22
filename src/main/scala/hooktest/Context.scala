@@ -360,10 +360,10 @@ object Context {
         // the drag trigger is a drag then, even if the cursor would not have moved
         @volatile var scrolled = false
         // The move (pixels, each axis) that the press of a drag trigger must pass to be a drag: 0,
-        // any move. Within it, the scroll is held (no wheel event sent, see Windows.sendWheelRaw)
-        // until the move passes it (EventHandler.dragStart), so that its up resends the click as
-        // for no move.
-        @volatile var dragThreshold = 0 // default
+        // any move. The default lets a click with a slight move (e.g. a quick one) be a click.
+        // Within it, the scroll is held (no wheel event sent, see Windows.sendWheelRaw) until the
+        // move passes it (EventHandler.dragStart), so that its up resends the click as for no move.
+        @volatile var dragThreshold = 3 // default
         @volatile var held = false
 
         private def setStartPoint(x: Int, y: Int): Unit = {

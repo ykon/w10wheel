@@ -497,10 +497,11 @@ URL:
 
         draggedLock: bool (default: false) # *DragTrigger
                 *DragTriggerでドラッグ後、スクロールモードに固定します。
-        dragThreshold: 0-500 (default: 0) # *DragTrigger
+        dragThreshold: 0-500 (default: 3) # *DragTrigger
                 *DragTriggerのドラッグの閾値 (ピクセル、縦横それぞれの移動の合計)
                 この値以下の移動ではスクロールせず、離すとクリックを送ります。
-                トラックポイントなどのわずかなドリフトでクリックが送られない場合に設定します。
+                急いでクリックしたときの動きやトラックポイントなどのドリフトで
+                クリックが送られない場合は大きくしてください。
                 0 の場合は少しでも動かすとドラッグになります。
                 LeftDragTrigger では 3 以上を推奨します。(0 ではわずかに動いただけで左クリックが効かなくなります)
         ignoreDragWithShift: bool (default: false) # *DragTrigger
