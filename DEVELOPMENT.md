@@ -28,7 +28,7 @@ W10Wheel is written in Scala 3 with Swing ([FlatLaf](https://www.formdev.com/fla
 | `icon/` | The program icon |
 | `target/` | The output of sbt and the scripts (not in Git) |
 
-W10Wheel also has a [.NET version](https://github.com/ykon/w10wheel.net) and a [Rust version](https://github.com/ykon/w10wheel.rs). They share the settings files and the commands (`--sendPause` and so on), so changes to either must be made in all three.
+W10Wheel also has a [.NET version](https://github.com/ykon/w10wheel.net) and a [Rust version](https://github.com/ykon/w10wheel.rs). They share the settings files, the commands (`--sendPause` and so on), the lock file that prevents a second instance, and the name of the auto start task, so changes to any of these must be made in all three.
 
 How the code is organized:
 
@@ -43,7 +43,7 @@ sbt run
 
 Only one W10Wheel can run at a time, so exit the running one first.
 
-**Restart as administrator** and **Auto start** need the packaged `W10Wheel.exe`, so they are not available with `sbt run`.
+**Restart as administrator** and **Auto start** need the packaged `W10Wheel.exe`, so they are not available with `sbt run`. To try what else needs administrator rights, such as the button remapping, use `sbt --server run` in a terminal running as administrator.
 
 ### Log
 
