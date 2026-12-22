@@ -132,11 +132,12 @@ private[hooktest] object SettingsUI {
         w.setLocation(b.x + (b.width - w.getWidth) / 2, b.y + (b.height - w.getHeight) / 2)
     }
 
-    // A button that opens a page in the browser (e.g. GitHub in About)
-    def linkButton(text: String, url: String): JButton = {
+    // A button that opens a page in the browser (e.g. GitHub in About); url: read when clicked (the
+    // README in the language then)
+    def linkButton(text: String, url: () => String): JButton = {
         val b = new JButton(text)
         b.addActionListener(_ => {
-            try Desktop.getDesktop.browse(new java.net.URI(url))
+            try Desktop.getDesktop.browse(new java.net.URI(url()))
             catch { case e: Exception => Logger.getLogger().warn(s"browse: $e") }
         })
         b
@@ -534,9 +535,9 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     // A card of facts (e.g. About): its heading, then each name (converted) and its value (read
-    // when the texts are set, e.g. Yes or No in the language); link: a text and the page it opens
-    // in the browser, a button on the right of the heading
-    def addInfo(heading: String, rows: Seq[(String, () => String)], link: Option[(String, String)] = None): Unit = {
+    // when the texts are set, e.g. Yes or No in the language); links: a text and the page it opens
+    // in the browser, the buttons on the right of the heading
+    def addInfo(heading: String, rows: Seq[(String, () => String)], links: Seq[(String, () => String)] = Nil): Unit = {
         val parts = addCard(Some(heading), None, None, indent = false, heading = true)
         val grid = new JPanel(new GridBagLayout())
         grid.setOpaque(false)
@@ -561,8 +562,13 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             gv.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), 0)
             grid.add(v, gv)
         }
-        parts.words ++= rows.map(_._1) ++ link.map(_._1)
-        link.foreach { case (text, url) => parts.card.setControl(linkButton(text, url)) }
+        parts.words ++= rows.map(_._1) ++ links.map(_._1)
+        if (links.nonEmpty) {
+            val buttons = new JPanel(new GridLayout(1, 0, UIScale.scale(6), 0))
+            buttons.setOpaque(false)
+            links.foreach { case (text, url) => buttons.add(linkButton(text, url)) }
+            parts.card.setControl(buttons)
+        }
         parts.card.setBody(grid)
     }
 

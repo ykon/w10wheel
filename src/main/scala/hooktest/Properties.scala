@@ -26,7 +26,7 @@ object Properties {
     private val logger = Logger.getLogger()
 
     // The properties files, read and written as W10Wheel.NET does (they are shared with it): a line
-    // "key=value" (the value can have spaces, e.g. "1, 2, 3" as in AccelTable.txt, and "="; the key
+    // "key=value" (the value can have spaces, e.g. "1, 2, 3" as in the custom table, and "="; the key
     // cannot be empty nor have "=" or spaces), a comment from "#" to the end of the line (also after
     // a value), other lines ignored (the encoding: TextFile). Not java.util.Properties, which read
     // "value # comment" as the value, ":" and spaces as separators, and "\" as an escape.

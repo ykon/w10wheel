@@ -22,6 +22,8 @@ object Context {
     val PROGRAM_VERSION: String =
         Option(getClass.getPackage).flatMap(p => Option(p.getImplementationVersion)).getOrElse("dev")
     val PROJECT_URL = "https://github.com/ykon/w10wheel"
+    val README_URL = PROJECT_URL + "/blob/master/README.md"
+    val README_JA_URL = PROJECT_URL + "/blob/master/README.ja.md"
     private val logger = Logger.getLogger()
 
     @volatile private var selectedProperties = Properties.DEFAULT_DEF // default
@@ -1887,7 +1889,8 @@ object Context {
                           "Running as administrator" -> (() => convLang(if (Admin.isAdmin) "Yes" else "No")),
                           "Java" -> (() => s"${System.getProperty("java.version")} (${System.getProperty("os.arch")})"),
                           "License" -> (() => "MIT")),
-                      link = Some("GitHub" -> PROJECT_URL))
+                      links = Seq("GitHub" -> (() => PROJECT_URL),
+                                  "README" -> (() => Locale.readmeUrl(uiLanguage))))
         about.addInfo("Libraries", Seq("Scala" -> (() => "Apache-2.0"),
                                        "Java Native Access (JNA)" -> (() => "Apache-2.0 / LGPL-2.1"),
                                        "FlatLaf" -> (() => "Apache-2.0")))
