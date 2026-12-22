@@ -9,6 +9,9 @@ How to build, test and release W10Wheel. For using it, see the [README](README.m
 - [sbt](https://www.scala-sbt.org/) 2.1
 - PowerShell 7 (`pwsh`), for the scripts
 - [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`), for the installer only
+- For the [E2E tests](#e2e-tests) only:
+  - [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), to build the test agent
+  - Windows Sandbox with `wsb.exe` (Windows 11 24H2 or later)
 
 ## Source
 
@@ -39,6 +42,8 @@ sbt run
 ```
 
 Only one W10Wheel can run at a time, so exit the running one first.
+
+**Restart as administrator** and **Auto start** need the packaged `W10Wheel.exe`, so they are not available with `sbt run`.
 
 ### Log
 

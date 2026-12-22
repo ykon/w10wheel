@@ -35,6 +35,8 @@ Download one of these from the [latest release](https://github.com/ykon/w10wheel
 
 Both include the Java runtime, so you do not have to install Java.
 
+Only one of the Java, .NET and Rust versions can run at a time, and they share one auto start registration. To switch from another version, exit it first, then turn on **Auto start** again in the new one if you use it.
+
 ### Installer
 
 Run `setup.exe`. W10Wheel is installed in Program Files and added to the Start menu (administrator rights are required).
