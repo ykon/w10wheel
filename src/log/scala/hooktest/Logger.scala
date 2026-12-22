@@ -11,7 +11,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 // The log of W10Wheel, for development only, never in a release: it can hold the keys pressed. The
-// build takes this folder with the system property w10wheel.log given to sbt (e.g. sbt
+// build takes this folder with the system property w10wheel.log given to sbt (sbt --server
 // -Dw10wheel.log=debug run, see build.sbt), else src/nolog/scala. The property sets the level (debug,
 // info or warn). Written to the file of w10wheel.logFile (appended), or else to stderr.
 //

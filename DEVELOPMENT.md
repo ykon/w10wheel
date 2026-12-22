@@ -50,10 +50,10 @@ Only one W10Wheel can run at a time, so exit the running one first.
 The log is for development only: a release does not contain it. The system property `w10wheel.log`, given to sbt, builds W10Wheel with the log and sets its level (`debug`, `info` or `warn`). It is written to stderr, or appended to the file given by `w10wheel.logFile`.
 
 ```powershell
-sbt '-Dw10wheel.log=debug' run
+sbt --server '-Dw10wheel.log=debug' run
 ```
 
-PowerShell needs the quotes: it would split the option at the dot.
+`--server` starts a new sbt: without it, one already running in the background may be used, which does not get the option. PowerShell needs the quotes: it would split the option at the dot.
 
 With the keyboard trigger on, the `debug` log includes the virtual-key codes of all the keys you press, not only the trigger. Do not type passwords while logging, and check the log before sharing it.
 

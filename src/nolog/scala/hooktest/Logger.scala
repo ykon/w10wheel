@@ -7,8 +7,8 @@ package hooktest
 
 // A build without the log, as every release is: the log can hold the keys pressed. The methods are
 // inline: the calls are left out by the compiler, with their messages (as Debug.WriteLine in a
-// release build of W10Wheel.NET). The one with the log is in src/log/scala (sbt
-// -Dw10wheel.log=debug, see build.sbt).
+// release build of W10Wheel.NET). The one with the log is in src/log/scala (sbt --server
+// -Dw10wheel.log=debug run, see build.sbt).
 final class Logger private () {
     inline def debug(inline msg: String): Unit = ()
     inline def info(inline msg: String): Unit = ()
