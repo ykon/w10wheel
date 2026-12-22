@@ -1,7 +1,7 @@
 ﻿; The installer of W10Wheel (Inno Setup 6), built by dist/build-portable-zip.ps1:
 ;   ISCC.exe /DAppVersion=<version> /DSourceDir=<folder> /DOutputDir=<folder> dist\W10Wheel.iss
 ; SourceDir: the folder packaged into the zip (the app image of jpackage: W10Wheel.exe, app\ and
-; runtime\, with the documents), so that the installer and the zip hold the same files.
+; runtime\, with the licenses), so that the installer and the zip hold the same files.
 ; Writes W10Wheel-<version>-x64-setup.exe to OutputDir.
 ;
 ; - Installed for all users in Program Files: an auto start as administrator (General page of the
@@ -71,6 +71,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; would stay after an uninstall (not installed by this version)
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\runtime"
+; The documents installed by the versions before the documentation was moved to GitHub
+Type: files; Name: "{app}\Readme.ja.txt"
+Type: files; Name: "{app}\AccelTable.txt"
 
 [Files]
 ; A file still held after ExitW10Wheel and the Restart Manager (e.g. by a W10Wheel running in
