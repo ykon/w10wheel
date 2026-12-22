@@ -64,8 +64,7 @@ W10Wheel is used in the same way as the .NET version. For the triggers, the sett
 
 ## Differences from the .NET version
 
-- The dialogs follow the dark or light mode of Windows even if you change it while W10Wheel is running. Dark mode is also available on Windows 10.
-- Two `W10Wheel.exe` processes run. If you have to end W10Wheel from Task Manager, end both.
+The dialogs follow the dark or light mode of Windows even if you change it while W10Wheel is running. Dark mode is also available on Windows 10.
 
 ## Reporting a problem
 
