@@ -58,6 +58,9 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($tag)) {
             throw "Release tag must not be empty."
           }
+          if (-not (Test-Path "dist/release-notes/$tag.md")) {
+            throw "dist/release-notes/$tag.md not found"
+          }
           $ver = $tag -replace '^[vV]', ''
           .\dist\build-portable-zip.ps1 -AppVersion $ver
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -75,10 +78,6 @@ jobs:
           $zip = "${{ steps.build.outputs.zip }}"
           $setup = "${{ steps.build.outputs.setup }}"
 
-          # Use hand-written notes (dist/release-notes/<tag>.md) when present
-          $notesFile = "dist/release-notes/$tag.md"
-          $notesArgs = if (Test-Path $notesFile) { @("--notes-file", $notesFile) } else { @("--generate-notes") }
-
           $ErrorActionPreference = "Continue"
           gh release view $tag *> $null
           $exists = ($LASTEXITCODE -eq 0)
@@ -90,7 +89,7 @@ jobs:
               throw "gh release upload failed with exit code $LASTEXITCODE"
             }
           } else {
-            $ghArgs = @("release", "create", $tag, $zip, $setup, "--draft", "--title", $ver) + $notesArgs
+            $ghArgs = @("release", "create", $tag, $zip, $setup, "--draft", "--title", $ver, "--notes-file", "dist/release-notes/$tag.md")
             if ("${{ github.event_name }}" -eq "workflow_dispatch") {
               $ghArgs += @("--target", $env:GITHUB_SHA)
             }
