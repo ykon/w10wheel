@@ -10,11 +10,10 @@ import java.nio.charset.StandardCharsets
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-// The log of W10Wheel: off unless the system property w10wheel.log sets a level (debug, info or
-// warn). Written to the file of w10wheel.logFile (appended), or else to stderr (sbt run). For the
-// distribution, the options are added to app\W10Wheel.cfg ([JavaOptions]), e.g.
-//   java-options=-Dw10wheel.log=debug
-//   java-options=-Dw10wheel.logFile=$ROOTDIR\W10Wheel.log
+// The log of W10Wheel, for development only, never in a release: it can hold the keys pressed. The
+// build takes this folder with the system property w10wheel.log given to sbt (sbt --server
+// -Dw10wheel.log=debug run, see build.sbt), else src/nolog/scala. The property sets the level (debug,
+// info or warn). Written to the file of w10wheel.logFile (appended), or else to stderr.
 //
 // The methods are inline: off, a message is not even made (some are logged for each event of the
 // hooks). Only the level is read at startup: the output is made at the first message (Output).

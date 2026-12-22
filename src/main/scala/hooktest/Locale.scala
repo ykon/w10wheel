@@ -21,6 +21,10 @@ object Locale {
         }
     }
 
+    // The documentation in the language
+    def readmeUrl(lang: String): String =
+        if (lang == DataID.Japanese) Context.README_JA_URL else Context.README_URL
+
     // For the remap targets (Remap.targetLabel): see LocaleData.get_remap_target_ja
     def convRemapTarget(lang: String, msg: String): String = {
         lang match {

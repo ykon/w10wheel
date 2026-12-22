@@ -11,10 +11,15 @@ val logOptions = settingKey[Seq[String]]("The w10wheel.* system properties given
 // set. A build without it compiles the release source again.
 val e2e = sys.props.get("W10WheelE2E").contains("true")
 
+// With the log (sbt --server -Dw10wheel.log=debug run: a server already running would not get the
+// property), for development only: src/log/scala instead of src/nolog/scala (Logger). The log can
+// hold the keys pressed, so a release has none: stageJpackageInput stops with it.
+val withLog = sys.props.get("w10wheel.log").map(_.trim.toLowerCase(java.util.Locale.ROOT)).exists(l => l.nonEmpty && l != "off")
+
 lazy val root = (project in file("."))
   .settings(
     name := "W10Wheel",
-    version := "2.20.3",
+    version := "2.20.4",
     scalaVersion := "3.9.0",
     Compile / compileOrder := CompileOrder.JavaThenScala,
     scalacOptions ++= Seq("-java-output-version", "25", "-deprecation", "-feature", "-unchecked"),
@@ -22,9 +27,10 @@ lazy val root = (project in file("."))
     Compile / compile / javacOptions += "-Xlint:all",
     Compile / mainClass := Some("hooktest.W10Wheel"),
     Compile / unmanagedSourceDirectories += baseDirectory.value / "src" / (if (e2e) "e2e" else "release") / "scala",
+    Compile / unmanagedSourceDirectories += baseDirectory.value / "src" / (if (withLog) "log" else "nolog") / "scala",
     run / fork := true,
     run / javaOptions += "--enable-native-access=ALL-UNNAMED",
-    // The log options given to sbt (e.g. sbt -Dw10wheel.log=debug run) are passed to the forked run.
+    // The log options given to sbt (sbt --server -Dw10wheel.log=debug run) are passed to the forked run.
     // Read by a setting, not in the task: sbt caches the tasks, and a system property read in one is
     // not an input of its cache (the options of an earlier run would be used).
     logOptions := sys.props.toSeq.collect { case (k, v) if k.startsWith("w10wheel.") => s"-D$k=$v" }.sorted,
@@ -43,6 +49,7 @@ lazy val root = (project in file("."))
     // The lazy vals of Scala 3 call sun.misc.Unsafe: allowed, without the JDK 25 warning
     Test / javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"),
     stageJpackageInput := Def.uncached {
+      if (withLog) sys.error("A build with the log is not packaged: run sbt without -Dw10wheel.log (also in JAVA_OPTS, SBT_OPTS and .jvmopts)")
       val conv = fileConverter.value
       val jpackageDir = baseDirectory.value / "target" / (if (e2e) "jpackage-e2e" else "jpackage")
       val inputDir = jpackageDir / "input"
