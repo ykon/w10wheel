@@ -4,7 +4,7 @@
 
 W10Wheel は Windows 10 / 11 用のマウスホイールシミュレーターです。マウスやトラックボールの動きをスクロールに変えます。ボタンを押したまま動かす、クリックしてから動かす、キーボードを使うなど、操作の方法を選べます。
 
-W10Wheel の最初の版です。Scala で書かれ Java で動作します。[.NET 版](https://github.com/ykon/w10wheel.net)と [Rust 版](https://github.com/ykon/w10wheel.rs)もあります。動作はほとんど同じで設定ファイルも共有します。
+W10Wheel のオリジナル版です。Scala で書かれ Java で動作します。[.NET 版](https://github.com/ykon/w10wheel.net)と [Rust 版](https://github.com/ykon/w10wheel.rs)もあります。動作はほとんど同じで設定ファイルも共有します。
 
 ソースコードからビルドする場合は [DEVELOPMENT.md](DEVELOPMENT.md) (英語) を参照してください。
 
