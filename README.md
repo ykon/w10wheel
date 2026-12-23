@@ -4,7 +4,7 @@ English | [日本語](README.ja.md)
 
 W10Wheel is a mouse wheel simulator for Windows 10 / 11. It turns the movement of a mouse or trackball into scrolling. You can choose how to scroll: hold a button and move, click a button and then move, or use the keyboard.
 
-This is the original version, written in Scala and running on Java. There are also a [.NET version](https://github.com/ykon/w10wheel.net) and a [Rust version](https://github.com/ykon/w10wheel.rs). They work in almost the same way and share the settings files.
+This is the original version, written in Scala and running on Java. There are also [.NET](https://github.com/ykon/w10wheel.net) and [Rust](https://github.com/ykon/w10wheel.rs) versions. They work in almost the same way and share the settings files.
 
 To build from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
@@ -49,14 +49,14 @@ Run `setup.exe`. W10Wheel is installed in Program Files and added to the Start m
 
 Extract it to any folder and run `W10Wheel.exe`. It needs the `app` and `runtime` folders next to it, so move the whole folder if you move it.
 
-- **Update**: exit W10Wheel, then replace the whole folder with the new one. If you extract the new version to another folder instead, turn on **Auto start** again in the new one if you use it.
+- **Update**: exit W10Wheel, then replace the whole folder with the new one. If you use **Auto start** and extract the new version to another folder, turn it on again in the new one.
 - **Uninstall**: turn off **Auto start** if you use it, exit W10Wheel, then delete the folder. The settings files (`.W10Wheel.*`) are kept in your user folder (`%USERPROFILE%`).
 
 ### SmartScreen
 
 `W10Wheel.exe` and `setup.exe` are not code-signed, so Windows may show "Windows protected your PC" the first time you run them. If you downloaded the file from the release page above, click "More info" and then "Run anyway".
 
-Microsoft Edge may block the download of `setup.exe` as "not commonly downloaded". In the list of downloads, choose "Keep" from the "..." menu of the file, then click the arrow to the right of "Delete" and choose "Keep anyway". The zip is not blocked this way.
+Microsoft Edge may block the download of `setup.exe` as "not commonly downloaded". In the list of downloads, choose "Keep" from the "..." menu next to the file, then click the arrow to the right of "Delete" and choose "Keep anyway". The zip is not blocked this way.
 
 ## Usage
 
