@@ -1748,8 +1748,7 @@ object Context {
                               enabled = Some(() => !isRealWheelMode),
                               tip = Some("Keeps scrolling after a flick of the ball"),
                               key = Some(s"${DataID.inertialScroll}, ${DataID.inertialScrollStrength}"))
-        // Of the setting above it: the search shows it with it only
-        scroll.addStatus(() => Some((NoteKind.Info, convLang("Inertial Scroll is not used while Real Wheel Mode is enabled"))))
+        scroll.addNote("Inertial Scroll is not used while Real Wheel Mode is enabled")
         scroll.addGap()
         // The thresholds of the standard scroll: not with VH Adjuster (Windows.initStdMode)
         addNumberIf(scroll, DataID.verticalThreshold, 0, 500, always, () => !isVhAdjusterMode,
