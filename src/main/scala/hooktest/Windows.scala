@@ -72,10 +72,9 @@ object Windows {
         false
     }
 
-    // The window that receives RawInput (WM_INPUT while scrolling), the timer of the double
-    // trigger's wait (WM_TIMER), the close by the Restart Manager, and the suspend and resume, the
-    // lock and unlock (SessionEvents). On
-    // the hook thread (as in the SWT version and W10Wheel.NET): WM_INPUT is handled between the hook
+    // The window that receives RawInput (WM_INPUT while scrolling), the timers of the double
+    // trigger's wait and of the inertial scroll (WM_TIMER), the close by the Restart Manager, and the
+    // suspend and resume, the lock and unlock (SessionEvents). On the hook thread (as in the SWT version and W10Wheel.NET): WM_INPUT is handled between the hook
     // procedures, never while one changes the state of scroll mode (e.g. the scroll ended: no wheel
     // sent nor cursor changed after it). (The mode of the apps is watched in the registry: Theme.)
     private val windowProc = new WindowProc {
@@ -97,9 +96,10 @@ object Windows {
                         ctx.exitAction()
                     }
                     return new LRESULT(0)
-                // The timer of the double trigger's wait (Host.startWaitTimer)
+                // The timers of the double trigger's wait (Host.startWaitTimer) and of the inertial
+                // scroll (Host.startGlideTimer)
                 case WM_TIMER =>
-                    Host.waitTimerTicked(wParam.longValue)
+                    Host.timerTicked(wParam.longValue)
                     return new LRESULT(0)
                 // The suspend and resume, the lock and unlock (see SessionEvents.procMessage)
                 case WM_POWERBROADCAST | WM_SESSION_CHANGE =>
@@ -955,8 +955,10 @@ object Windows {
     private def sendDirectVWheel(pt: POINT, d: Int): Unit = {
         //println(s"d: $d")
         val delta = reverseIfV(addAccelIf(d))
-        if (delta != 0)
+        if (delta != 0) {
             sendInput(pt, delta, MOUSEEVENTF_WHEEL, 0, 0)
+            Inertia.record(Inertia.Axis.Vertical, delta)
+        }
     }
 
     // The notches of a move sent together: each an input of the horizontal wheel, to the scroll bar
@@ -978,8 +980,10 @@ object Windows {
 
     private def sendDirectHWheel(pt: POINT, d: Int): Unit = {
         val delta = reverseIfH(addAccelIf(d))
-        if (delta != 0)
+        if (delta != 0) {
             sendHWheelInput(pt, delta)
+            Inertia.record(Inertia.Axis.Horizontal, delta)
+        }
     }
 
     private var sendVWheel: (POINT, Int) => Unit = sendDirectVWheel
@@ -1053,6 +1057,18 @@ object Windows {
             initStdMode
 
         initHScroll(hasPoint)
+        Inertia.begin(available = !ctx.isRealWheelMode)
+    }
+
+    // A wheel delta of the inertial scroll, sent where scroll mode started as those of the moves
+    def sendInertia(axis: Inertia.Axis, delta: Int): Unit = {
+        if (ctx.isScrollMode) {
+            val pt = new POINT(scrollStartPoint._1, scrollStartPoint._2)
+            axis match {
+                case Inertia.Axis.Vertical => sendInput(pt, delta, MOUSEEVENTF_WHEEL, 0, 0)
+                case Inertia.Axis.Horizontal => sendHWheelInput(pt, delta)
+            }
+        }
     }
     
     private def changeCursorVHD(vhd: VHDirection): Unit = vhd match {
@@ -1105,6 +1121,7 @@ object Windows {
         if (curVHD != NonDirection && curVHD != latestVHD) {
             changeCursorVHD(curVHD)
             latestVHD = curVHD
+            Inertia.switchTo(if (curVHD == Vertical) Inertia.Axis.Vertical else Inertia.Axis.Horizontal)
         }
 
         latestVHD match {
@@ -1170,7 +1187,9 @@ object Windows {
         if (ctx.isScrollMode && !ctx.isScrollHeld && !ctx.isBeforeScrollStart(time) && (x != 0 || y != 0)) {
             val (sx, sy) = scrollStartPoint
             val (dx, dy) = swapIf(cutMove(x), cutMove(y))
+            Inertia.moved(time, dx, dy)
             sendWheelIf(new POINT(sx, sy), dx, dy)
+            Inertia.afterMove()
         }
     }
 

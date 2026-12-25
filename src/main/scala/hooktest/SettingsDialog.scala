@@ -590,37 +590,93 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         enableWith(parts.texts ++ made, usedIf(parts, shownIf, enabled))
     }
 
-    // A setting turned on and off, with the box of its choice, shown while it is on (e.g. the
-    // keyboard trigger and its key): the switch on the right of the name and the explanation, the
-    // box on a line under them after choiceText, its name (as in the settings of Windows: the
-    // explanation is not narrowed by the box). enabled, shownIf: as addCheck, for both.
-    def addCheckComboBox(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
-                         items: Seq[(String, String)], isCurrent: String => Boolean, setItem: String => Unit,
-                         enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
-                         tip: Option[String] = None, key: Option[String] = None): Unit = {
+    // A setting turned on and off, with the control of its choice (input), shown while it is on (e.g.
+    // the keyboard trigger and its key): the switch on the right of the name and the explanation, the
+    // control on a line under them after choiceText, its name (as in the settings of Windows: the
+    // explanation is not narrowed by the control). value: what it is set to, if it does not show it,
+    // before it. choices: their texts, for the search. enabled, shownIf: as addCheck, for both.
+    private def addCheckWith(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
+                             choices: Seq[String], value: Option[JLabel], input: JComponent,
+                             enabled: Option[() => Boolean], shownIf: Option[() => Boolean],
+                             tip: Option[String], key: Option[String]): Unit = {
         val parts = addCard(Some(engText), tip, key, indent = false)
         val usable = usedIf(parts, shownIf, enabled)
-        parts.words ++= choiceText +: items.map(_._2)
+        parts.words ++= choiceText +: choices
         val sw = toggle(get, set)
-        val cb = comboBox(items, isCurrent, setItem)
-        cb.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(160))
         val choice = new JLabel()
-        choice.setLabelFor(cb)
-        // The box enabled while the switch is on: the search shows it also while it is off
+        choice.setLabelFor(input)
+        val made = Seq[JComponent](choice) ++ value ++ Seq(input)
+        // The control enabled while the switch is on: the search shows it also while it is off
         register(Binding(() => {
             val b = usable.forall(_())
             parts.texts.foreach(_.setEnabled(b))
             sw.setEnabled(b)
-            Seq(choice, cb).foreach(_.setEnabled(b && sw.isSelected))
+            made.foreach(_.setEnabled(b && sw.isSelected))
         }, () => choice.setText(conv(choiceText))))
         setControl(parts, sw, tip = tip)
         val body = new JPanel(new BorderLayout(UIScale.scale(16), 0))
         body.setOpaque(false)
         body.add(choice, BorderLayout.CENTER)
-        body.add(cb, BorderLayout.EAST)
-        keyTip(Seq(choice, cb), key)
+        body.add(value.map(v => row(Seq(v, input), 8)).getOrElse(input), BorderLayout.EAST)
+        keyTip(made, key)
         parts.card.setBody(body)
         parts.body = Some((body, () => sw.isSelected))
+    }
+
+    // A setting turned on and off, with the box of its choice (addCheckWith)
+    def addCheckComboBox(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
+                         items: Seq[(String, String)], isCurrent: String => Boolean, setItem: String => Unit,
+                         enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
+                         tip: Option[String] = None, key: Option[String] = None): Unit = {
+        val cb = comboBox(items, isCurrent, setItem)
+        cb.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(160))
+        addCheckWith(engText, get, set, choiceText, items.map(_._2), None, cb, enabled, shownIf, tip, key)
+    }
+
+    // A slider of a number from low to up, and the label of its number, to be shown before it: for a
+    // number that means little by itself (e.g. a strength, a volume). For the others: addNumber.
+    // chosen: called when the user has chosen a number, at each change by the keys or the wheel, but
+    // once at the end of a drag (e.g. to play it).
+    private def slider(low: Int, up: Int, get: () => Int, set: Int => Unit,
+                       chosen: () => Unit): (NumberSlider, JLabel) = {
+        val s = new NumberSlider(low, up)
+        val value = new NumberLabel(up)
+        value.setText(s.getValue.toString)
+        s.addChangeListener(_ => {
+            value.setText(s.getValue.toString)
+            if (!isRefreshing()) {
+                // Applied at once, stored a little later: a drag changes it many times (as addNumber)
+                if (s.getValue != get()) {
+                    set(s.getValue)
+                    changedLater()
+                }
+                // Told also at the end of a drag, the number not changed since its last move
+                if (!s.getValueIsAdjusting) chosen()
+            }
+        })
+        register(Binding(() => s.setValue(get()), ignore))
+        (s, value)
+    }
+
+    // A setting turned on and off, with the slider of its number (addCheckWith, slider)
+    def addCheckSlider(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
+                       low: Int, up: Int, getNumber: () => Int, setNumber: Int => Unit,
+                       enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
+                       tip: Option[String] = None, key: Option[String] = None): Unit = {
+        val (s, value) = slider(low, up, getNumber, setNumber, ignore)
+        addCheckWith(engText, get, set, choiceText, Nil, Some(value), s, enabled, shownIf, tip, key)
+    }
+
+    // A number set with a slider in its card (slider). enabled, shownIf: as addCheck.
+    def addSlider(name: String, low: Int, up: Int, get: () => Int, set: Int => Unit,
+                  chosen: () => Unit = ignore, enabled: Option[() => Boolean] = None,
+                  shownIf: Option[() => Boolean] = None, tip: Option[String] = None,
+                  key: Option[String] = None): Unit = {
+        val parts = addCard(Some(name), tip, key, indent = false)
+        val (s, value) = slider(low, up, get, set, chosen)
+        enableWith(parts.texts ++ Seq[JComponent](value, s), usedIf(parts, shownIf, enabled))
+        keyTip(Seq(value, s), key)
+        setControl(parts, row(Seq(value, s), 8), named = Some(s), tip = tip)
     }
 
     // A button of an action (e.g. Restart as administrator), with the shield of UAC before its text

@@ -153,7 +153,7 @@ object Host {
 
     // The timer of the double trigger's wait (EventWaiter): started for a time (ms) with what to
     // call when it ticks (once), and stopped. A timer of the message window (SetTimer: WM_TIMER,
-    // see waitTimerTicked): it ticks on the hook thread, between the hook's calls, so the wait
+    // see timerTicked): it ticks on the hook thread, between the hook's calls, so the wait
     // needs no thread of its own. Each start has a timer ID of its own: a tick of a timer stopped
     // or started again is not raised. Whether it was started: not without the message window, nor
     // if SetTimer fails (EventWaiter.start then times out at once). The tests tick it themselves.
@@ -167,36 +167,76 @@ object Host {
         }
     }
 
-    // Timer IDs of the wait: any but 0, the message window has no other timer
-    private var lastWaitTimerId = 0L
+    // The timers of the message window (the wait's and the inertial scroll's): their IDs any but 0,
+    // each start another one
+    private var lastTimerId = 0L
 
-    @volatile var startWaitTimer: (Int, () => Unit) => Boolean = (ms, tick) => {
-        killWaitTimer()
+    // A timer of the message window, ticking each ms until KillTimer: its ID, None if it could not
+    // be started
+    private def startTimer(ms: Int): Option[Long] = {
         val hwnd = Windows.getMessageWindow
         if (hwnd == null)
-            false
+            None
         else {
-            lastWaitTimerId = lastWaitTimerId % 0x7FFFFFFFL + 1
-            waitTick = tick
-            if (u32ex.SetTimer(hwnd, new BaseTSD.ULONG_PTR(lastWaitTimerId), math.max(ms, 10), null).longValue != 0) {
-                waitTimerId = lastWaitTimerId
-                true
-            }
+            lastTimerId = lastTimerId % 0x7FFFFFFFL + 1
+            if (u32ex.SetTimer(hwnd, new BaseTSD.ULONG_PTR(lastTimerId), math.max(ms, 10), null).longValue != 0)
+                Some(lastTimerId)
             else {
                 logger.warn(s"SetTimer: ${Windows.getLastErrorMessage}")
-                false
+                None
             }
         }
     }
 
+    @volatile var startWaitTimer: (Int, () => Unit) => Boolean = (ms, tick) => {
+        killWaitTimer()
+        waitTick = tick
+        waitTimerId = startTimer(ms).getOrElse(0)
+        waitTimerId != 0
+    }
+
     @volatile var stopWaitTimer: () => Unit = () => killWaitTimer()
 
-    // WM_TIMER of the message window (Windows), on the hook thread: the wait's tick, if it is the
-    // timer running
-    def waitTimerTicked(id: Long): Unit = {
-        if (id != 0 && id == waitTimerId) {
-            killWaitTimer()
-            waitTick()
+    // The time now of the messages (GetMessageTime, the time of a move) and of the hook events, in ms
+    @volatile var tickCount: () => Int =
+        () => k32.GetTickCount()
+
+    // The clock of the inertial scroll (Inertia), in ms from any point
+    @volatile var milliseconds: () => Double =
+        () => System.nanoTime / 1000000.0
+
+    // The timer of the inertial scroll (Inertia): started with what to call at each tick, until
+    // stopped. As the wait's, it ticks on the hook thread; as often as Windows gives the ticks (about
+    // 16 ms). Whether it was started (as startWaitTimer).
+    private var glideTick: () => Unit = () => ()
+    private var glideTimerId = 0L
+
+    private def killGlideTimer(): Unit = {
+        if (glideTimerId != 0) {
+            u32ex.KillTimer(Windows.getMessageWindow, new BaseTSD.ULONG_PTR(glideTimerId))
+            glideTimerId = 0
+        }
+    }
+
+    @volatile var startGlideTimer: (() => Unit) => Boolean = tick => {
+        killGlideTimer()
+        glideTick = tick
+        glideTimerId = startTimer(10).getOrElse(0)
+        glideTimerId != 0
+    }
+
+    @volatile var stopGlideTimer: () => Unit = () => killGlideTimer()
+
+    // WM_TIMER of the message window (Windows), on the hook thread: the tick of the wait (once) or of
+    // the inertial scroll, if it is the timer running
+    def timerTicked(id: Long): Unit = {
+        if (id != 0) {
+            if (id == waitTimerId) {
+                killWaitTimer()
+                waitTick()
+            }
+            else if (id == glideTimerId)
+                glideTick()
         }
     }
 

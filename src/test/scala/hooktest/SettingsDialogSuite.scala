@@ -10,7 +10,7 @@ package hooktest
 // set in code, on the event dispatch thread.
 
 import java.awt.{ Component, Container, Dimension, Window }
-import java.awt.event.{ InputMethodEvent, KeyEvent }
+import java.awt.event.{ ActionEvent, FocusEvent, InputEvent, InputMethodEvent, KeyEvent, MouseEvent, MouseWheelEvent }
 import java.awt.font.TextHitInfo
 import java.text.AttributedString
 import javax.swing._
@@ -65,6 +65,7 @@ class SettingsDialogSuite extends munit.FunSuite {
         def showsList: Boolean = onEdt(components.exists(c => c.isInstanceOf[SearchedList] && isShown(c)))
         def cards: Seq[Card] = components.collect { case c: Card => c }
         def spinner: JSpinner = components.collectFirst { case s: JSpinner => s }.get
+        def slider: NumberSlider = components.collectFirst { case s: NumberSlider => s }.get
     }
 
     private def withDialog(conv: String => String)(make: SettingsDialog => Unit)(test: Dialog => Unit): Unit = {
@@ -584,6 +585,223 @@ class SettingsDialogSuite extends munit.FunSuite {
             assert(stored.last.startsWith("false"))
             onEdt(())
             assertEquals(onEdt(stored.size), 2)
+        }
+    }
+
+    // The slider (NumberSlider): what the mouse, the wheel and the keys do, given to it as Swing does
+    // (the cursor and the keyboard are the user's). On the event dispatch thread.
+
+    private def mouse(s: JSlider, id: Int, x: Int): Unit = {
+        val held = if (id == MouseEvent.MOUSE_RELEASED) 0 else InputEvent.BUTTON1_DOWN_MASK
+        val button = if (id == MouseEvent.MOUSE_DRAGGED) MouseEvent.NOBUTTON else MouseEvent.BUTTON1
+        s.dispatchEvent(new MouseEvent(s, id, 0, held, x, s.getHeight / 2, 1, false, button))
+    }
+    private def press(s: JSlider, x: Int): Unit = mouse(s, MouseEvent.MOUSE_PRESSED, x)
+    private def drag(s: JSlider, x: Int): Unit = mouse(s, MouseEvent.MOUSE_DRAGGED, x)
+    private def release(s: JSlider, x: Int): Unit = mouse(s, MouseEvent.MOUSE_RELEASED, x)
+
+    // Turned up by notches (a part of one: a precise wheel), over it
+    private def wheel(s: JSlider, notches: Double): Unit =
+        s.dispatchEvent(new MouseWheelEvent(s, MouseEvent.MOUSE_WHEEL, 0, 0, s.getWidth / 2, s.getHeight / 2, 0, 0, 0,
+                                            false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, -notches.toInt, -notches))
+
+    // As when it gets or loses the focus (the dialog is not shown: it cannot have it)
+    private def focus(s: JSlider, gained: Boolean): Unit = {
+        val e = new FocusEvent(s, if (gained) FocusEvent.FOCUS_GAINED else FocusEvent.FOCUS_LOST)
+        s.getFocusListeners.foreach(l => if (gained) l.focusGained(e) else l.focusLost(e))
+    }
+
+    private def key(s: JSlider, name: String): Unit = {
+        val action = s.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(name))
+        s.getActionMap.get(action).actionPerformed(new ActionEvent(s, ActionEvent.ACTION_PERFORMED, ""))
+    }
+
+    // Where the middle of the thumb is for a number: between those next to the ends, whose places
+    // go on to the edges
+    private def thumbAt(s: JSlider, n: Int): Int = {
+        val ui = s.getUI.asInstanceOf[javax.swing.plaf.basic.BasicSliderUI]
+        def middle(v: Int): Double = {
+            val xs = (0 until s.getWidth).filter(x => ui.valueForXPosition(x) == v)
+            (xs.head + xs.last) / 2.0
+        }
+        val (low, up) = (s.getMinimum + 1, s.getMaximum - 1)
+        Math.round(middle(low) + (middle(up) - middle(low)) * (n - low) / (up - low)).toInt
+    }
+
+    private val chosen = scala.collection.mutable.ArrayBuffer.empty[Int]
+    private val numbers = scala.collection.mutable.ArrayBuffer.empty[Int]
+
+    // A page with the slider of a number from 1 to up: the numbers set by the user and those chosen
+    private def withSlider(up: Int, first: Int)(test: (Dialog, NumberSlider) => Unit): Unit = {
+        var number = first
+        chosen.clear()
+        numbers.clear()
+        withDialog(identity)(_.addPage("Page").addSlider("Volume", 1, up, () => number, n => {
+            number = n
+            numbers += n
+        }, chosen = () => chosen += number, tip = Some("Explanation"), key = Some("volume"))) { d =>
+            test(d, onEdt(d.slider))
+        }
+    }
+
+    private def take(values: scala.collection.mutable.ArrayBuffer[Int]): Seq[Int] = {
+        val res = values.toList
+        values.clear()
+        res
+    }
+
+    test("the thumb of a slider goes to the mouse, the number chosen told once at the end of a drag") {
+        withSlider(10, 5) { (d, s) =>
+            onEdt {
+                assertEquals(s.getValue, 5)
+                // Shown and refreshed: nothing set nor chosen
+                assertEquals((take(numbers), take(chosen)), (Nil, Nil))
+                // Pressed: at once, not a step toward it. Dragged, also out of the slider: to its ends.
+                press(s, thumbAt(s, 9))
+                assertEquals(s.getValue, 9)
+                for (x <- Seq(thumbAt(s, 3), thumbAt(s, 3) + 1, s.getWidth + 500, -500)) drag(s, x)
+                // Each number set once, at once; none chosen yet
+                assertEquals((take(numbers), take(chosen)), (Seq(9, 3, 10, 1), Nil))
+                release(s, -500)
+                assertEquals((take(numbers), take(chosen)), (Nil, Seq(1)))
+            }
+            assert(d.shows("1"))
+        }
+    }
+
+    // Pressed on its thumb, it is held there: a click to hear the volume does not change it
+    test("a click on the thumb of a slider keeps its number") {
+        withSlider(100, 50) { (d, s) =>
+            onEdt {
+                for (n <- 1 to 100; on <- Seq(-5, 0, 5)) {
+                    s.setValue(n)
+                    val x = thumbAt(s, n) + on
+                    take(numbers)
+                    take(chosen)
+                    press(s, x)
+                    release(s, x)
+                    assertEquals((take(numbers), take(chosen)), (Nil, Seq(n)), s"$n clicked $on from its middle")
+                }
+            }
+        }
+    }
+
+    test("the keys of a slider set its number") {
+        withSlider(10, 5) { (d, s) =>
+            onEdt {
+                for (name <- Seq("RIGHT", "UP", "LEFT", "DOWN", "PAGE_UP", "PAGE_DOWN", "END", "RIGHT", "HOME")) key(s, name)
+                // Not further than the end
+                assertEquals(take(numbers), Seq(6, 7, 6, 5, 7, 5, 10, 1))
+                assertEquals(take(chosen), Seq(6, 7, 6, 5, 7, 5, 10, 1))
+            }
+        }
+        withSlider(100, 50) { (d, s) =>
+            onEdt {
+                for (name <- Seq("PAGE_UP", "PAGE_DOWN")) key(s, name)
+                assertEquals(take(numbers), Seq(60, 50))
+            }
+        }
+    }
+
+    // The wheel turned over it without the focus is for the page: the setting is not changed in passing
+    test("the wheel moves a slider with the focus only, else it scrolls the page") {
+        var number = 5
+        withDialog(identity)(d => {
+            val page = d.addPage("Page")
+            page.addCheckSlider("Inertia", () => true, _ => (), "Strength", 1, 10, () => number, number = _)
+            // Higher than the dialog
+            for (i <- 1 to 30) page.addCheck(s"Setting $i", () => false, _ => (), tip = Some("Explanation"))
+        }) { d =>
+            onEdt {
+                val s = d.slider
+                val bar = SwingUtilities.getAncestorOfClass(classOf[JScrollPane], s).asInstanceOf[JScrollPane].getVerticalScrollBar
+                wheel(s, -1)
+                assertEquals(number, 5)
+                val scrolled = bar.getValue
+                assert(scrolled > 0)
+                focus(s, gained = true)
+                // A step a notch, also a notch in parts
+                for ((notches, expected) <- Seq((1.0, 6), (2.0, 8), (-1.0, 7), (1.0 / 3, 7), (1.0 / 3, 7), (1.0 / 3, 8),
+                                                (10.0, 10), (1.0, 10), (-1.0, 9))) {
+                    wheel(s, notches)
+                    assertEquals(number, expected, s"$notches")
+                }
+                assertEquals(bar.getValue, scrolled)
+                focus(s, gained = false)
+                wheel(s, -1)
+                assertEquals(number, 9)
+                assert(bar.getValue > scrolled)
+            }
+        }
+    }
+
+    // Stored once, a little after the last change (a drag changes it many times)
+    test("a number set with a slider is shown at once and stored a little later") {
+        var number = 5
+        var on = true
+        stored.clear()
+        withDialog(identity)(d => {
+            d.addPage("Page").addCheckSlider("Inertia", () => on, _ => (), "Strength", 1, 10, () => number, number = _,
+                                             key = Some("strength"))
+            d.changed = () => stored += s"stored $number"
+        }) { d =>
+            val s = onEdt(d.slider)
+            assert(d.shows("5"))
+            assertEquals(onEdt(s.getAccessibleContext.getAccessibleName), "Strength")
+            onEdt {
+                for (n <- 6 to 8) s.setValue(n)
+                assertEquals(number, 8)
+                assertEquals(stored.toSeq, Nil)
+            }
+            assert(d.shows("8"))
+            Thread.sleep(600)
+            assertEquals(onEdt(stored.toSeq), Seq("stored 8"))
+            // A change of the setting elsewhere (e.g. Reload): shown, not set again
+            number = 2
+            refresh(d)
+            assertEquals(onEdt(s.getValue), 2)
+            assert(d.shows("2"))
+            // Closed before it is stored: stored then
+            onEdt {
+                s.setValue(4)
+                d.d.close()
+                assertEquals(stored.toSeq, Seq("stored 8", "stored 4"))
+            }
+            // Turned off: the slider not shown; looked for, it is there: disabled
+            on = false
+            refresh(d)
+            assert(!d.shows("Strength"))
+            assert(!d.shows("4"))
+            assertEquals(number, 4)
+            d.search("strength")
+            assert(d.shows("Strength"))
+            assert(d.shows("4"))
+            assert(!onEdt(s.isEnabled))
+        }
+    }
+
+    test("the number of a slider has the name of its setting too") {
+        withSlider(100, 50) { (d, s) =>
+            val number = onEdt(d.components.collectFirst { case l: NumberLabel => l }.get)
+            assertEquals(onEdt((number.getToolTipText, s.getToolTipText)), ("volume", "volume"))
+            assertEquals(onEdt(s.getAccessibleContext.getAccessibleName), "Volume")
+        }
+    }
+
+    // As wide with a digit as with three
+    test("the number of a slider does not move what is beside it") {
+        withSlider(100, 1) { (d, s) =>
+            def bounds: Seq[java.awt.Rectangle] = onEdt {
+                d.d.frame.validate()
+                d.components.filter(c => c.isInstanceOf[NumberSlider] || c.isInstanceOf[NumberLabel] || c.isInstanceOf[WrapLabel])
+                    .map(c => SwingUtilities.convertRectangle(c.getParent, c.getBounds, d.d.frame))
+            }
+            val before = bounds
+            for (n <- Seq(10, 100)) {
+                onEdt(s.setValue(n))
+                assert(d.shows(n.toString))
+                assertEquals(bounds, before)
+            }
         }
     }
 }

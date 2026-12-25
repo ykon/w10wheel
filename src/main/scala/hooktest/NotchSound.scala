@@ -273,7 +273,7 @@ object NotchSound {
 
     // One click of the sound and the volume set, also when the notch sound is disabled (a change of
     // them in the settings dialog). Not added to the clicks not played yet: changes faster than the
-    // player (e.g. the volume's button held) play one click, not several (those not played yet are
+    // player (e.g. a key of the volume held) play one click, not several (those not played yet are
     // played with the sound and the volume set when they are)
     def preview(): Unit = {
         pending.compareAndSet(0, 1)
