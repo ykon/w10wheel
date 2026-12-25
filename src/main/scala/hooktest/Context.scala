@@ -382,6 +382,7 @@ object Context {
             mode = false
             releasedMode = false
             held = false
+            Inertia.reset()
 
             Windows.restoreCursor
         }
@@ -1740,6 +1741,15 @@ object Context {
         addBool(scroll, "Horizontal Scroll", DataID.horizontalScroll, "Scrolls horizontally too\nDisable it if you do not use it")
         addBool(scroll, "Reverse Scroll (Flip)", DataID.reverseScroll, "Reverses the direction of the scroll")
         addBool(scroll, "Swap Scroll (V.H)", DataID.swapScroll, "Swaps the vertical and the horizontal scroll")
+        // Not with Real Wheel Mode (Windows.initScroll): a setting of another page, told by the note
+        scroll.addCheckSlider("Inertial Scroll", getBool(DataID.inertialScroll), setBool(DataID.inertialScroll),
+                              "Strength", 1, 10, () => getNumberOfName(DataID.inertialScrollStrength),
+                              n => onHook(setNumberOfName(DataID.inertialScrollStrength, n)),
+                              enabled = Some(() => !isRealWheelMode),
+                              tip = Some("Keeps scrolling after a flick of the ball"),
+                              key = Some(s"${DataID.inertialScroll}, ${DataID.inertialScrollStrength}"))
+        // Of the setting above it: the search shows it with it only
+        scroll.addStatus(() => Some((NoteKind.Info, convLang("Inertial Scroll is not used while Real Wheel Mode is enabled"))))
         scroll.addGap()
         // The thresholds of the standard scroll: not with VH Adjuster (Windows.initStdMode)
         addNumberIf(scroll, DataID.verticalThreshold, 0, 500, always, () => !isVhAdjusterMode,
@@ -1814,7 +1824,7 @@ object Context {
                   "Sends a notch at once when the move turns back, whatever the move")
         realWheel.addGap()
         // The vertical wheel only (Windows.sendRealVWheel). Checking it, choosing a sound or changing
-        // the volume plays a click (NotchSound.preview).
+        // the volume plays a click (NotchSound.preview), a drag of the volume at its end only.
         realWheel.addCheckComboBox("Notch Sound", getBool(DataID.notchSound),
                                    b => {
                                        setBool(DataID.notchSound)(b)
@@ -1829,11 +1839,9 @@ object Context {
                                    shownIf = Some(() => isRealWheelMode),
                                    tip = Some("Plays a click for each notch of the vertical wheel"),
                                    key = Some(s"${DataID.notchSound}, ${DataID.notchSoundType}"))
-        realWheel.addNumber(numberLabel(DataID.notchSoundVolume), 1, 100, () => getNumberOfName(DataID.notchSoundVolume),
-                            n => {
-                                onHook(setNumberOfName(DataID.notchSoundVolume, n))
-                                NotchSound.preview()
-                            },
+        realWheel.addSlider(numberLabel(DataID.notchSoundVolume), 1, 100, () => getNumberOfName(DataID.notchSoundVolume),
+                            n => onHook(setNumberOfName(DataID.notchSoundVolume, n)),
+                            chosen = () => NotchSound.preview(),
                             shownIf = Some(() => isRealWheelMode && NotchSound.isEnabled),
                             tip = Some("The volume of the notch sound (the volume mixer of Windows also sets it)"),
                             key = Some(DataID.notchSoundVolume))
@@ -2615,6 +2623,7 @@ object Context {
         setNum(DataID.switchingThreshold, 10, 500)
 
         setNum(DataID.notchSoundVolume, 1, 100)
+        setNum(DataID.inertialScrollStrength, 1, 10)
         setNum(DataID.dragThreshold, 0, 500)
 
         // The scroll settings are read when scroll mode starts (Windows.initScroll): a scroll in
@@ -2633,7 +2642,7 @@ object Context {
               DataID.verticalThreshold, DataID.horizontalThreshold,
               DataID.wheelDelta, DataID.vWheelMove, DataID.hWheelMove,
               DataID.firstMinThreshold, DataID.switchingThreshold,
-              DataID.notchSoundVolume, DataID.dragThreshold)
+              DataID.notchSoundVolume, DataID.inertialScrollStrength, DataID.dragThreshold)
     }
 
     private val BooleanNames: Array[String] = {
@@ -2644,7 +2653,7 @@ object Context {
               DataID.draggedLock, DataID.swapScroll,
               DataID.sendMiddleClick, DataID.keyboardHook,
               DataID.vhAdjusterMode, DataID.firstPreferVertical,
-              DataID.adminCheck, DataID.notchSound,
+              DataID.adminCheck, DataID.notchSound, DataID.inertialScroll,
               DataID.ignoreDragWithShift, DataID.ignoreDragWithCtrl,
               DataID.ignoreDragWithAlt, DataID.ignoreDragWithWin,
               DataID.reinstallHooks
@@ -2665,6 +2674,7 @@ object Context {
             case DataID.firstMinThreshold => VHAdjuster.firstMinThreshold = n
             case DataID.switchingThreshold => VHAdjuster.switchingThreshold = n
             case DataID.notchSoundVolume => NotchSound.setVolume(n)
+            case DataID.inertialScrollStrength => Inertia.setStrength(n)
             case DataID.dragThreshold => Scroll.dragThreshold = n
         }
     }
@@ -2680,6 +2690,7 @@ object Context {
         case DataID.firstMinThreshold => VHAdjuster.firstMinThreshold
         case DataID.switchingThreshold => VHAdjuster.switchingThreshold
         case DataID.notchSoundVolume => NotchSound.getVolume
+        case DataID.inertialScrollStrength => Inertia.getStrength
         case DataID.dragThreshold => Scroll.dragThreshold
     }
 
@@ -2702,6 +2713,7 @@ object Context {
             case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical = b
             case DataID.adminCheck => adminCheck = b
             case DataID.notchSound => NotchSound.setEnabled(b)
+            case DataID.inertialScroll => Inertia.setEnabled(b)
             case DataID.ignoreDragWithShift => ignoreDragWithShift = b
             case DataID.ignoreDragWithCtrl => ignoreDragWithCtrl = b
             case DataID.ignoreDragWithAlt => ignoreDragWithAlt = b
@@ -2728,6 +2740,7 @@ object Context {
         case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical
         case DataID.adminCheck => adminCheck
         case DataID.notchSound => NotchSound.isEnabled
+        case DataID.inertialScroll => Inertia.isEnabled
         case DataID.ignoreDragWithShift => ignoreDragWithShift
         case DataID.ignoreDragWithCtrl => ignoreDragWithCtrl
         case DataID.ignoreDragWithAlt => ignoreDragWithAlt

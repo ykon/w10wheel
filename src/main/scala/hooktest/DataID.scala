@@ -12,6 +12,7 @@ object DataID {
     val firstMinThreshold = "firstMinThreshold"
     val switchingThreshold = "switchingThreshold"
     val notchSoundVolume = "notchSoundVolume"
+    val inertialScrollStrength = "inertialScrollStrength"
     val dragThreshold = "dragThreshold"
         
     // Boolean
@@ -32,6 +33,7 @@ object DataID {
     val pause = "pause"
     val adminCheck = "adminCheck"
     val notchSound = "notchSound"
+    val inertialScroll = "inertialScroll"
     val ignoreDragWithShift = "ignoreDragWithShift"
     val ignoreDragWithCtrl = "ignoreDragWithCtrl"
     val ignoreDragWithAlt = "ignoreDragWithAlt"

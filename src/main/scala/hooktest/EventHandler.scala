@@ -736,6 +736,9 @@ object EventHandler {
             // suppressed down, and the missed up of a suppressed middle down would make the up of
             // the next middle click suppressed)
             ctx.LastFlags.resetFor(d)
+
+            // A button pressed stops the inertial scroll, and acts as always
+            Inertia.stop(d.info.time)
         }
 
         handlers(i)._1(d)

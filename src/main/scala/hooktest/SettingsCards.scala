@@ -6,13 +6,14 @@ package hooktest
  */
 
 import java.awt._
-import java.awt.event.ItemEvent
+import java.awt.event.{ ActionEvent, FocusEvent, FocusListener, ItemEvent, MouseAdapter, MouseEvent,
+                        MouseWheelEvent, MouseWheelListener }
 import javax.swing._
 import javax.swing.border.Border
 
 import scala.collection.mutable
 
-import com.formdev.flatlaf.FlatLaf
+import com.formdev.flatlaf.{ FlatClientProperties, FlatLaf }
 import com.formdev.flatlaf.util.{ Animator, ColorFunctions, CubicBezierEasing, UIScale }
 
 // The parts of the settings dialog drawn as the settings of Windows 11 are: a setting is a card (its
@@ -155,6 +156,74 @@ private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with 
             g2.dispose()
         }
     }
+}
+
+// The slider of a number from low to up, by 1. That of FlatLaf: pressed beside its thumb, the thumb
+// goes to the mouse at once, as in Windows 11; pressed on it, it is held there (a click on it does not
+// change the number).
+private[hooktest] final class NumberSlider(low: Int, up: Int) extends JSlider(low, up, low) {
+    setOpaque(false)
+    // In the color of the switches (ToggleSwitch)
+    putClientProperty(FlatClientProperties.STYLE,
+        "thumbSize: 16,16; trackWidth: 4; trackValueColor: $Component.accentColor; thumbColor: $Component.accentColor; " +
+        "hoverThumbColor: lighten($Component.accentColor,6%); pressedThumbColor: lighten($Component.accentColor,9%)")
+
+    // Page Up and Page Down: a tenth of the way, not less than 2 (the look and feel's own: 1 of 10)
+    private def step(name: String, d: Int): Unit =
+        getActionMap.put(name, new AbstractAction {
+            def actionPerformed(e: ActionEvent): Unit = NumberSlider.this.setValue(NumberSlider.this.getValue + d)
+        })
+    private val page = Math.max(2, (up - low + 1) / 10)
+    step("positiveBlockIncrement", page)
+    step("negativeBlockIncrement", -page)
+
+    // Changing until the button is released also when it is pressed on the thumb: its release is told
+    // to the change listeners then too (the look and feel does so only beside the thumb, or dragged)
+    addMouseListener(new MouseAdapter {
+        override def mousePressed(e: MouseEvent): Unit =
+            if (isEnabled && SwingUtilities.isLeftMouseButton(e)) setValueIsAdjusting(true)
+    })
+
+    // The wheel, a step a notch, only with the focus: without it (nor this listener), the page is
+    // scrolled as anywhere else on it, and the setting is not changed in passing
+    private object Wheel extends MouseWheelListener {
+        // The notches turned since the last step (less than one)
+        var turned = 0.0
+
+        def mouseWheelMoved(e: MouseWheelEvent): Unit = {
+            if (isEnabled) {
+                turned -= e.getPreciseWheelRotation
+                // A notch in parts too, their sum not quite 1
+                val steps = (turned + Math.signum(turned) * 1e-6).toInt
+                turned -= steps
+                setValue(getValue + steps)
+            }
+        }
+    }
+
+    addFocusListener(new FocusListener {
+        def focusGained(e: FocusEvent): Unit = {
+            Wheel.turned = 0.0
+            removeMouseWheelListener(Wheel)
+            addMouseWheelListener(Wheel)
+        }
+        def focusLost(e: FocusEvent): Unit = removeMouseWheelListener(Wheel)
+    })
+}
+
+// The number of a slider: as wide as the widest (its digits), so that what is beside it keeps its
+// place
+private[hooktest] final class NumberLabel(widest: Int) extends JLabel {
+    setHorizontalAlignment(SwingConstants.TRAILING)
+
+    override def getPreferredSize: Dimension = {
+        val size = super.getPreferredSize
+        val width = getFontMetrics(getFont).stringWidth(widest.toString)
+        val insets = getInsets
+        new Dimension(Math.max(size.width, width + insets.left + insets.right), size.height)
+    }
+    override def getMinimumSize: Dimension = getPreferredSize
+    override def getMaximumSize: Dimension = getPreferredSize
 }
 
 // An on/off setting (a check box drawn as a switch, as in the settings of Windows 11): the track

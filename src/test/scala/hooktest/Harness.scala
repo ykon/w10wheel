@@ -225,7 +225,24 @@ object Harness {
     // The timer cannot be started (setWaitTimerFails): as without the message window
     @volatile private var waitTimerFails = false
 
+    // The clock of the inertial scroll (advanceTime), and its timer running (glideTicks)
+    private var now = 0.0
+    private var glideTimer: Option[() => Unit] = None
+    // The timer cannot be started (setGlideTimerFails): as without the message window
+    private var glideTimerFails = false
+    // The step of the time of the messages (setTickStep)
+    private var tickStep = 1.0
+    // How fast it goes, to the clock of the inertial scroll (setTickRate)
+    private var tickRate = 1.0
+
     private def installHost(): Unit = {
+        Host.milliseconds = () => now
+        Host.tickCount = () => clockTime
+        Host.startGlideTimer = tick => {
+            if (!glideTimerFails) glideTimer = Some(tick)
+            !glideTimerFails
+        }
+        Host.stopGlideTimer = () => glideTimer = None
         Host.startWaitTimer = (_, tick) => {
             if (!waitTimerFails) waitTimer = Some(tick)
             !waitTimerFails
@@ -421,6 +438,25 @@ object Harness {
         res.toList
     }
 
+    // All the inputs queued until now, sent: not waited for longer than the sender takes. After an
+    // input of no event, queued after them (while paused, not a wheel event: it would be dropped).
+    def takeAllSent(): List[INPUT] = {
+        val last = new INPUT()
+        InputSender.enqueue(if (Context.isPaused) InputSender.Click else InputSender.Wheel, Array(last))
+        val res = ListBuffer.empty[INPUT]
+        val deadline = System.nanoTime + 5000 * 1000000L
+        while (!res.lastOption.exists(_ eq last)) {
+            sent.poll() match {
+                case null =>
+                    if (System.nanoTime > deadline) throw new IllegalStateException("the sender does not send")
+                    Thread.sleep(1)
+                case input => res += input
+            }
+        }
+        res.dropRightInPlace(1)
+        res.toList
+    }
+
     // The sender held, then let go: the inputs queued meanwhile are sent after the events handled
     def holdSender(): Unit = {
         senderAtGate = new CountDownLatch(1)
@@ -465,6 +501,16 @@ object Harness {
 
     def isScrolling: Boolean = Context.isScrollMode
 
+    def advanceTime(ms: Double): Unit = now += ms
+    // The time of the messages now (wrapping around, as theirs)
+    def clockTime: Int = (Math.floor(now * tickRate / tickStep) * tickStep).toLong.toInt
+    def setTickStep(ms: Double): Unit = tickStep = ms
+    def setTickRate(rate: Double): Unit = tickRate = rate
+    def glideTimerRunning: Boolean = glideTimer.isDefined
+    def setGlideTimerFails(b: Boolean): Unit = glideTimerFails = b
+    // A tick of the timer of the inertial scroll, if it is running
+    def glideTicks(): Unit = glideTimer.foreach(_())
+
     def setAdmin(b: Boolean): Unit = Host.isAdmin = () => b
     def setPaused(b: Boolean): Unit = Context.ForTests.setPaused(b)
     def setFailSendInput(f: INPUT => Boolean): Unit = failSendInput = f
@@ -477,6 +523,7 @@ object Harness {
         releaseSender()
         failSendInput = _ => false
         waitTimerFails = false
+        glideTimerFails = false
         setPaused(false)
         Host.isAdmin = () => true
         // No mapping, as at a start (inputLost then releases what an earlier test held)
@@ -509,6 +556,7 @@ object Harness {
         Context.ForTests.setNumber(DataID.scrollLocktime, 200)
         Context.ForTests.setNumber(DataID.pollTimeout, 200)
         Context.ForTests.setNumber(DataID.horizontalThreshold, 75)
+        Context.ForTests.setBoolean(DataID.vhAdjusterMode, false)
         Context.ForTests.setBoolean(DataID.realWheelMode, false)
         Context.ForTests.setNumber(DataID.wheelDelta, 120)
         Context.ForTests.setNumber(DataID.vWheelMove, 60)
@@ -516,6 +564,11 @@ object Harness {
         Context.ForTests.setBoolean(DataID.notchSound, false)
         NotchSound.setKind(NotchSound.Kind.Ratchet)
         Context.ForTests.setNumber(DataID.notchSoundVolume, 50)
+        now = 100.0
+        tickStep = 1.0
+        tickRate = 1.0
+        Context.ForTests.setBoolean(DataID.inertialScroll, false)
+        Context.ForTests.setNumber(DataID.inertialScrollStrength, 5)
         Context.ForTests.setNumber(DataID.dragThreshold, 0)
         Context.ForTests.setTrigger(trigger)
         Context.ForTests.setBoolean(DataID.keyboardHook, false)
