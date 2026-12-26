@@ -78,7 +78,7 @@ class ScrollSuite extends munit.FunSuite {
         start()
         setAccel(false)
         val random = new scala.util.Random(1)
-        for (speed <- 75 +: (10 to 300 by 10)) {
+        for (speed <- 75 +: (10 to 200 by 10)) {
             setSpeeds(speed, speed)
             val moves = Seq.fill(200)(random.between(-6, 9))
             val expected = moves.sum * speed
@@ -92,7 +92,7 @@ class ScrollSuite extends munit.FunSuite {
     test("a higher speed sends more") {
         start()
         // 2.6 by the accel table, sent as 2: a speed of 90 must not send more than 100 does
-        val totals = (10 to 300 by 10).map { speed =>
+        val totals = (10 to 200 by 10).map { speed =>
             setSpeeds(speed, 100)
             scrollDown(Seq.fill(50)(2)).sum
         }
@@ -123,11 +123,11 @@ class ScrollSuite extends munit.FunSuite {
         }
         val usual = sentAt(100)
         assert(usual._1.nonEmpty && usual._2.nonEmpty)
-        for (speed <- Seq(10, 300)) assertEquals(sentAt(speed), usual)
+        for (speed <- Seq(10, 200)) assertEquals(sentAt(speed), usual)
     }
 
     test("the thresholds are of the moves, whatever the speeds") {
-        for (speed <- Seq(10, 300)) {
+        for (speed <- Seq(10, 200)) {
             start()
             setAccel(false)
             Context.ForTests.setNumber(DataID.verticalThreshold, 20)
@@ -142,7 +142,7 @@ class ScrollSuite extends munit.FunSuite {
         start()
         setAccel(false)
         Context.ForTests.setBoolean(DataID.vhAdjusterMode, true)
-        setSpeeds(10, 300)
+        setSpeeds(10, 200)
         assertEquals(scroll((10, 20)), (List(-2), Nil))
     }
 
@@ -153,10 +153,10 @@ class ScrollSuite extends munit.FunSuite {
             start()
             setReverse(reversed, reversed)
             val to = if (reversed) -d else d
-            // M5: 12000, 36000 at 300
-            assertEquals(scrollDown(Seq(d * 2500)), List(to * 12000))
-            setSpeeds(300, 300)
-            for (way <- ways) assertEquals(way(Seq(d * 2500, d)), List(to * LARGEST, to * 3))
+            // M5: 19200, 38400 at 200
+            assertEquals(scrollDown(Seq(d * 4000)), List(to * 19200))
+            setSpeeds(200, 200)
+            for (way <- ways) assertEquals(way(Seq(d * 4000, d)), List(to * LARGEST, to * 2))
             // At 100 too, and the largest move of all
             setSpeeds(100, 100)
             for (way <- ways) assertEquals(way(Seq(d * 10000, d * Int.MaxValue)), List(to * LARGEST, to * LARGEST))
@@ -167,9 +167,9 @@ class ScrollSuite extends munit.FunSuite {
         start()
         Context.ForTests.setCustomTable(Array(1, 5), Array(100.0, 1e12))
         Context.ForTests.setBoolean(DataID.customAccelTable, true)
-        setSpeeds(300, 300)
+        setSpeeds(200, 200)
         for (d <- Seq(1, -1); way <- ways)
-            assertEquals(way(Seq(d, d * 5)), List(d * 300, d * LARGEST))
+            assertEquals(way(Seq(d, d * 5)), List(d * 200, d * LARGEST))
     }
 
     test("each reverse scroll is of its own direction, that of the scroll when they are swapped") {
@@ -222,22 +222,22 @@ class ScrollSuite extends munit.FunSuite {
         assertEquals(speeds, (100, 100))
 
         // Not only the tens of the slider
-        for ((v, h) <- Seq((10, 300), (300, 10), (75, 123))) {
+        for ((v, h) <- Seq((10, 200), (200, 10), (75, 123))) {
             reloadLines(s"verticalScrollSpeed=$v", s"horizontalScrollSpeed=$h")
             assertEquals(speeds, (v, h))
         }
-        for (s <- Seq("9", "301", "fast", "-50")) {
+        for (s <- Seq("9", "201", "fast", "-50")) {
             reloadLines(s"verticalScrollSpeed=$s", "horizontalScrollSpeed=50")
             assertEquals(speeds, (100, 50))
         }
 
         // Stored as set, read back
-        setSpeeds(40, 250)
+        setSpeeds(40, 150)
         Context.storeProperties
         assert(fileText.contains("verticalScrollSpeed=40"), fileText)
-        assert(fileText.contains("horizontalScrollSpeed=250"), fileText)
+        assert(fileText.contains("horizontalScrollSpeed=150"), fileText)
         assert(Context.ForTests.reloadProperties())
-        assertEquals(speeds, (40, 250))
+        assertEquals(speeds, (40, 150))
 
         Context.ForTests.resetToDefaults()
         assertEquals(speeds, (100, 100))

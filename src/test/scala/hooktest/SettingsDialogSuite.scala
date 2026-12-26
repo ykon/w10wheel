@@ -818,13 +818,13 @@ class SettingsDialogSuite extends munit.FunSuite {
         }
     }
 
-    // The slider of a speed: from 10 to 300 by 10, in percent. A speed between the steps (set in the
+    // The slider of a speed: from 10 to 200 by 10, in percent. A speed between the steps (set in the
     // file) is kept until it is moved.
     private def withSpeedSlider(first: Int)(test: (Dialog, NumberSlider) => Unit): Unit = {
         var number = first
         chosen.clear()
         numbers.clear()
-        withDialog(identity)(_.addPage("Page").addSlider("Speed", 10, 300, () => number, n => {
+        withDialog(identity)(_.addPage("Page").addSlider("Speed", 10, 200, () => number, n => {
             number = n
             numbers += n
         }, step = 10, unit = "%", chosen = () => chosen += number)) { d =>
@@ -833,8 +833,8 @@ class SettingsDialogSuite extends munit.FunSuite {
     }
 
     test("the keys and the wheel move a slider by its step, also from between two") {
-        for ((name, expected) <- Seq("RIGHT" -> 85, "UP" -> 85, "LEFT" -> 65, "DOWN" -> 65, "PAGE_UP" -> 105,
-                                     "PAGE_DOWN" -> 45, "HOME" -> 10, "END" -> 300))
+        for ((name, expected) <- Seq("RIGHT" -> 85, "UP" -> 85, "LEFT" -> 65, "DOWN" -> 65, "PAGE_UP" -> 95,
+                                     "PAGE_DOWN" -> 55, "HOME" -> 10, "END" -> 200))
             withSpeedSlider(75) { (d, s) =>
                 assert(d.shows("75%"))
                 onEdt(key(s, name))
@@ -845,7 +845,7 @@ class SettingsDialogSuite extends munit.FunSuite {
             onEdt {
                 focus(s, gained = true)
                 for (notches <- Seq(1.0, -2.0, 25.0, -50.0)) wheel(s, notches)
-                assertEquals(take(numbers), Seq(85, 65, 300, 10))
+                assertEquals(take(numbers), Seq(85, 65, 200, 10))
             }
         }
     }
@@ -869,12 +869,12 @@ class SettingsDialogSuite extends munit.FunSuite {
                     assertEquals((s.getValue, take(numbers), take(chosen)), (75, Nil, Seq(75)), s"$on from its middle")
                 }
                 // Pressed beside the thumb: to the nearest step. Dragged: to the steps.
-                press(s, placeOf(s, 203))
-                assertEquals(s.getValue, 200)
+                press(s, placeOf(s, 163))
+                assertEquals(s.getValue, 160)
                 for (x <- s.getWidth + 500 to -500 by -3) drag(s, x)
                 release(s, -500)
                 val set = take(numbers)
-                assertEquals(set, 200 +: (300 to 10 by -10))
+                assertEquals(set, 160 +: (200 to 10 by -10))
                 assertEquals(take(chosen), Seq(10))
             }
         }
@@ -898,7 +898,7 @@ class SettingsDialogSuite extends munit.FunSuite {
 
     test("the number of a slider is as wide with any number, its unit too") {
         withSpeedSlider(10) { (d, s) =>
-            val widths = Seq(20, 300, 10).map { n =>
+            val widths = Seq(20, 200, 10).map { n =>
                 onEdt(s.setValue(n))
                 assert(d.shows(s"$n%"))
                 onEdt {
@@ -986,7 +986,7 @@ class SettingsDialogSuite extends munit.FunSuite {
             // Each its own, the other as it was
             def speeds = (Context.getVerticalScrollSpeed, Context.getHorizontalScrollSpeed)
             assertEquals(enabled, Seq(true, true))
-            for ((s, expected) <- sliders.zip(Seq((130, 100), (100, 130)))) {
+            for ((s, expected) <- sliders.zip(Seq((120, 100), (100, 120)))) {
                 byUser(key(s, "PAGE_UP"))
                 assertEquals(speeds, expected)
                 byUser(key(s, "PAGE_DOWN"))

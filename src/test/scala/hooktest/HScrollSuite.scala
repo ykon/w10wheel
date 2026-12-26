@@ -79,7 +79,7 @@ class HScrollSuite extends munit.FunSuite {
             scroll(100, 100, Seq(120, 120))
             requests(SB_LINERIGHT, takePosted())
         }
-        assertEquals(Seq(50, 100, 300).map(linesAt), Seq(3, 6, 18))
+        assertEquals(Seq(50, 100, 200).map(linesAt), Seq(3, 6, 12))
     }
 
     test("the reverse scroll of the horizontal direction turns the lines, not that of the vertical one") {

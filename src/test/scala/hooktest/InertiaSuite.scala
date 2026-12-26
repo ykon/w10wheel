@@ -172,8 +172,8 @@ class InertiaSuite extends munit.FunSuite {
         }
         // A little less than the proportion at a low speed: it ends at the same speed. None at all if
         // it starts below that.
-        for ((strength, ways) <- Seq(1 -> Seq(0, 11, 27, 88), 5 -> Seq(2, 48, 106, 335));
-             (speed, way) <- Seq(10, 50, 100, 300).zip(ways)) {
+        for ((strength, ways) <- Seq(1 -> Seq(0, 11, 27, 57), 5 -> Seq(2, 48, 106, 220));
+             (speed, way) <- Seq(10, 50, 100, 200).zip(ways)) {
             val clue = s"strength $strength, speed $speed"
             assertEqualsDouble(total(coast, 0, 20, strength, speed, 100), way, 1, clue)
             assertEqualsDouble(total(coastH, 20, 0, strength, 100, speed), way, 1, clue)

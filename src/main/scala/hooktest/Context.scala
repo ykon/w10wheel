@@ -1760,7 +1760,7 @@ object Context {
         // Not with Real Wheel Mode (Windows.initScroll): a setting of another page, told by the note
         val directUsed = () => !isRealWheelMode
         def addSpeed(id: String, shownIf: () => Boolean, tip: String): Unit =
-            scroll.addSlider(numberLabel(id), 10, 300, () => getNumberOfName(id), n => onHook(setNumberOfName(id, n)),
+            scroll.addSlider(numberLabel(id), 10, 200, () => getNumberOfName(id), n => onHook(setNumberOfName(id, n)),
                              step = 10, unit = "%", enabled = Some(directUsed), shownIf = Some(shownIf),
                              tip = Some(tip), key = Some(id))
         addSpeed(DataID.verticalScrollSpeed, always, "Changes the speed of the vertical scroll")
@@ -2649,8 +2649,8 @@ object Context {
         setNum(DataID.scrollLocktime, 150, 500)
         setNum(DataID.verticalThreshold , 0, 500)
         setNum(DataID.horizontalThreshold, 0, 500)
-        setNum(DataID.verticalScrollSpeed, 10, 300)
-        setNum(DataID.horizontalScrollSpeed, 10, 300)
+        setNum(DataID.verticalScrollSpeed, 10, 200)
+        setNum(DataID.horizontalScrollSpeed, 10, 200)
 
         setNum(DataID.wheelDelta, 10, 500)
         setNum(DataID.vWheelMove, 10, 500)
