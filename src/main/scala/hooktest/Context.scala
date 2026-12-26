@@ -337,6 +337,15 @@ object Context {
     def getVerticalThreshold = Threshold.vertical
     def getHorizontalThreshold = Threshold.horizontal
 
+    // The speed of the scroll in percent (not in Real Wheel Mode, see Windows.bySpeed)
+    private object Speed {
+        @volatile var vertical = 100 // default
+        @volatile var horizontal = 100 // default
+    }
+
+    def getVerticalScrollSpeed = Speed.vertical
+    def getHorizontalScrollSpeed = Speed.horizontal
+
     // Changed on the hook thread only (the hooks, RawInput, the exit): no lock. Read by the Swing
     // thread too (volatile).
     private object Scroll {
@@ -2613,6 +2622,8 @@ object Context {
         setNum(DataID.scrollLocktime, 150, 500)
         setNum(DataID.verticalThreshold , 0, 500)
         setNum(DataID.horizontalThreshold, 0, 500)
+        setNum(DataID.verticalScrollSpeed, 10, 300)
+        setNum(DataID.horizontalScrollSpeed, 10, 300)
 
         setNum(DataID.wheelDelta, 10, 500)
         setNum(DataID.vWheelMove, 10, 500)
@@ -2639,6 +2650,7 @@ object Context {
     private val NumberNames: Array[String] = {
         Array(DataID.pollTimeout, DataID.scrollLocktime,
               DataID.verticalThreshold, DataID.horizontalThreshold,
+              DataID.verticalScrollSpeed, DataID.horizontalScrollSpeed,
               DataID.wheelDelta, DataID.vWheelMove, DataID.hWheelMove,
               DataID.firstMinThreshold, DataID.switchingThreshold,
               DataID.notchSoundVolume, DataID.inertialScrollStrength, DataID.dragThreshold)
@@ -2667,6 +2679,8 @@ object Context {
             case DataID.scrollLocktime => Scroll.locktime = n
             case DataID.verticalThreshold => Threshold.vertical = n
             case DataID.horizontalThreshold => Threshold.horizontal = n
+            case DataID.verticalScrollSpeed => Speed.vertical = n
+            case DataID.horizontalScrollSpeed => Speed.horizontal = n
             case DataID.wheelDelta => RealWheel.wheelDelta = n
             case DataID.vWheelMove => RealWheel.vWheelMove = n
             case DataID.hWheelMove => RealWheel.hWheelMove = n
@@ -2683,6 +2697,8 @@ object Context {
         case DataID.scrollLocktime => Scroll.locktime
         case DataID.verticalThreshold => Threshold.vertical
         case DataID.horizontalThreshold => Threshold.horizontal
+        case DataID.verticalScrollSpeed => Speed.vertical
+        case DataID.horizontalScrollSpeed => Speed.horizontal
         case DataID.wheelDelta => RealWheel.wheelDelta
         case DataID.vWheelMove => RealWheel.vWheelMove
         case DataID.hWheelMove => RealWheel.hWheelMove

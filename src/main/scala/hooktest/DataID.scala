@@ -6,6 +6,8 @@ object DataID {
     val scrollLocktime = "scrollLocktime"
     val verticalThreshold = "verticalThreshold"
     val horizontalThreshold = "horizontalThreshold"
+    val verticalScrollSpeed = "verticalScrollSpeed"
+    val horizontalScrollSpeed = "horizontalScrollSpeed"
     val wheelDelta = "wheelDelta"
     val vWheelMove = "vWheelMove"
     val hWheelMove = "hWheelMove"

@@ -652,8 +652,9 @@ class MouseSuite extends munit.FunSuite {
     }
 
     test("a drag changes the cursor by the same conditions at its first move and its first wheel event") {
-        def changesOf(cursorChange: Boolean, vhAdjuster: Boolean)(f: => Unit): Int = {
+        def changesOf(cursorChange: Boolean, vhAdjuster: Boolean, threshold: Int = 0)(f: => Unit): Int = {
             reset(DataID.RightDrag, DataID.None)
+            Context.ForTests.setNumber(DataID.verticalThreshold, threshold)
             Context.ForTests.setBoolean(DataID.cursorChange, cursorChange)
             Context.ForTests.setBoolean(DataID.vhAdjusterMode, vhAdjuster)
             assertEquals(down(Right, 500, 400, 100), Suppress)
@@ -671,9 +672,7 @@ class MouseSuite extends munit.FunSuite {
             assertEquals(changesOf(true, false) { moved(); scrolled(); moved() }, 3)
             assertEquals(changesOf(true, false)(scrolled()), 3)
             // A move that sends no wheel event (within verticalThreshold) does not change it
-            Context.ForTests.setNumber(DataID.verticalThreshold, 50)
-            assertEquals(changesOf(true, false)(scrolled()), 0)
-            Context.ForTests.setNumber(DataID.verticalThreshold, 0)
+            assertEquals(changesOf(true, false, threshold = 50)(scrolled()), 0)
             assertEquals(changesOf(false, false) { scrolled(); moved() }, 0)
             // VH Adjuster: by the direction of the scroll only
             assertEquals(changesOf(true, true)(moved()), 0)

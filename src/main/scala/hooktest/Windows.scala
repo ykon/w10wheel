@@ -951,10 +951,33 @@ object Windows {
         vLastMove = if (d > 0) Plus else Minus
     }
 
-    // Not a delta of 0 (e.g. a multiplier smaller than 1 for a small move): it would not scroll
+    // The scroll speeds of the settings (percent), and what is left of the deltas of the moves by
+    // them (hundredths of a delta, less than 1, with its sign): added to the next move, or a slow
+    // scroll at a low speed would send nothing
+    private var vSpeed = 100
+    private var hSpeed = 100
+    private var vSpeedRest = 0
+    private var hSpeedRest = 0
+
+    // The largest delta a wheel message holds (16 bits, signed): a larger one could turn the other way
+    private val DELTA_MAX = 32767
+
+    // The delta to send for a delta at a speed, and what is left. Of the delta as accelerated, a
+    // whole number already: at 100 the same is sent as without a speed, and a lower speed never
+    // sends more than a higher one (with the fraction the acceleration drops, 90 would send more
+    // than 100). More than DELTA_MAX is dropped, not left.
+    private def bySpeed(speed: Int, rest: Int, d: Int): (Int, Int) = {
+        val total = d.toLong * speed + rest
+        (Math.clamp(total / 100, -DELTA_MAX, DELTA_MAX), (total % 100).toInt)
+    }
+
+    // Not a delta of 0 (e.g. a small move at a low speed, or with a multiplier smaller than 1): it
+    // would not scroll
     private def sendDirectVWheel(pt: POINT, d: Int): Unit = {
         //println(s"d: $d")
-        val delta = reverseIfV(addAccelIf(d))
+        val (speeded, rest) = bySpeed(vSpeed, vSpeedRest, addAccelIf(d))
+        vSpeedRest = rest
+        val delta = reverseIfV(speeded)
         if (delta != 0) {
             sendInput(pt, delta, MOUSEEVENTF_WHEEL, 0, 0)
             Inertia.record(Inertia.Axis.Vertical, delta)
@@ -979,7 +1002,9 @@ object Windows {
     }
 
     private def sendDirectHWheel(pt: POINT, d: Int): Unit = {
-        val delta = reverseIfH(addAccelIf(d))
+        val (speeded, rest) = bySpeed(hSpeed, hSpeedRest, addAccelIf(d))
+        hSpeedRest = rest
+        val delta = reverseIfH(speeded)
         if (delta != 0) {
             sendHWheelInput(pt, delta)
             Inertia.record(Inertia.Axis.Horizontal, delta)
@@ -1016,6 +1041,13 @@ object Windows {
         accelMultiplier = ctx.getAccelMultiplier
     }
 
+    private def initSpeed: Unit = {
+        vSpeed = ctx.getVerticalScrollSpeed
+        hSpeed = ctx.getHorizontalScrollSpeed
+        vSpeedRest = 0
+        hSpeedRest = 0
+    }
+
     private def initRealWheelMode: Unit = {
         vWheelMove = ctx.getVWheelMove
         hWheelMove = ctx.getHWheelMove
@@ -1048,6 +1080,7 @@ object Windows {
 
         if (ctx.isAccelTable)
             initAccelTable
+        initSpeed
         if (ctx.isRealWheelMode)
             initRealWheelMode
 
