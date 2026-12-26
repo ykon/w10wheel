@@ -19,7 +19,7 @@ val withLog = sys.props.get("w10wheel.log").map(_.trim.toLowerCase(java.util.Loc
 lazy val root = (project in file("."))
   .settings(
     name := "W10Wheel",
-    version := "2.21.0",
+    version := "2.22.0",
     scalaVersion := "3.9.0",
     Compile / compileOrder := CompileOrder.JavaThenScala,
     scalacOptions ++= Seq("-java-output-version", "25", "-deprecation", "-feature", "-unchecked"),
