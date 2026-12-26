@@ -907,6 +907,40 @@ class SettingsDialogSuite extends munit.FunSuite {
         }
     }
 
+    test("the note of several settings is shown with any of them") {
+        var used = true
+        withDialog(identity)(d => {
+            val page = d.addPage("Page")
+            page.addCheck("Before", () => true, _ => ())
+            for (name <- Seq("One", "Two", "Three"))
+                page.addCheck(name, () => true, _ => (), shownIf = Some(() => used))
+            page.addNote("The note", settings = 3)
+            page.addCheck("After", () => true, _ => ())
+            page.addNote("Of the page")
+        }) { d =>
+            val texts = Seq("Before", "One", "Two", "Three", "The note", "After", "Of the page")
+            def shown = texts.filter(d.shows)
+            assertEquals(shown, texts)
+            for ((text, expected) <- Seq("one" -> Seq("One", "The note"), "two" -> Seq("Two", "The note"),
+                                         "three" -> Seq("Three", "The note"), "before" -> Seq("Before"),
+                                         "after" -> Seq("After"))) {
+                d.search(text)
+                assertEquals(shown, expected :+ "Of the page", text)
+            }
+            // The page found by its name: all of it
+            for (text <- Seq("page", "")) {
+                d.search(text)
+                assertEquals(shown, texts, text)
+            }
+            // None of its settings has a use: not shown, but with one found by the search
+            used = false
+            refresh(d)
+            assertEquals(shown, Seq("Before", "After", "Of the page"))
+            d.search("two")
+            assertEquals(shown, Seq("Two", "The note", "Of the page"))
+        }
+    }
+
     // The settings dialog of W10Wheel itself: its Scroll page
     test("the speeds and the reverse scrolls in the Scroll page") {
         // First: it sets the folder of the tests, or the file written would be the user's
@@ -964,12 +998,17 @@ class SettingsDialogSuite extends munit.FunSuite {
             Context.ForTests.setBoolean(DataID.horizontalScroll, false)
             refresh(d)
             assertEquals(shown, texts.diff(Seq("Reverse Horizontal Scroll", "Horizontal scroll speed")))
-            d.search("horizontalScrollSpeed")
-            // The note of the page with any setting of it found
-            assertEquals(shown, Seq("Horizontal scroll speed", note))
+            // The note with the settings it is of only
+            for ((text, expected) <- Seq("verticalScrollSpeed" -> Seq("Vertical scroll speed", note),
+                                         "inertialScroll" -> Seq("Inertial Scroll", note),
+                                         "reverseScroll" -> Seq("Reverse Vertical Scroll"),
+                                         "horizontalScrollSpeed" -> Seq("Horizontal scroll speed", note))) {
+                d.search(text)
+                assertEquals(shown, expected, text)
+            }
             assertEquals(enabled(1), false)
             d.search("reverseHorizontalScroll")
-            assertEquals(shown, Seq("Reverse Horizontal Scroll", note))
+            assertEquals(shown, Seq("Reverse Horizontal Scroll"))
             val reverseH = named("Reverse Horizontal Scroll") { case t: ToggleSwitch => t }
             assert(!onEdt(reverseH.isEnabled))
             d.search("")
