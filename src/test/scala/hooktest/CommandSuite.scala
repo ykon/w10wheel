@@ -76,7 +76,10 @@ class CommandSuite extends munit.FunSuite {
         data.lpData = memory.orNull
         data.write()
         try W10Message.decodeLoadProp(Pointer.nativeValue(data.getPointer))
-        finally memory.foreach(_.close())
+        finally {
+            java.lang.ref.Reference.reachabilityFence(data)
+            memory.foreach(_.close())
+        }
     }
 
     test("the name of LOAD_PROP is read from the data of WM_COPYDATA") {

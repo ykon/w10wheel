@@ -191,9 +191,18 @@ object W10Message {
         sendMessage(W10_MESSAGE_RELOAD_PROP, false)
     }
 
-    private def recvReloadProp: Unit = {
+    // Through the queue of the Swing thread, where the switches run (takeLoadProp): the two run in the
+    // order received. Run here at once, a reload would overtake a switch taken before it, and drop the
+    // changes that the switch was to store. The file is read and applied on the hook thread, which the
+    // Swing thread waits for: a switch taken after it does not start before its end.
+    private def recvReloadProp(): Unit = {
         logger.debug("recv W10_MESSAGE_RELOAD_PROP")
-        Context.reloadProperties
+        javax.swing.SwingUtilities.invokeLater(() => {
+            if (!Context.isExitRequested) {
+                try HookThread.call(Context.reloadProperties)
+                catch { case e: Exception => logger.warn(s"command: $e") }
+            }
+        })
     }
 
     def sendInitState: Boolean = {
@@ -217,7 +226,9 @@ object W10Message {
             data.cbData = bytes.length
             data.lpData = text
             data.write()
-            f(Pointer.nativeValue(data.getPointer))
+            // f has its address only: its memory would be freed with it by a GC during the send
+            try f(Pointer.nativeValue(data.getPointer))
+            finally java.lang.ref.Reference.reachabilityFence(data)
         }
     }
 
@@ -279,17 +290,18 @@ object W10Message {
         }
     }
 
-    private def run(command: Command): Unit = command match {
+    private[hooktest] def run(command: Command): Unit = command match {
         case Command.Exit => recvExit()
         case Command.Pause(b) => recvPause(b)
-        case Command.ReloadProp => recvReloadProp
+        case Command.ReloadProp => recvReloadProp()
         case Command.InitState => recvInitState
     }
 
     // Run after the message has been answered, on the hook thread (HookThread.post), in the order
-    // received: the sender waits for the answer. A load reads the file and installs the keyboard
-    // hook again (an error shown if it fails). After the message loop has ended (W10Wheel is
-    // exiting), the command is dropped. An exception is logged, not thrown out of the task.
+    // received (a reload and a switch go on to the Swing thread: recvReloadProp, takeLoadProp): the
+    // sender waits for the answer. A load reads the file and installs the keyboard hook again (an
+    // error shown if it fails). After the message loop has ended (W10Wheel is exiting), the command is
+    // dropped. An exception is logged, not thrown out of the task.
     private def later(f: () => Unit): Unit = {
         HookThread.post(() => {
             try {

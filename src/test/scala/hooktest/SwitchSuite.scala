@@ -584,6 +584,61 @@ class SwitchSuite extends munit.FunSuite {
         }
     }
 
+    test("a switch and a reload taken are run in their order") {
+        withFiles(DEFAULT -> Seq(EN, "pollTimeout=200"), GAME -> Seq(EN, "pollTimeout=400")) {
+            withDialog { d =>
+                val box = timeoutBox(d)
+                def load(name: String): Unit = taken(name).get()
+                def reload(): Unit = W10Message.run(W10Message.Command.ReloadProp)
+
+                // The change waiting is stored by the switch: not dropped by the reload, of the new ones
+                onEdt {
+                    box.setValue(321)
+                    load(GAME)
+                    reload()
+                }
+                settle()
+                assertEquals(selected, GAME)
+                assertEquals(Context.getPollTimeout, 400)
+                assert(read(DEFAULT).contains("pollTimeout=321"))
+
+                // The reload first: of those before the switch, the change is dropped
+                onEdt {
+                    box.setValue(322)
+                    write(GAME, EN, "pollTimeout=350")
+                    reload()
+                    load(DEFAULT)
+                }
+                settle()
+                assertEquals(selected, DEFAULT)
+                assertEquals(Context.getPollTimeout, 321)
+                assertEquals(linesOf(GAME), Seq(EN, "pollTimeout=350"))
+
+                // Between two switches
+                onEdt {
+                    load(GAME)
+                    reload()
+                    load(DEFAULT)
+                    box.setValue(323)
+                }
+                settle()
+                assertEquals(selected, DEFAULT)
+                assert(read(DEFAULT).contains("pollTimeout=323"))
+                assertEquals(linesOf(GAME), Seq(EN, "pollTimeout=350"))
+
+                // Exit asked: not read again
+                write(DEFAULT, EN, "pollTimeout=250")
+                Context.ForTests.setExitRequested(true)
+                try {
+                    reload()
+                    flush()
+                }
+                finally Context.ForTests.setExitRequested(false)
+                assertEquals(Context.getPollTimeout, 323)
+            }
+        }
+    }
+
     test("a command is refused, or does nothing once taken, while the properties cannot be switched") {
         withFiles(DEFAULT -> Seq(EN), GAME -> KEYBOARD_ON) {
             val run = taken(GAME).get
