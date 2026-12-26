@@ -87,7 +87,12 @@ class SettingsDialogSuite extends munit.FunSuite {
             new Dialog(d)
         }
         try test(dialog)
-        finally onEdt(dialog.d.frame.dispose())
+        finally onEdt {
+            // Closed first: a number changed is stored then, not by its timer after the test (dispose does
+            // not stop it), e.g. in a properties file the test has deleted
+            try dialog.d.close()
+            finally dialog.d.frame.dispose()
+        }
     }
 
     private val EXPLANATION = "W10Wheel starts when you sign in\nRegistered as a task"
@@ -1014,11 +1019,15 @@ class SettingsDialogSuite extends munit.FunSuite {
             d.search("")
             Context.ForTests.setBoolean(DataID.horizontalScroll, true)
 
-            // In Real Wheel Mode: shown, the speeds disabled
+            // In Real Wheel Mode: shown, the speeds disabled, not the reverse scrolls (used in it too)
             Context.ForTests.setBoolean(DataID.realWheelMode, true)
             refresh(d)
             assertEquals(shown, texts)
             assertEquals(enabled, Seq(false, false))
+            for (name <- Seq("Reverse Vertical Scroll", "Reverse Horizontal Scroll")) {
+                val sw = named(name) { case t: ToggleSwitch => t }
+                assert(onEdt(sw.isEnabled), name)
+            }
             Context.ForTests.setBoolean(DataID.realWheelMode, false)
             refresh(d)
             assertEquals(enabled, Seq(true, true))
