@@ -1779,7 +1779,8 @@ object Context {
                     "A vertical move up to this does not scroll")
         addNumberIf(scroll, DataID.horizontalThreshold, 0, 500, () => isHorizontalScroll, () => !isVhAdjusterMode,
                     "A horizontal move up to this does not scroll\nToo small, the vertical scroll becomes hard to use")
-        scroll.addNote("The thresholds are not used while VH Adjuster is enabled")
+        // Of the thresholds: as the note above
+        scroll.addNote("The thresholds are not used while VH Adjuster is enabled", settings = 2)
 
         // Not with Real Wheel Mode: its wheel events are not accelerated (Windows.sendRealVWheel)
         val accel = dialog.addPage("Accel Table")

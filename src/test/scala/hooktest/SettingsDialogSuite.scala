@@ -965,8 +965,10 @@ class SettingsDialogSuite extends munit.FunSuite {
             d
         } { d =>
             val note = "The scroll speed and Inertial Scroll are not used while Real Wheel Mode is enabled"
+            val thresholdNote = "The thresholds are not used while VH Adjuster is enabled"
             val texts = Seq("Horizontal Scroll", "Reverse Vertical Scroll", "Reverse Horizontal Scroll", "Swap Scroll (V.H)",
-                            "Vertical scroll speed", "Horizontal scroll speed", "Inertial Scroll", note)
+                            "Vertical scroll speed", "Horizontal scroll speed", "Inertial Scroll", note,
+                            "Vertical scroll threshold", "Horizontal scroll threshold", thresholdNote)
             def shown = texts.filter(d.shows)
             def named[A <: JComponent](name: String)(pick: PartialFunction[Component, A]): A =
                 onEdt(d.components.collect(pick).find(_.getAccessibleContext.getAccessibleName == name).get)
@@ -1002,11 +1004,14 @@ class SettingsDialogSuite extends munit.FunSuite {
             // Without the horizontal scroll: not its settings, but found by the search, disabled
             Context.ForTests.setBoolean(DataID.horizontalScroll, false)
             refresh(d)
-            assertEquals(shown, texts.diff(Seq("Reverse Horizontal Scroll", "Horizontal scroll speed")))
-            // The note with the settings it is of only
+            assertEquals(shown, texts.diff(Seq("Reverse Horizontal Scroll", "Horizontal scroll speed",
+                                               "Horizontal scroll threshold")))
+            // Each note with the settings it is of only
             for ((text, expected) <- Seq("verticalScrollSpeed" -> Seq("Vertical scroll speed", note),
                                          "inertialScroll" -> Seq("Inertial Scroll", note),
                                          "reverseScroll" -> Seq("Reverse Vertical Scroll"),
+                                         "verticalThreshold" -> Seq("Vertical scroll threshold", thresholdNote),
+                                         "horizontalThreshold" -> Seq("Horizontal scroll threshold", thresholdNote),
                                          "horizontalScrollSpeed" -> Seq("Horizontal scroll speed", note))) {
                 d.search(text)
                 assertEquals(shown, expected, text)
