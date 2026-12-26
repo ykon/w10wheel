@@ -157,6 +157,44 @@ class InertiaSuite extends munit.FunSuite {
         assert(totals.zip(totals.tail).forall((shorter, longer) => longer > shorter * 1.1), totals)
     }
 
+    test("it goes on at the speed of its direction, not taken twice") {
+        def total(coastOf: Int => List[Int], dx: Int, dy: Int, strength: Int, vertical: Int, horizontal: Int): Int = {
+            resetOn()
+            // Read when scroll mode starts
+            Context.ForTests.setNumber(DataID.horizontalThreshold, 0)
+            Context.ForTests.setNumber(DataID.verticalScrollSpeed, vertical)
+            Context.ForTests.setNumber(DataID.horizontalScrollSpeed, horizontal)
+            Context.ForTests.setBoolean(DataID.accelTable, false)
+            Inertia.setStrength(strength)
+            press(clockTime)
+            roll(3, dx, dy)
+            coastOf(1000).map(_.abs).sum
+        }
+        // A little less than the proportion at a low speed: it ends at the same speed. None at all if
+        // it starts below that.
+        for ((strength, ways) <- Seq(1 -> Seq(0, 11, 27, 57), 5 -> Seq(2, 48, 106, 220));
+             (speed, way) <- Seq(10, 50, 100, 200).zip(ways)) {
+            val clue = s"strength $strength, speed $speed"
+            assertEqualsDouble(total(coast, 0, 20, strength, speed, 100), way, 1, clue)
+            assertEqualsDouble(total(coastH, 20, 0, strength, 100, speed), way, 1, clue)
+            assert(!glideTimerRunning, clue)
+        }
+    }
+
+    test("it goes on the way of the moves reversed, and a move back stops it still") {
+        for ((id, coastOf, dx, dy, way) <- Seq[(String, Int => List[Int], Int, Int, Int)](
+                 (DataID.reverseScroll, coast, 0, 30, 1), (DataID.reverseHorizontalScroll, coastH, 30, 0, -1))) {
+            resetOn()
+            Context.ForTests.setNumber(DataID.horizontalThreshold, 0)
+            Context.ForTests.setBoolean(id, true)
+            press(clockTime)
+            roll(15, dx, dy)
+            assertEquals(coastOf(6).map(_.sign).distinct, List(way), id)
+            roll(1, -dx / 10, -dy / 10)
+            assertEquals(coastOf(100), Nil, id)
+        }
+    }
+
     test("the release of the trigger ends it") {
         start()
         flick()

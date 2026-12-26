@@ -181,4 +181,13 @@ object HookThread {
     // Ends the message loop (run returns)
     def quit(): Unit =
         post(() => u32.PostQuitMessage(0))
+
+    private[hooktest] object ForTests {
+        // f with the calling thread as this one, not run by the tests: what it calls is run at once
+        def asCurrent[T](f: => T): T = {
+            val before = thread
+            thread = Thread.currentThread
+            try f finally thread = before
+        }
+    }
 }

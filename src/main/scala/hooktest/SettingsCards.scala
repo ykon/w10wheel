@@ -158,24 +158,57 @@ private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with 
     }
 }
 
-// The slider of a number from low to up, by 1. That of FlatLaf: pressed beside its thumb, the thumb
-// goes to the mouse at once, as in Windows 11; pressed on it, it is held there (a click on it does not
-// change the number).
-private[hooktest] final class NumberSlider(low: Int, up: Int) extends JSlider(low, up, low) {
+// The slider of a number from low to up, by step: the keys and the wheel move it by a step, the mouse
+// to the steps from low. A number between them (e.g. set in the file) is shown as it is (so not
+// setSnapToTicks, which sets it to a step as soon as it is laid out). That of FlatLaf: pressed beside
+// its thumb, the thumb goes to the mouse at once, as in Windows 11; pressed on it, it is held there (a
+// click on it does not change the number).
+private[hooktest] final class NumberSlider(low: Int, up: Int, step: Int = 1) extends JSlider(low, up, low) {
     setOpaque(false)
     // In the color of the switches (ToggleSwitch)
     putClientProperty(FlatClientProperties.STYLE,
         "thumbSize: 16,16; trackWidth: 4; trackValueColor: $Component.accentColor; thumbColor: $Component.accentColor; " +
         "hoverThumbColor: lighten($Component.accentColor,6%); pressedThumbColor: lighten($Component.accentColor,9%)")
 
-    // Page Up and Page Down: a tenth of the way, not less than 2 (the look and feel's own: 1 of 10)
-    private def step(name: String, d: Int): Unit =
+    // The arrow keys: a step. Page Up and Page Down: a tenth of the steps, not less than 2 (the look
+    // and feel's own: 1 of 10).
+    private def moveBy(name: String, d: Int): Unit =
         getActionMap.put(name, new AbstractAction {
             def actionPerformed(e: ActionEvent): Unit = NumberSlider.this.setValue(NumberSlider.this.getValue + d)
         })
-    private val page = Math.max(2, (up - low + 1) / 10)
-    step("positiveBlockIncrement", page)
-    step("negativeBlockIncrement", -page)
+    private val page = step * Math.max(2, ((up - low) / step + 1) / 10)
+    moveBy("positiveUnitIncrement", step)
+    moveBy("negativeUnitIncrement", -step)
+    moveBy("positiveBlockIncrement", page)
+    moveBy("negativeBlockIncrement", -page)
+
+    // While the look and feel handles the mouse: the number it sets is that of the place, set to the
+    // nearest step
+    private var byMouse = false
+    // Pressed at this place, the mouse not moved from there yet: a move at the same place (e.g. up or
+    // down) changes nothing, or a number between the steps would go to one
+    private var still: Option[Int] = None
+
+    private def withMouse(f: => Unit): Unit = {
+        byMouse = true
+        try f finally byMouse = false
+    }
+
+    override def setValue(n: Int): Unit =
+        super.setValue(if (byMouse) low + Math.round((n - low).toFloat / step) * step else n)
+
+    override protected def processMouseEvent(e: MouseEvent): Unit = {
+        if (e.getID == MouseEvent.MOUSE_PRESSED) still = Some(e.getX)
+        withMouse(super.processMouseEvent(e))
+    }
+
+    override protected def processMouseMotionEvent(e: MouseEvent): Unit =
+        if (e.getID != MouseEvent.MOUSE_DRAGGED)
+            super.processMouseMotionEvent(e)
+        else if (!still.contains(e.getX)) {
+            still = None
+            withMouse(super.processMouseMotionEvent(e))
+        }
 
     // Changing until the button is released also when it is pressed on the thumb: its release is told
     // to the change listeners then too (the look and feel does so only beside the thumb, or dragged)
@@ -196,7 +229,7 @@ private[hooktest] final class NumberSlider(low: Int, up: Int) extends JSlider(lo
                 // A notch in parts too, their sum not quite 1
                 val steps = (turned + Math.signum(turned) * 1e-6).toInt
                 turned -= steps
-                setValue(getValue + steps)
+                setValue(getValue + steps * step)
             }
         }
     }
@@ -211,14 +244,14 @@ private[hooktest] final class NumberSlider(low: Int, up: Int) extends JSlider(lo
     })
 }
 
-// The number of a slider: as wide as the widest (its digits), so that what is beside it keeps its
+// The number of a slider: as wide as the widest (its text), so that what is beside it keeps its
 // place
-private[hooktest] final class NumberLabel(widest: Int) extends JLabel {
+private[hooktest] final class NumberLabel(widest: String) extends JLabel {
     setHorizontalAlignment(SwingConstants.TRAILING)
 
     override def getPreferredSize: Dimension = {
         val size = super.getPreferredSize
-        val width = getFontMetrics(getFont).stringWidth(widest.toString)
+        val width = getFontMetrics(getFont).stringWidth(widest)
         val insets = getInsets
         new Dimension(Math.max(size.width, width + insets.left + insets.right), size.height)
     }

@@ -67,6 +67,34 @@ class HScrollSuite extends munit.FunSuite {
         assertEquals(takePosted(), linesPosted(LIST_SINK, code, Math.abs(lines), LIST_HBAR))
     }
 
+    test("the lines are of the delta at the horizontal scroll speed") {
+        def linesAt(speed: Int): Int = {
+            reset(DataID.Middle, DataID.None)
+            addHScrollPoint(100, 100, LIST_VIEW)
+            Context.ForTests.setBoolean(DataID.accelTable, false)
+            Context.ForTests.setNumber(DataID.verticalScrollSpeed, 10)
+            Context.ForTests.setNumber(DataID.horizontalScrollSpeed, speed)
+            setPrograms(HSCROLL_PROGRAM)
+            // A notch: 3 characters
+            scroll(100, 100, Seq(120, 120))
+            requests(SB_LINERIGHT, takePosted())
+        }
+        assertEquals(Seq(50, 100, 200).map(linesAt), Seq(3, 6, 12))
+    }
+
+    test("the reverse scroll of the horizontal direction turns the lines, not that of the vertical one") {
+        for ((vertical, horizontal, code) <- Seq((true, false, SB_LINERIGHT), (false, true, SB_LINELEFT))) {
+            reset(DataID.Middle, DataID.None)
+            addHScrollPoint(100, 100, LIST_VIEW)
+            Context.ForTests.setBoolean(DataID.reverseScroll, vertical)
+            Context.ForTests.setBoolean(DataID.reverseHorizontalScroll, horizontal)
+            setPrograms(HSCROLL_PROGRAM)
+            scroll(100, 100, Seq(100))
+            val lines = takePosted().map(_._2).filter(_ != SB_ENDSCROLL)
+            assertEquals(lines.distinct, List(code))
+        }
+    }
+
     test("the keyboard trigger takes the window under the cursor, none if its position cannot be read") {
         for (fails <- Seq(false, true)) {
             reset(DataID.None, DataID.VK_LMENU)
