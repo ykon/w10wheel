@@ -163,9 +163,13 @@ class SwitchSuite extends munit.FunSuite {
     // The box of pollTimeout: the only one from 50
     private def timeoutBox(d: SettingsDialog): JSpinner =
         spinners(d).find(_.getModel.asInstanceOf[SpinnerNumberModel].getMinimum == Integer.valueOf(50)).get
+    private def languageBox(d: SettingsDialog): JComboBox[?] =
+        all(d.frame.getContentPane).collectFirst {
+            case b: JComboBox[?] if b.getItemCount == 2 && b.getItemAt(0) == "English" => b
+        }.get
     private def swapBox(d: SettingsDialog): JCheckBox =
         all(d.frame.getContentPane).collectFirst {
-            case b: JCheckBox if b.getAccessibleContext.getAccessibleName == "Swap Scroll (V.H)" => b
+            case b: JCheckBox if b.getAccessibleContext.getAccessibleName == Context.convLang("Swap Scroll (V.H)") => b
         }.get
     private def typeIn(s: JSpinner, text: String): Unit =
         s.getEditor.asInstanceOf[JSpinner.DefaultEditor].getTextField.setText(text)
@@ -544,28 +548,70 @@ class SwitchSuite extends munit.FunSuite {
         }
     }
 
-    test("a change dropped by a reload before it was stored makes no file, one after it is stored") {
-        // Default without a file: the store would make it, with nothing changed
+    test("a change waiting to be stored is dropped by a reload, not one after it") {
         withFiles(GAME -> Seq(EN)) {
             switchTo(DEFAULT)
-            def noFile(): Unit = assert(!Files.exists(fileOf(DEFAULT)))
-            noFile()
             val before = Context.getPollTimeout
+            val language = Context.getUILanguage
             withDialog { d =>
+                // The stores counted: one with nothing changed writes nothing, the file would not tell it
+                val store = d.changed
+                var stores = 0
+                d.changed = () => {
+                    stores += 1
+                    store()
+                }
                 val box = timeoutBox(d)
                 onEdt {
                     box.setValue(321)
                     Context.reloadProperties
                 }
                 settle()
-                noFile()
+                assertEquals(stores, 0)
                 assertEquals(Context.getPollTimeout, before)
                 assertEquals(onEdt(numberOf(box)), before)
+
+                // Switched before the dialog is refreshed
+                onEdt {
+                    box.setValue(322)
+                    Context.reloadProperties
+                    Context.switchPropertiesTo(GAME)
+                }
+                settle()
+                assertEquals(stores, 0)
+                assertEquals(selected, GAME)
+                assert(!Files.exists(fileOf(DEFAULT)))
+                assertEquals(linesOf(GAME), Seq(EN))
+                switchTo(DEFAULT)
+                flush()
+
+                // Not a number: stored once painted (the language: once its texts are shown)
+                onEdt {
+                    val languages = languageBox(d)
+                    languages.setSelectedIndex(1 - languages.getSelectedIndex)
+                    assertNotEquals(Context.getUILanguage, language)
+                    Context.reloadProperties
+                }
+                settle()
+                assertEquals(stores, 0)
+                assertEquals(Context.getUILanguage, language)
 
                 // Changed after the reload: stored
                 onEdt(box.setValue(323))
                 settle()
+                assertEquals(stores, 1)
                 assert(read(DEFAULT).contains("pollTimeout=323"))
+
+                // Also before the dialog is refreshed
+                val swap = Context.isSwapScroll
+                onEdt {
+                    Context.reloadProperties
+                    swapBox(d).doClick(0)
+                }
+                settle()
+                assertEquals(stores, 2)
+                assertEquals(Context.isSwapScroll, !swap)
+                assert(read(DEFAULT).contains(s"swapScroll=${!swap}"))
             }
         }
     }
@@ -591,37 +637,6 @@ class SwitchSuite extends munit.FunSuite {
             switchTo(GAME)
             assert(read(DEFAULT).contains("pollTimeout=321"))
             assert(read(DEFAULT).contains("verticalThreshold="))
-        }
-    }
-
-    test("a reload cancels the store waiting, not that of a change after it") {
-        withFiles(GAME -> Seq(EN, "pollTimeout=400")) {
-            withDialog { d =>
-                val store = d.changed
-                var stores = 0
-                d.changed = () => {
-                    stores += 1
-                    store()
-                }
-                onEdt {
-                    timeoutBox(d).setValue(321)
-                    Context.reloadProperties
-                }
-                settle()
-                assertEquals(stores, 0)
-                assertEquals(Context.getPollTimeout, 400)
-
-                // Before the dialog is refreshed
-                val before = Context.isSwapScroll
-                onEdt {
-                    Context.reloadProperties
-                    swapBox(d).doClick(0)
-                }
-                settle()
-                assertEquals(stores, 1)
-                assertEquals(Context.isSwapScroll, !before)
-                assert(read(GAME).contains(s"swapScroll=${!before}"))
-            }
         }
     }
 
