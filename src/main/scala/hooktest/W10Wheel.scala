@@ -89,10 +89,8 @@ object W10Wheel {
     // The errors of the arguments are shown in the language of the properties (Default: no other
     // is selected then)
     private def setSelectedProperties(name: String): Unit = {
-        // Default is always valid (its file is not written until a setting is changed). Other
-        // properties are selected by the name of their file (the case may differ).
-        val found = if (name == Properties.DEFAULT_DEF) Some(name) else Properties.findName(name)
-        found match {
+        // Selected by the name of their file (the case may differ)
+        Properties.findName(name) match {
             case Some(n) => Context.setSelectedProperties(n)
             case None =>
                 ctx.readStartupProperties()
@@ -103,6 +101,13 @@ object W10Wheel {
     private def unknownCommand(name: String): Unit = {
         ctx.readStartupProperties()
         Dialog.errorMessage(s"${convLang("Unknown Command")}: $name", "Command Error")
+        System.exit(1)
+    }
+
+    // --sendLoadProp without a name: not taken for Default (an argument forgotten would not be noticed)
+    private def noPropertiesName(): Unit = {
+        ctx.readStartupProperties()
+        Dialog.errorMessage(convLang("Specify the name of the properties"), "Command Error")
         System.exit(1)
     }
 
@@ -123,6 +128,8 @@ object W10Wheel {
             case "--sendPause" :: rest => Some(W10Message.sendPause(getBool(rest)))
             case "--sendReloadProp" :: _ => Some(W10Message.sendReloadProp)
             case "--sendInitState" :: _ => Some(W10Message.sendInitState)
+            case "--sendLoadProp" :: name :: _ if !name.isBlank => Some(W10Message.sendLoadProp(name))
+            case "--sendLoadProp" :: _ => noPropertiesName(); None
             // Not a command for the users: the old instance is exiting (see lockInstance)
             case Admin.RESTART_ADMIN_ARG :: rest =>
                 waitForLock = true
@@ -183,11 +190,6 @@ object W10Wheel {
         }
     }
 
-    // Not if Exit has been asked meanwhile (e.g. by the Restart Manager while starting): checked on
-    // the Swing thread, just before it is shown
-    private[hooktest] def showStartupError(err: String): Unit =
-        javax.swing.SwingUtilities.invokeLater(() => if (!ctx.isExitRequested) Dialog.errorMessage(err))
-
     // On the hook thread (the main thread), before its message loop: the hooks are installed on
     // the thread that runs it (Windows calls them from it)
     private def init(): Unit = {
@@ -201,9 +203,9 @@ object W10Wheel {
         Runtime.getRuntime.addShutdownHook(new Thread(() => Windows.closeCursor(), "W10Wheel cursor"))
 
         // If the file cannot be read, the default settings are used, and not stored
-        // (Context.storeProperties). The error is shown from the message loop, once the hooks are
-        // installed: they do not wait for the user to close it.
-        ctx.loadProperties.foreach(err => HookThread.post(() => showStartupError(err)))
+        // (Context.storeProperties). The error (or that of the keyboard hook) is shown from the
+        // message loop, once the hooks are installed: they do not wait for the user to close it.
+        ctx.loadProperties.foreach(err => ctx.showStartupLoadError(err))
         // The mapping of the buttons (a file of its own, for all the properties): after the trigger
         // (a conflict with it pauses remapping), before the mouse hook
         Remap.load()

@@ -15,6 +15,10 @@ import scala.collection.mutable.ArrayBuffer
 
 import com.formdev.flatlaf.FlatClientProperties
 import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
+import com.sun.jna.Native
+import com.sun.jna.platform.win32.{ User32, WinUser }
+import com.sun.jna.platform.win32.WinDef.HWND
+import com.sun.jna.platform.win32.WinUser.GUITHREADINFO
 
 // The settings dialog (Swing), built in code as in W10Wheel.NET (SettingsForm). A control changes
 // its setting at once (then the dialog's changed is called, e.g. to store the properties), and
@@ -1070,12 +1074,17 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 // (addPage) with their list and the search of the settings on the left, and Close. Closing hides it:
 // it is made once, and shown again (show).
 final class SettingsDialog(conv: String => String) {
+    private val u32 = User32.INSTANCE
     private val bindings = ArrayBuffer.empty[Binding]
     private var refreshing = false
     // Set by refreshAll: the list of the properties is read again (the files may have been added or
     // deleted), not at every change of a setting; a number being typed is dropped
     private var readLists = false
     private val spinners = ArrayBuffer.empty[JSpinner]
+    // Set by refreshAllLater (from the thread that has loaded the settings) until they are shown
+    @volatile private var loadWaiting = false
+    // The window of frame for Windows, null while it has none: read from any thread (isBusy)
+    @volatile private var hwnd: HWND = null
 
     // Called to store after a setting has been changed in the dialog (not after a properties switch),
     // once the dialog shows it
@@ -1138,7 +1147,17 @@ final class SettingsDialog(conv: String => String) {
     // again if restorePending is called (e.g. Reload could not read the file)
     private var dropped = false
 
-    val frame = new JFrame()
+    val frame = new JFrame() {
+        override def addNotify(): Unit = {
+            super.addNotify()
+            hwnd = new HWND(Native.getWindowPointer(this))
+        }
+
+        override def removeNotify(): Unit = {
+            hwnd = null
+            super.removeNotify()
+        }
+    }
     private val top = new JPanel(new FlowLayout(FlowLayout.LEADING, UIScale.scale(6), 0))
     // The buttons of the properties on the right of the bar (Open Dir, Reload)
     private val topRight = new JPanel(new FlowLayout(FlowLayout.TRAILING, UIScale.scale(6), 0))
@@ -1598,13 +1617,47 @@ final class SettingsDialog(conv: String => String) {
         refresh()
 
     // Shows the settings and the list of the properties again (after a load, Add, Delete...): later,
-    // a switch is made by the box of the properties in its handler. From any thread.
-    def refreshAllLater(): Unit = SwingUtilities.invokeLater(() => {
-        if (frame.isDisplayable) {
-            readLists = true
-            try refresh() finally readLists = false
-        }
-    })
+    // a switch is made by the box of the properties in its handler. From any thread. after: run once
+    // they are shown (also if the dialog is not made yet: show refreshes it).
+    def refreshAllLater(after: () => Unit = () => ()): Unit = {
+        loadWaiting = true
+        SwingUtilities.invokeLater(() => {
+            // First: a load made from now on waits for its own refresh
+            loadWaiting = false
+            try {
+                if (frame.isDisplayable) {
+                    readLists = true
+                    try refresh() finally readLists = false
+                }
+            }
+            finally {
+                after()
+            }
+        })
+    }
+
+    // The settings have been loaded, and are not shown yet: a number typed before is not to be set,
+    // whatever sets it before they are (e.g. the dialog closed, a switch of the properties). Its box
+    // shows the setting then.
+    def isLoadWaiting: Boolean = loadWaiting
+
+    // Whether another window is open over the dialog (a question, an error, the choice of a file...:
+    // Windows has the dialog disabled then, not Swing), or a mouse button is held in it (it has
+    // captured the mouse, e.g. the drag of a slider, a button of a number): what is being done would
+    // go on with other properties if they were switched meanwhile. Not a list open (e.g. that of the
+    // languages: a window of its own). Any thread: does not wait for the Swing thread.
+    def isBusy: Boolean = {
+        val h = hwnd
+        h != null && (!u32.IsWindowEnabled(h) || isMouseHeld(h))
+    }
+
+    // GetCapture tells only of the thread that calls it: the window is of another (that of AWT)
+    private def isMouseHeld(h: HWND): Boolean = {
+        val info = new GUITHREADINFO
+        info.cbSize = info.size
+        u32.GetGUIThreadInfo(u32.GetWindowThreadProcessId(h, null), info) &&
+        info.hwndCapture != null && u32.GetAncestor(info.hwndCapture, WinUser.GA_ROOT) == h
+    }
 
     // From the onClick of a button that drops the change waiting to be stored (dropPending): it waits
     // again, stored as it would have been (nothing if there was none)

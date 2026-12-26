@@ -230,18 +230,25 @@ class StoreSuite extends munit.FunSuite {
         val show = Dialog.showErrorMessage
         Dialog.showErrorMessage = (msg, _) => shown += msg
         def flush(): Unit = SwingUtilities.invokeAndWait(() => ())
+        // As once the message loop runs
+        def showAtStartup(msg: String): Unit = {
+            Context.showStartupLoadError(msg)
+            HookThread.ForTests.runPosted()
+        }
+        HookThread.ForTests.dropPosted()
         try {
-            W10Wheel.showStartupError("one")
+            showAtStartup("one")
             flush()
             assertEquals(shown.toList, List("one"))
 
             // Asked after the error was passed to the Swing thread, before it is shown there
             SwingUtilities.invokeAndWait { () =>
-                W10Wheel.showStartupError("two")
+                showAtStartup("two")
                 Context.ForTests.setExitRequested(true)
             }
             flush()
             assertEquals(shown.toList, List("one"))
+            assert(!Context.isSwitchHeld)
         }
         finally {
             Context.ForTests.setExitRequested(false)
@@ -772,10 +779,10 @@ class StoreSuite extends munit.FunSuite {
         loadEmpty()
         for (n <- Seq("cherry", "Banana", "apple"))
             Files.writeString(Properties.getPath(n), "pollTimeout=300\r\n")
-        assertEquals(Properties.getUserDefNames, Seq("apple", "Banana", "cherry"))
+        assertEquals(Properties.getUserDefNames, Some(Seq("apple", "Banana", "cherry")))
     }
 
-    test("properties are found by name in any case, but not a file of the name of Default") {
+    test("properties are found by name in any case, Default never as a file of its name") {
         loadEmpty()
         val other = Properties.getPath("Other")
         val bad = Properties.getPath("default")
@@ -784,7 +791,7 @@ class StoreSuite extends munit.FunSuite {
             for (path <- Seq(other, bad))
                 Files.writeString(path, "pollTimeout=300\r\n")
             for (name <- Seq("default", "DEFAULT", "Default"))
-                assertEquals(Properties.findName(name), None, name)
+                assertEquals(Properties.findName(name), Some("Default"), name)
             for (name <- Seq("Other", "other", "OTHER"))
                 assertEquals(Properties.findName(name), Some("Other"), name)
             assertEquals(Properties.findName("none"), None)

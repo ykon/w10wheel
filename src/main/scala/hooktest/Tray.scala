@@ -15,7 +15,7 @@ import javax.swing.event.{ PopupMenuEvent, PopupMenuListener }
 import scala.jdk.CollectionConverters._
 
 // The icon in the tray (AWT) and its menu (Swing, in the look and feel of the settings dialog):
-// Settings..., Remap Settings..., Pause (also switched by a double click on the icon, as in
+// Settings..., Remap Settings..., Properties (their submenu), Pause (also switched by a double click on the icon, as in
 // W10Wheel.NET), About and Exit. On the Swing thread; update and retext can be called from any
 // thread.
 object Tray {
@@ -51,6 +51,9 @@ object Tray {
     // The menu is shown from a window of its own (the tray icon is not a component): hidden with it
     private var invoker: JDialog = null
     private var pauseItem: JCheckBoxMenuItem = null
+    private var settingsItem: JMenuItem = null
+    private var propertiesItem: JMenu = null
+    private var aboutItem: JMenuItem = null
 
     // The English texts of the items (retext)
     private val items = scala.collection.mutable.ArrayBuffer.empty[(JMenuItem, String)]
@@ -71,14 +74,45 @@ object Tray {
         item
     }
 
-    private def createMenu(): JPopupMenu = {
+    // The items of the submenu of the properties, those selected checked: made again each time the
+    // menu opens (the files may have been added or deleted). Not shown while there is only Default to
+    // choose. Only Default is translated: the names are the user's.
+    private def updateProperties(): Unit = {
+        val names = Context.propertiesNames
+        val selected = Context.getSelectedProperties
+        propertiesItem.removeAll()
+        names.foreach(name => {
+            val item = new JCheckBoxMenuItem(Context.shownPropertiesName(name), name == selected)
+            // Once the menu has closed: a question may be shown until it is answered
+            item.addActionListener(_ => SwingUtilities.invokeLater(() => Context.switchPropertiesTo(name)))
+            propertiesItem.add(item)
+        })
+        propertiesItem.setVisible(names != Seq(Properties.DEFAULT_DEF) || selected != Properties.DEFAULT_DEF)
+        propertiesItem.setEnabled(!Context.isSwitchBlocked)
+    }
+
+    // Before the menu opens
+    private[hooktest] def updateMenu(): Unit = {
+        pauseItem.setSelected(Context.isPaused)
+        updateProperties()
+        // Not opened during a question or an error of a switch, or the error of a load: they have no
+        // owner if the settings dialog is not shown, and a setting could be changed meanwhile
+        settingsItem.setEnabled(!Context.isSwitchHeld)
+        aboutItem.setEnabled(!Context.isSwitchHeld)
+    }
+
+    private[hooktest] def createMenu(): JPopupMenu = {
         val m = new JPopupMenu()
 
         // In bold: the main item of the menu
-        val settings = menuItem("Settings...", () => Context.showSettingsDialog())
-        settings.setFont(settings.getFont.deriveFont(Font.BOLD))
-        m.add(settings)
+        settingsItem = menuItem("Settings...", () => Context.showSettingsDialog())
+        settingsItem.setFont(settingsItem.getFont.deriveFont(Font.BOLD))
+        m.add(settingsItem)
         m.add(menuItem("Remap Settings...", () => Context.showRemapDialog()))
+
+        propertiesItem = new JMenu(convLang("Properties"))
+        items += ((propertiesItem, "Properties"))
+        m.add(propertiesItem)
 
         // Pause (also the command --sendPause): not stored, as in W10Wheel.NET
         pauseItem = new JCheckBoxMenuItem(convLang("Pause"))
@@ -90,7 +124,8 @@ object Tray {
         m.add(pauseItem)
         m.addSeparator()
 
-        m.add(menuItem("About", () => Context.showAbout()))
+        aboutItem = menuItem("About", () => Context.showAbout())
+        m.add(aboutItem)
         m.add(menuItem("Exit", () => Context.exitAction()))
 
         m.addPopupMenuListener(new PopupMenuListener {
@@ -113,7 +148,7 @@ object Tray {
     // At the cursor (where the icon was clicked), kept in the screen by the menu (above the taskbar)
     private def showMenu(): Unit = {
         val pt = Option(MouseInfo.getPointerInfo).map(_.getLocation).getOrElse(new java.awt.Point(0, 0))
-        pauseItem.setSelected(Context.isPaused)
+        updateMenu()
         invoker.setLocation(pt.x, pt.y)
         invoker.setVisible(true)
         // Activated: the menu is closed by a click outside it (the dialog deactivated)
@@ -192,9 +227,12 @@ object Tray {
         pauseItem.setSelected(pause)
     })
 
+    private[hooktest] def retextMenu(): Unit =
+        items.foreach { case (item, engText) => item.setText(convLang(engText)) }
+
     // The language has changed: from any thread
     def retext(): Unit = later(() => {
-        items.foreach { case (item, engText) => item.setText(convLang(engText)) }
+        retextMenu()
         trayIcon.setToolTip(getTrayText(Context.isPaused))
     })
 }

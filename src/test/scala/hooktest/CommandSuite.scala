@@ -9,6 +9,12 @@ package hooktest
 // W10Wheel.NET and W10Wheel.rs). Only the decoding: no window is made, and none is sent to (the
 // sender finds every W10Wheel running, the user's included).
 
+import java.nio.charset.StandardCharsets
+
+import com.sun.jna.{ Memory, Pointer }
+import com.sun.jna.platform.win32.BaseTSD
+import com.sun.jna.platform.win32.WinUser.COPYDATASTRUCT
+
 import W10Message.Command
 
 class CommandSuite extends munit.FunSuite {
@@ -20,6 +26,7 @@ class CommandSuite extends munit.FunSuite {
         assertEquals(W10Message.W10_MESSAGE_PAUSE, 0x0FC8C5BD)
         assertEquals(W10Message.W10_MESSAGE_RELOAD_PROP, 0x0FC8C5BE)
         assertEquals(W10Message.W10_MESSAGE_INIT_STATE, 0x0FC8C5BF)
+        assertEquals(W10Message.W10_MESSAGE_LOAD_PROP, 0x0FC8C5C0)
     }
 
     // The windows of the commands are made and found under it (only found here, none made)
@@ -54,5 +61,41 @@ class CommandSuite extends munit.FunSuite {
             assertEquals(decode(value), None, s"value: $value")
         assertEquals(decode(0x0FC8C5BCL, 1L), None)
         assertEquals(decode(0x0FC8C5BDL, -1L), None)
+    }
+
+    // A COPYDATASTRUCT with bytes at lpData (None: null)
+    private def decodeData(dwData: Long, cbData: Int, bytes: Option[Array[Byte]]): Option[String] = {
+        val memory = bytes.map { b =>
+            val m = new Memory(b.length)
+            m.write(0, b, 0, b.length)
+            m
+        }
+        val data = new COPYDATASTRUCT
+        data.dwData = new BaseTSD.ULONG_PTR(dwData)
+        data.cbData = cbData
+        data.lpData = memory.orNull
+        data.write()
+        try W10Message.decodeLoadProp(Pointer.nativeValue(data.getPointer))
+        finally memory.foreach(_.close())
+    }
+
+    test("the name of LOAD_PROP is read from the data of WM_COPYDATA") {
+        // As it is sent
+        def sent(name: String) = W10Message.withLoadPropData(name)(W10Message.decodeLoadProp)
+        for (name <- Seq("Game", "a b", "\u30b2\u30fc\u30e0\u7528", "x", "x" * 255))
+            assertEquals(sent(name), Some(name))
+        for (name <- Seq("", "x" * 256))
+            assertEquals(sent(name), None, s"length: ${name.length}")
+
+        // Its bytes: UTF-16LE, only those of cbData
+        val game = Some("Gameboy".getBytes(StandardCharsets.UTF_16LE) ++ new Array[Byte](1000))
+        val LOAD_PROP = 0x0FC8C5C0L
+        assertEquals(decodeData(LOAD_PROP, 8, game), Some("Game"))
+        for (number <- Seq(0L, 0x0FC8C5BEL, 0x0FC8C5C1L, 0x1FC8C5C0L, 0x1_0FC8C5C0L, 0xFFFFFFFF_0FC8C5C0L))
+            assertEquals(decodeData(number, 8, game), None, s"dwData: $number")
+        for (size <- Seq(0, 1, 7, 511, 512, 0x80000008, 0xFFFFFFFE))
+            assertEquals(decodeData(LOAD_PROP, size, game), None, s"cbData: $size")
+        assertEquals(decodeData(LOAD_PROP, 8, None), None)
+        assertEquals(W10Message.decodeLoadProp(0), None)
     }
 }
