@@ -5,8 +5,8 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-// The deltas sent for the moves (Windows.sendVWheel, sendHWheel): the scroll speeds. As
-// W10Wheel.NET's ScrollTests.
+// The deltas sent for the moves (Windows.sendVWheel, sendHWheel): the scroll speeds, and the reverse
+// scrolls. As W10Wheel.NET's ScrollTests.
 
 import java.io.File
 import java.nio.file.{ Files, Path }
@@ -48,6 +48,11 @@ class ScrollSuite extends munit.FunSuite {
     private def setSpeeds(vertical: Int, horizontal: Int): Unit = {
         Context.ForTests.setNumber(DataID.verticalScrollSpeed, vertical)
         Context.ForTests.setNumber(DataID.horizontalScrollSpeed, horizontal)
+    }
+
+    private def setReverse(vertical: Boolean, horizontal: Boolean): Unit = {
+        Context.ForTests.setBoolean(DataID.reverseScroll, vertical)
+        Context.ForTests.setBoolean(DataID.reverseHorizontalScroll, horizontal)
     }
 
     private def setAccel(b: Boolean): Unit = Context.ForTests.setBoolean(DataID.accelTable, b)
@@ -144,16 +149,17 @@ class ScrollSuite extends munit.FunSuite {
     private val LARGEST = 32767
 
     test("no delta more than a wheel message holds, and the rest of it is not sent later") {
-        start()
-        for (d <- Seq(1, -1)) {
+        for (reversed <- Seq(false, true); d <- Seq(1, -1)) {
+            start()
+            setReverse(reversed, reversed)
+            val to = if (reversed) -d else d
             // M5: 12000, 36000 at 300
-            setSpeeds(100, 100)
-            assertEquals(scrollDown(Seq(d * 2500)), List(d * 12000))
+            assertEquals(scrollDown(Seq(d * 2500)), List(to * 12000))
             setSpeeds(300, 300)
-            for (way <- ways) assertEquals(way(Seq(d * 2500, d)), List(d * LARGEST, d * 3))
+            for (way <- ways) assertEquals(way(Seq(d * 2500, d)), List(to * LARGEST, to * 3))
             // At 100 too, and the largest move of all
             setSpeeds(100, 100)
-            for (way <- ways) assertEquals(way(Seq(d * 10000, d * Int.MaxValue)), List(d * LARGEST, d * LARGEST))
+            for (way <- ways) assertEquals(way(Seq(d * 10000, d * Int.MaxValue)), List(to * LARGEST, to * LARGEST))
         }
     }
 
@@ -164,6 +170,26 @@ class ScrollSuite extends munit.FunSuite {
         setSpeeds(300, 300)
         for (d <- Seq(1, -1); way <- ways)
             assertEquals(way(Seq(d, d * 5)), List(d * 300, d * LARGEST))
+    }
+
+    test("each reverse scroll is of its own direction, that of the scroll when they are swapped") {
+        def on(ids: String*): Unit = ids.foreach(Context.ForTests.setBoolean(_, true))
+        // The settings turned on, with a move that scrolls to the right and one that scrolls down
+        val cases = Seq(
+            (Nil, (20, 0), (0, 20)),
+            (Seq(DataID.realWheelMode), (60, 0), (0, 60)),
+            (Seq(DataID.vhAdjusterMode), (60, 0), (0, 60)),
+            (Seq(DataID.swapScroll), (0, 20), (20, 0)),
+            (Seq(DataID.swapScroll, DataID.realWheelMode), (0, 60), (60, 0)))
+        for ((ids, right, down) <- cases; vertical <- Seq(false, true); horizontal <- Seq(false, true); turned <- Seq(1, -1)) {
+            start()
+            setReverse(vertical, horizontal)
+            on(ids*)
+            val (v, h) = scroll(Seq(right, down).map((x, y) => (turned * x, turned * y))*)
+            val clue = s"$ids, reversed: $vertical $horizontal, turned: $turned, sent $v $h"
+            assertEquals(v.map(_.sign).distinct, List(if (vertical) turned else -turned), clue)
+            assertEquals(h.map(_.sign).distinct, List(if (horizontal) -turned else turned), clue)
+        }
     }
 
     // The settings: the Default properties of the folder of the tests emptied (see StoreSuite)
@@ -215,5 +241,55 @@ class ScrollSuite extends munit.FunSuite {
 
         Context.ForTests.resetToDefaults()
         assertEquals(speeds, (100, 100))
+    }
+
+    private def reverses = (Context.isReverseVerticalScroll, Context.isReverseHorizontalScroll)
+
+    test("a file with reverseScroll only reverses both, as before there were two") {
+        loadEmpty()
+        for (id <- Seq(DataID.reverseScroll, DataID.reverseHorizontalScroll))
+            assertEquals(Context.ForTests.defaultSetting(id), Some("false"))
+        assertEquals(reverses, (false, false))
+
+        for ((lines, expected) <- Seq(
+                 Seq("reverseScroll=true") -> (true, true),
+                 // An invalid one too
+                 Seq("reverseHorizontalScroll=yes", "reverseScroll=true") -> (true, true),
+                 Seq("reverseHorizontalScroll=") -> (false, false),
+                 // Whatever their order
+                 Seq("reverseHorizontalScroll=false", "reverseScroll=true") -> (true, false),
+                 Seq("reverseHorizontalScroll=true") -> (false, true))) {
+            reloadLines(lines*)
+            assertEquals(reverses, expected, lines)
+        }
+    }
+
+    test("one of them changed in a file with reverseScroll only stays so when it is read again") {
+        for (before <- Seq(true, false);
+             (vertical, horizontal) <- Seq((!before, before), (before, !before), (!before, !before))) {
+            loadEmpty()
+            reloadLines("# mine", s"reverseScroll=$before")
+            // Nothing written for the one not in the file as long as they are not changed
+            Context.storeProperties
+            assert(!fileText.contains("reverseHorizontalScroll"), fileText)
+
+            setReverse(vertical, horizontal)
+            Context.storeProperties
+            assert(fileText.contains(s"reverseScroll=$vertical"), fileText)
+            assert(fileText.contains(s"reverseHorizontalScroll=$horizontal"), fileText)
+            // Set to others meanwhile: read from the file
+            setReverse(!vertical, !horizontal)
+            assert(Context.ForTests.reloadProperties())
+            assertEquals(reverses, (vertical, horizontal))
+        }
+    }
+
+    test("Reset sets back both reverse scrolls of a file with reverseScroll only") {
+        loadEmpty()
+        reloadLines("reverseScroll=true")
+        Context.ForTests.resetToDefaults()
+        assertEquals(reverses, (false, false))
+        assert(Context.ForTests.reloadProperties())
+        assertEquals(reverses, (false, false))
     }
 }

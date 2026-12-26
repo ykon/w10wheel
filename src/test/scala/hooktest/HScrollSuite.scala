@@ -82,6 +82,19 @@ class HScrollSuite extends munit.FunSuite {
         assertEquals(Seq(50, 100, 300).map(linesAt), Seq(3, 6, 18))
     }
 
+    test("the reverse scroll of the horizontal direction turns the lines, not that of the vertical one") {
+        for ((vertical, horizontal, code) <- Seq((true, false, SB_LINERIGHT), (false, true, SB_LINELEFT))) {
+            reset(DataID.Middle, DataID.None)
+            addHScrollPoint(100, 100, LIST_VIEW)
+            Context.ForTests.setBoolean(DataID.reverseScroll, vertical)
+            Context.ForTests.setBoolean(DataID.reverseHorizontalScroll, horizontal)
+            setPrograms(HSCROLL_PROGRAM)
+            scroll(100, 100, Seq(100))
+            val lines = takePosted().map(_._2).filter(_ != SB_ENDSCROLL)
+            assertEquals(lines.distinct, List(code))
+        }
+    }
+
     test("the keyboard trigger takes the window under the cursor, none if its position cannot be read") {
         for (fails <- Seq(false, true)) {
             reset(DataID.None, DataID.VK_LMENU)

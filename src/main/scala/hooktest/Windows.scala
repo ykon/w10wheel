@@ -900,19 +900,13 @@ object Windows {
     private def reverseIfFlip(d: Int) = -d
     private var reverseIfV: Int => Int = passInt
     private var reverseIfH: Int => Int = reverseIfFlip
-    private var reverseIfDelta: Int => Int = reverseIfFlip
     private var wheelDelta = 0
 
-    private def getVWheelDelta(input: Int) = {
-        val delta = wheelDelta
-        val res = if (input > 0) -delta else delta
+    // The delta of a notch, in the direction of the move
+    private def notchOf(input: Int) = if (input > 0) wheelDelta else -wheelDelta
 
-        reverseIfDelta(res)
-    }
-
-    private def getHWheelDelta(input: Int) = {
-        -(getVWheelDelta(input))
-    }
+    private def getVWheelDelta(input: Int) = reverseIfV(notchOf(input))
+    private def getHWheelDelta(input: Int) = reverseIfH(notchOf(input))
 
     private def isTurnMove(last: MoveDirection, d: Int) = last match {
         case Plus => d < 0
@@ -1027,8 +1021,8 @@ object Windows {
         addAccelIf = if (ctx.isAccelTable) addAccel else passInt
         swapIf = if (ctx.isSwapScroll) swapIfOn else swapIfOff
 
-        reverseIfV = if (ctx.isReverseScroll) passInt else reverseIfFlip
-        reverseIfH = if (ctx.isReverseScroll) reverseIfFlip else passInt
+        reverseIfV = if (ctx.isReverseVerticalScroll) passInt else reverseIfFlip
+        reverseIfH = if (ctx.isReverseHorizontalScroll) reverseIfFlip else passInt
 
         sendVWheel = if (ctx.isRealWheelMode) sendRealVWheel else sendDirectVWheel
         sendHWheel = if (ctx.isRealWheelMode) sendRealHWheel else sendDirectHWheel
@@ -1053,7 +1047,6 @@ object Windows {
         hWheelMove = ctx.getHWheelMove
         quickTurn = ctx.isQuickTurn
         wheelDelta = ctx.getWheelDelta
-        reverseIfDelta = if (ctx.isReverseScroll) reverseIfFlip else passInt
 
         startWheelCount
     }

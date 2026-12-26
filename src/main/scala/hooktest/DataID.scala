@@ -22,6 +22,7 @@ object DataID {
     val cursorChange = "cursorChange"
     val horizontalScroll = "horizontalScroll"
     val reverseScroll = "reverseScroll"
+    val reverseHorizontalScroll = "reverseHorizontalScroll"
     val quickFirst = "quickFirst"
     val quickTurn = "quickTurn"
     val accelTable = "accelTable"

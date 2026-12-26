@@ -358,7 +358,8 @@ object Context {
 
         @volatile var cursorChange = true // default
         @volatile var horizontal = true // default
-        @volatile var reverse = false // default
+        @volatile var reverse = false // default (of the vertical scroll)
+        @volatile var reverseHorizontal = false // default
 
         // Vertical <-> Horizontall
         @volatile var swap = false // default
@@ -478,7 +479,8 @@ object Context {
     // as the time wraps around
     def isBeforeScrollStart(time: Int): Boolean = time - Scroll.getStartTime < 0
     def checkExitScroll(time: Int) = Scroll.checkExit(time)
-    def isReverseScroll = Scroll.reverse
+    def isReverseVerticalScroll = Scroll.reverse
+    def isReverseHorizontalScroll = Scroll.reverseHorizontal
     def isHorizontalScroll = Scroll.horizontal
     def isDraggedLock = Scroll.draggedLock
     def isSwapScroll = Scroll.swap
@@ -2082,6 +2084,13 @@ object Context {
         setOrDefault(name)(p => setBooleanOfName(name, p.getBoolean(name)))
     }
 
+    // Missing or invalid: as reverseScroll, set before (ReverseKeys)
+    private def setReverseHorizontalOfProperty(): Unit = {
+        val name = DataID.reverseHorizontalScroll
+        val b = try prop.getBoolean(name) catch { case e if isInvalidValue(e) => isReverseVerticalScroll }
+        setBooleanOfName(name, b)
+    }
+
     private def setTrigger(s: String): Unit = {
         val res = Mouse.getTrigger(s)
         logger.debug("setTrigger: " + res.name);
@@ -2117,6 +2126,9 @@ object Context {
 
     // The keys of the custom table in the properties
     private val CustomTableKeys = List(DataID.customAccelThreshold, DataID.customAccelMultiplier)
+    // reverseScroll was of both directions before reverseHorizontalScroll: a file without the
+    // horizontal one has it as the vertical one (setReverseHorizontalOfProperty)
+    private val ReverseKeys = List(DataID.reverseScroll, DataID.reverseHorizontalScroll)
 
     // Why a custom table cannot be used, as its lines are checked: the thresholds are looked up in
     // ascending order (Windows.getNearestIndex), and a multiplier that is not a number (NaN,
@@ -2299,15 +2311,15 @@ object Context {
         p
     }
 
-    // The settings changed since they were loaded or stored (current: as running). The thresholds and
-    // the multipliers of the custom table together: one written alone could be of another length
-    // than the other in the file (e.g. a row added there, and the multipliers changed in W10Wheel).
+    // The settings changed since they were loaded or stored (current: as running). Some together, also
+    // if only one has changed: the thresholds and the multipliers of the custom table, one written
+    // alone could be of another length than the other in the file (e.g. a row added there, and the
+    // multipliers changed in W10Wheel); the two reverse scrolls, the vertical one written alone would
+    // change the horizontal one too in a file without it.
     private def changedSettings(current: Properties.SProperties): List[String] = {
         val changed = current.keys.filter(k => current.getOption(k) != storedSettings.getOption(k))
-        if (CustomTableKeys.exists(changed.contains))
-            changed ++ CustomTableKeys.filter(k => !changed.contains(k) && current.containsKey(k))
-        else
-            changed
+        val together = List(CustomTableKeys, ReverseKeys).filter(_.exists(changed.contains)).flatten
+        changed ++ together.filter(k => !changed.contains(k) && current.containsKey(k))
     }
 
     private def hasUnstoredSettings: Boolean =
@@ -2614,7 +2626,8 @@ object Context {
         setUILanguageOfProperty
         setNotchSoundTypeOfProperty
 
-        BooleanNames.foreach(n => setBooleanOfProperty(n))
+        BooleanNames.filter(_ != DataID.reverseHorizontalScroll).foreach(n => setBooleanOfProperty(n))
+        setReverseHorizontalOfProperty()
         setKeyboardHookOf(keyboardHook)
 
         val setNum = (n: String, l: Int, u: Int) => setNumberOfProperty(n, l, u)
@@ -2658,7 +2671,7 @@ object Context {
 
     private val BooleanNames: Array[String] = {
         Array(DataID.realWheelMode, DataID.cursorChange,
-              DataID.horizontalScroll, DataID.reverseScroll,
+              DataID.horizontalScroll, DataID.reverseScroll, DataID.reverseHorizontalScroll,
               DataID.quickFirst, DataID.quickTurn,
               DataID.accelTable, DataID.customAccelTable,
               DataID.draggedLock, DataID.swapScroll,
@@ -2716,6 +2729,7 @@ object Context {
             case DataID.cursorChange => Scroll.cursorChange = b
             case DataID.horizontalScroll => Scroll.horizontal = b
             case DataID.reverseScroll => Scroll.reverse = b
+            case DataID.reverseHorizontalScroll => Scroll.reverseHorizontal = b
             case DataID.quickFirst => RealWheel.quickFirst = b
             case DataID.quickTurn => RealWheel.quickTurn = b
             case DataID.accelTable => Accel.table = b
@@ -2743,6 +2757,7 @@ object Context {
         case DataID.cursorChange => Scroll.cursorChange
         case DataID.horizontalScroll => Scroll.horizontal
         case DataID.reverseScroll => Scroll.reverse
+        case DataID.reverseHorizontalScroll => Scroll.reverseHorizontal
         case DataID.quickFirst => RealWheel.quickFirst
         case DataID.quickTurn => RealWheel.quickTurn
         case DataID.accelTable => Accel.table

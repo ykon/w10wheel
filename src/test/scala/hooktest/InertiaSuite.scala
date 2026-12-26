@@ -181,6 +181,20 @@ class InertiaSuite extends munit.FunSuite {
         }
     }
 
+    test("it goes on the way of the moves reversed, and a move back stops it still") {
+        for ((id, coastOf, dx, dy, way) <- Seq[(String, Int => List[Int], Int, Int, Int)](
+                 (DataID.reverseScroll, coast, 0, 30, 1), (DataID.reverseHorizontalScroll, coastH, 30, 0, -1))) {
+            resetOn()
+            Context.ForTests.setNumber(DataID.horizontalThreshold, 0)
+            Context.ForTests.setBoolean(id, true)
+            press(clockTime)
+            roll(15, dx, dy)
+            assertEquals(coastOf(6).map(_.sign).distinct, List(way), id)
+            roll(1, -dx / 10, -dy / 10)
+            assertEquals(coastOf(100), Nil, id)
+        }
+    }
+
     test("the release of the trigger ends it") {
         start()
         flick()

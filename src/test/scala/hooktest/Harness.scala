@@ -561,6 +561,7 @@ object Harness {
         Context.ForTests.setNumber(DataID.horizontalScrollSpeed, 100)
         Context.ForTests.setBoolean(DataID.horizontalScroll, true)
         Context.ForTests.setBoolean(DataID.reverseScroll, false)
+        Context.ForTests.setBoolean(DataID.reverseHorizontalScroll, false)
         Context.ForTests.setBoolean(DataID.swapScroll, false)
         Context.ForTests.setBoolean(DataID.accelTable, true)
         Context.ForTests.setBoolean(DataID.customAccelTable, false)
