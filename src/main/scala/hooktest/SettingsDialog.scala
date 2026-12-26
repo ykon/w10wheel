@@ -294,6 +294,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // The card added last: a status follows its setting in it (addStatus), a list its heading
     private var lastCard: Option[CardParts] = None
     private val cards = ArrayBuffer.empty[CardParts]
+    // The notes out of the cards that are of some settings (addNote), with the cards of these
+    private val notes = ArrayBuffer.empty[(JComponent, Seq[CardParts])]
 
     // In the units of the UI (not scaled): the indent of an option of the setting above, the spaces
     // between the cards, and between the groups of settings (addGap)
@@ -308,7 +310,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
     // The search of the dialog: the cards found listed, the others not (all listed if the search is
     // empty, or has found the page by its name: pageFound). Whether any is: if none, the page is left
-    // as it is (it is not shown). The notes out of the cards are shown with any of them.
+    // as it is (it is not shown). The notes of the page are shown with any of them, those of some
+    // settings with these only (showUsed).
     private[hooktest] def search(query: SettingsSearch, pageFound: Boolean): Boolean = {
         val found = cards.map(c => !query.isEmpty &&
                                    (c.words.exists(w => query.matches(conv(w))) || c.keys.exists(query.matches)))
@@ -324,9 +327,9 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         any
     }
 
-    // Shows the cards listed that have a use (CardParts.used) or were found, and the others not: after
-    // a search, and after the controls have been refreshed. Whether one shown, or its body, is not any
-    // more.
+    // Shows the cards listed that have a use (CardParts.used) or were found, and the others not, and
+    // the notes of some settings with any of these: after a search, and after the controls have been
+    // refreshed. Whether a card shown, or its body, is not any more.
     private[hooktest] def showUsed(): Boolean = {
         def parts = cards.flatMap(c => c.card +: c.body.map(_._1).toSeq)
         val before = parts.filter(_.isVisible)
@@ -334,6 +337,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             c.card.setVisible(c.listed && (c.found || c.used()))
             c.body.foreach { case (body, used) => body.setVisible(c.found || used()) }
         })
+        notes.foreach { case (note, of) => note.setVisible(of.exists(_.card.isVisible)) }
         val grouped = cards.forall(_.listed)
         if (layout.grouped != grouped) {
             layout.grouped = grouped
@@ -487,12 +491,13 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         panel
     }
 
-    // A note out of the cards (e.g. what the settings of the page depend on)
-    private def addNote(getNote: () => Option[(NoteKind, String)], indent: Boolean): Unit = {
+    // A note out of the cards (e.g. what the settings of the page depend on). settings: as below.
+    private def addNote(getNote: () => Option[(NoteKind, String)], indent: Boolean, settings: Int): Unit = {
         val (c, binding) = noteRow(getNote, if (indent) INDENT else 0, wrap = true)
         register(binding)
         c.setBorder(BorderFactory.createCompoundBorder(c.getBorder, new ScaledEmptyBorder(0, 4, 0, 0)))
         addRow(c, top = 10)
+        if (settings > 0) notes += ((c, cards.takeRight(settings).toSeq))
         lastCard = None
     }
 
@@ -633,17 +638,19 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         addCheckWith(engText, get, set, choiceText, items.map(_._2), None, cb, enabled, shownIf, tip, key)
     }
 
-    // A slider of a number from low to up, and the label of its number, to be shown before it: for a
-    // number that means little by itself (e.g. a strength, a volume). For the others: addNumber.
+    // A slider of a number from low to up by step, and the label of its number with its unit (e.g. %),
+    // to be shown before it: for a number that means little by itself (e.g. a strength, a volume). For
+    // the others: addNumber.
     // chosen: called when the user has chosen a number, at each change by the keys or the wheel, but
     // once at the end of a drag (e.g. to play it).
-    private def slider(low: Int, up: Int, get: () => Int, set: Int => Unit,
+    private def slider(low: Int, up: Int, step: Int, unit: String, get: () => Int, set: Int => Unit,
                        chosen: () => Unit): (NumberSlider, JLabel) = {
-        val s = new NumberSlider(low, up)
-        val value = new NumberLabel(up)
-        value.setText(s.getValue.toString)
+        val s = new NumberSlider(low, up, step)
+        def textOf(n: Int) = s"$n$unit"
+        val value = new NumberLabel(textOf(up))
+        value.setText(textOf(s.getValue))
         s.addChangeListener(_ => {
-            value.setText(s.getValue.toString)
+            value.setText(textOf(s.getValue))
             if (!isRefreshing()) {
                 // Applied at once, stored a little later: a drag changes it many times (as addNumber)
                 if (s.getValue != get()) {
@@ -663,17 +670,18 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                        low: Int, up: Int, getNumber: () => Int, setNumber: Int => Unit,
                        enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
                        tip: Option[String] = None, key: Option[String] = None): Unit = {
-        val (s, value) = slider(low, up, getNumber, setNumber, ignore)
+        val (s, value) = slider(low, up, 1, "", getNumber, setNumber, ignore)
         addCheckWith(engText, get, set, choiceText, Nil, Some(value), s, enabled, shownIf, tip, key)
     }
 
-    // A number set with a slider in its card (slider). enabled, shownIf: as addCheck.
+    // A number set with a slider in its card (slider), by step, with its unit (e.g. %). enabled,
+    // shownIf: as addCheck.
     def addSlider(name: String, low: Int, up: Int, get: () => Int, set: Int => Unit,
-                  chosen: () => Unit = ignore, enabled: Option[() => Boolean] = None,
+                  step: Int = 1, unit: String = "", chosen: () => Unit = ignore, enabled: Option[() => Boolean] = None,
                   shownIf: Option[() => Boolean] = None, tip: Option[String] = None,
                   key: Option[String] = None): Unit = {
         val parts = addCard(Some(name), tip, key, indent = false)
-        val (s, value) = slider(low, up, get, set, chosen)
+        val (s, value) = slider(low, up, step, unit, get, set, chosen)
         enableWith(parts.texts ++ Seq[JComponent](value, s), usedIf(parts, shownIf, enabled))
         keyTip(Seq(value, s), key)
         setControl(parts, row(Seq(value, s), 8), named = Some(s), tip = tip)
@@ -712,9 +720,11 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         setControl(parts, b, tip = tip)
     }
 
-    // A short note (e.g. what a setting of the page depends on), out of the cards
-    def addNote(engText: String, kind: NoteKind = NoteKind.Info): Unit =
-        addNote(() => Some((kind, conv(engText))), false)
+    // A short note (e.g. what a setting of the page depends on), out of the cards. settings: of how
+    // many settings above it, shown with any of them (e.g. found by the search); 0: of the page,
+    // always shown.
+    def addNote(engText: String, kind: NoteKind = NoteKind.Info, settings: Int = 0): Unit =
+        addNote(() => Some((kind, conv(engText))), false, settings)
 
     // A note that follows the settings (its kind and its text, already converted; None if none):
     // e.g. the state of the custom table. inCard: in the card of the setting above (not shown when
@@ -727,7 +737,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 register(Binding(() => c.setVisible(getNote().exists(_._2.nonEmpty)), ignore))
                 parts.card.addText(c)
             case _ =>
-                addNote(getNote, indent)
+                addNote(getNote, indent, 0)
         }
 
     // A number out of its range cannot be entered (the box goes back to the number). enabled, shownIf:

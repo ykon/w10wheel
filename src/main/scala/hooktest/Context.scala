@@ -337,6 +337,15 @@ object Context {
     def getVerticalThreshold = Threshold.vertical
     def getHorizontalThreshold = Threshold.horizontal
 
+    // The speed of the scroll in percent (not in Real Wheel Mode, see Windows.bySpeed)
+    private object Speed {
+        @volatile var vertical = 100 // default
+        @volatile var horizontal = 100 // default
+    }
+
+    def getVerticalScrollSpeed = Speed.vertical
+    def getHorizontalScrollSpeed = Speed.horizontal
+
     // Changed on the hook thread only (the hooks, RawInput, the exit): no lock. Read by the Swing
     // thread too (volatile).
     private object Scroll {
@@ -349,7 +358,8 @@ object Context {
 
         @volatile var cursorChange = true // default
         @volatile var horizontal = true // default
-        @volatile var reverse = false // default
+        @volatile var reverse = false // default (of the vertical scroll)
+        @volatile var reverseHorizontal = false // default
 
         // Vertical <-> Horizontall
         @volatile var swap = false // default
@@ -469,7 +479,8 @@ object Context {
     // as the time wraps around
     def isBeforeScrollStart(time: Int): Boolean = time - Scroll.getStartTime < 0
     def checkExitScroll(time: Int) = Scroll.checkExit(time)
-    def isReverseScroll = Scroll.reverse
+    def isReverseVerticalScroll = Scroll.reverse
+    def isReverseHorizontalScroll = Scroll.reverseHorizontal
     def isHorizontalScroll = Scroll.horizontal
     def isDraggedLock = Scroll.draggedLock
     def isSwapScroll = Scroll.swap
@@ -1549,6 +1560,8 @@ object Context {
         case DataID.scrollLocktime => "Scroll mode lock time"
         case DataID.verticalThreshold => "Vertical scroll threshold"
         case DataID.horizontalThreshold => "Horizontal scroll threshold"
+        case DataID.verticalScrollSpeed => "Vertical scroll speed"
+        case DataID.horizontalScrollSpeed => "Horizontal scroll speed"
         case DataID.wheelDelta => "Wheel delta"
         case DataID.vWheelMove => "Vertical move per notch"
         case DataID.hWheelMove => "Horizontal move per notch"
@@ -1739,23 +1752,35 @@ object Context {
         val scroll = dialog.addPage("Scroll")
         addBool(scroll, "Cursor Change", DataID.cursorChange, "Changes the cursor in scroll mode")
         addBool(scroll, "Horizontal Scroll", DataID.horizontalScroll, "Scrolls horizontally too\nDisable it if you do not use it")
-        addBool(scroll, "Reverse Scroll (Flip)", DataID.reverseScroll, "Reverses the direction of the scroll")
+        addBool(scroll, "Reverse Vertical Scroll", DataID.reverseScroll, "Reverses the direction of the vertical scroll")
+        addBoolIf(scroll, "Reverse Horizontal Scroll", DataID.reverseHorizontalScroll, () => isHorizontalScroll,
+                  "Reverses the direction of the horizontal scroll")
         addBool(scroll, "Swap Scroll (V.H)", DataID.swapScroll, "Swaps the vertical and the horizontal scroll")
+        scroll.addGap()
         // Not with Real Wheel Mode (Windows.initScroll): a setting of another page, told by the note
+        val directUsed = () => !isRealWheelMode
+        def addSpeed(id: String, shownIf: () => Boolean, tip: String): Unit =
+            scroll.addSlider(numberLabel(id), 10, 200, () => getNumberOfName(id), n => onHook(setNumberOfName(id, n)),
+                             step = 10, unit = "%", enabled = Some(directUsed), shownIf = Some(shownIf),
+                             tip = Some(tip), key = Some(id))
+        addSpeed(DataID.verticalScrollSpeed, always, "Changes the speed of the vertical scroll")
+        addSpeed(DataID.horizontalScrollSpeed, () => isHorizontalScroll, "Changes the speed of the horizontal scroll")
         scroll.addCheckSlider("Inertial Scroll", getBool(DataID.inertialScroll), setBool(DataID.inertialScroll),
                               "Strength", 1, 10, () => getNumberOfName(DataID.inertialScrollStrength),
                               n => onHook(setNumberOfName(DataID.inertialScrollStrength, n)),
-                              enabled = Some(() => !isRealWheelMode),
+                              enabled = Some(directUsed),
                               tip = Some("Keeps scrolling after a flick of the ball"),
                               key = Some(s"${DataID.inertialScroll}, ${DataID.inertialScrollStrength}"))
-        scroll.addNote("Inertial Scroll is not used while Real Wheel Mode is enabled")
+        // Of the speeds and the inertial scroll: the search shows it with them only
+        scroll.addNote("The scroll speed and Inertial Scroll are not used while Real Wheel Mode is enabled", settings = 3)
         scroll.addGap()
         // The thresholds of the standard scroll: not with VH Adjuster (Windows.initStdMode)
         addNumberIf(scroll, DataID.verticalThreshold, 0, 500, always, () => !isVhAdjusterMode,
                     "A vertical move up to this does not scroll")
         addNumberIf(scroll, DataID.horizontalThreshold, 0, 500, () => isHorizontalScroll, () => !isVhAdjusterMode,
                     "A horizontal move up to this does not scroll\nToo small, the vertical scroll becomes hard to use")
-        scroll.addNote("The thresholds are not used while VH Adjuster is enabled")
+        // Of the thresholds: as the note above
+        scroll.addNote("The thresholds are not used while VH Adjuster is enabled", settings = 2)
 
         // Not with Real Wheel Mode: its wheel events are not accelerated (Windows.sendRealVWheel)
         val accel = dialog.addPage("Accel Table")
@@ -1807,7 +1832,7 @@ object Context {
 
         val realWheel = dialog.addPage("Real Wheel Mode")
         addBool(realWheel, "Enabled", DataID.realWheelMode,
-                "Scrolls as a real wheel does, a notch at a time\nThe accel table is not used")
+                "Scrolls as a real wheel does, a notch at a time\nThe accel table, the scroll speed and Inertial Scroll are not used")
         realWheel.addGap()
         addNumberIf(realWheel, DataID.wheelDelta, 10, 500, () => isRealWheelMode, always,
                     "The wheel value of a notch (a usual mouse sends 120)")
@@ -2073,6 +2098,13 @@ object Context {
         setOrDefault(name)(p => setBooleanOfName(name, p.getBoolean(name)))
     }
 
+    // Missing or invalid: as reverseScroll, set before (ReverseKeys)
+    private def setReverseHorizontalOfProperty(): Unit = {
+        val name = DataID.reverseHorizontalScroll
+        val b = try prop.getBoolean(name) catch { case e if isInvalidValue(e) => isReverseVerticalScroll }
+        setBooleanOfName(name, b)
+    }
+
     private def setTrigger(s: String): Unit = {
         val res = Mouse.getTrigger(s)
         logger.debug("setTrigger: " + res.name);
@@ -2108,6 +2140,9 @@ object Context {
 
     // The keys of the custom table in the properties
     private val CustomTableKeys = List(DataID.customAccelThreshold, DataID.customAccelMultiplier)
+    // reverseScroll was of both directions before reverseHorizontalScroll: a file without the
+    // horizontal one has it as the vertical one (setReverseHorizontalOfProperty)
+    private val ReverseKeys = List(DataID.reverseScroll, DataID.reverseHorizontalScroll)
 
     // Why a custom table cannot be used, as its lines are checked: the thresholds are looked up in
     // ascending order (Windows.getNearestIndex), and a multiplier that is not a number (NaN,
@@ -2290,15 +2325,15 @@ object Context {
         p
     }
 
-    // The settings changed since they were loaded or stored (current: as running). The thresholds and
-    // the multipliers of the custom table together: one written alone could be of another length
-    // than the other in the file (e.g. a row added there, and the multipliers changed in W10Wheel).
+    // The settings changed since they were loaded or stored (current: as running). Some together, also
+    // if only one has changed: the thresholds and the multipliers of the custom table, one written
+    // alone could be of another length than the other in the file (e.g. a row added there, and the
+    // multipliers changed in W10Wheel); the two reverse scrolls, the vertical one written alone would
+    // change the horizontal one too in a file without it.
     private def changedSettings(current: Properties.SProperties): List[String] = {
         val changed = current.keys.filter(k => current.getOption(k) != storedSettings.getOption(k))
-        if (CustomTableKeys.exists(changed.contains))
-            changed ++ CustomTableKeys.filter(k => !changed.contains(k) && current.containsKey(k))
-        else
-            changed
+        val together = List(CustomTableKeys, ReverseKeys).filter(_.exists(changed.contains)).flatten
+        changed ++ together.filter(k => !changed.contains(k) && current.containsKey(k))
     }
 
     private def hasUnstoredSettings: Boolean =
@@ -2605,7 +2640,8 @@ object Context {
         setUILanguageOfProperty
         setNotchSoundTypeOfProperty
 
-        BooleanNames.foreach(n => setBooleanOfProperty(n))
+        BooleanNames.filter(_ != DataID.reverseHorizontalScroll).foreach(n => setBooleanOfProperty(n))
+        setReverseHorizontalOfProperty()
         setKeyboardHookOf(keyboardHook)
 
         val setNum = (n: String, l: Int, u: Int) => setNumberOfProperty(n, l, u)
@@ -2613,6 +2649,8 @@ object Context {
         setNum(DataID.scrollLocktime, 150, 500)
         setNum(DataID.verticalThreshold , 0, 500)
         setNum(DataID.horizontalThreshold, 0, 500)
+        setNum(DataID.verticalScrollSpeed, 10, 200)
+        setNum(DataID.horizontalScrollSpeed, 10, 200)
 
         setNum(DataID.wheelDelta, 10, 500)
         setNum(DataID.vWheelMove, 10, 500)
@@ -2639,6 +2677,7 @@ object Context {
     private val NumberNames: Array[String] = {
         Array(DataID.pollTimeout, DataID.scrollLocktime,
               DataID.verticalThreshold, DataID.horizontalThreshold,
+              DataID.verticalScrollSpeed, DataID.horizontalScrollSpeed,
               DataID.wheelDelta, DataID.vWheelMove, DataID.hWheelMove,
               DataID.firstMinThreshold, DataID.switchingThreshold,
               DataID.notchSoundVolume, DataID.inertialScrollStrength, DataID.dragThreshold)
@@ -2646,7 +2685,7 @@ object Context {
 
     private val BooleanNames: Array[String] = {
         Array(DataID.realWheelMode, DataID.cursorChange,
-              DataID.horizontalScroll, DataID.reverseScroll,
+              DataID.horizontalScroll, DataID.reverseScroll, DataID.reverseHorizontalScroll,
               DataID.quickFirst, DataID.quickTurn,
               DataID.accelTable, DataID.customAccelTable,
               DataID.draggedLock, DataID.swapScroll,
@@ -2667,6 +2706,8 @@ object Context {
             case DataID.scrollLocktime => Scroll.locktime = n
             case DataID.verticalThreshold => Threshold.vertical = n
             case DataID.horizontalThreshold => Threshold.horizontal = n
+            case DataID.verticalScrollSpeed => Speed.vertical = n
+            case DataID.horizontalScrollSpeed => Speed.horizontal = n
             case DataID.wheelDelta => RealWheel.wheelDelta = n
             case DataID.vWheelMove => RealWheel.vWheelMove = n
             case DataID.hWheelMove => RealWheel.hWheelMove = n
@@ -2683,6 +2724,8 @@ object Context {
         case DataID.scrollLocktime => Scroll.locktime
         case DataID.verticalThreshold => Threshold.vertical
         case DataID.horizontalThreshold => Threshold.horizontal
+        case DataID.verticalScrollSpeed => Speed.vertical
+        case DataID.horizontalScrollSpeed => Speed.horizontal
         case DataID.wheelDelta => RealWheel.wheelDelta
         case DataID.vWheelMove => RealWheel.vWheelMove
         case DataID.hWheelMove => RealWheel.hWheelMove
@@ -2700,6 +2743,7 @@ object Context {
             case DataID.cursorChange => Scroll.cursorChange = b
             case DataID.horizontalScroll => Scroll.horizontal = b
             case DataID.reverseScroll => Scroll.reverse = b
+            case DataID.reverseHorizontalScroll => Scroll.reverseHorizontal = b
             case DataID.quickFirst => RealWheel.quickFirst = b
             case DataID.quickTurn => RealWheel.quickTurn = b
             case DataID.accelTable => Accel.table = b
@@ -2727,6 +2771,7 @@ object Context {
         case DataID.cursorChange => Scroll.cursorChange
         case DataID.horizontalScroll => Scroll.horizontal
         case DataID.reverseScroll => Scroll.reverse
+        case DataID.reverseHorizontalScroll => Scroll.reverseHorizontal
         case DataID.quickFirst => RealWheel.quickFirst
         case DataID.quickTurn => RealWheel.quickTurn
         case DataID.accelTable => Accel.table
@@ -2951,5 +2996,7 @@ object Context {
         // The custom table set as by the settings dialog
         def setCustomTable(thresholds: Array[Int], multipliers: Array[Double]): Unit =
             Context.setCustomTable(thresholds, multipliers)
+        // A settings dialog of its own (not that of the menu, kept once made), on the Swing thread
+        def newSettingsDialog(): SettingsDialog = createSettingsDialog()
     }
 }
