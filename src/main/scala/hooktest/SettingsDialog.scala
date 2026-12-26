@@ -633,17 +633,19 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         addCheckWith(engText, get, set, choiceText, items.map(_._2), None, cb, enabled, shownIf, tip, key)
     }
 
-    // A slider of a number from low to up, and the label of its number, to be shown before it: for a
-    // number that means little by itself (e.g. a strength, a volume). For the others: addNumber.
+    // A slider of a number from low to up by step, and the label of its number with its unit (e.g. %),
+    // to be shown before it: for a number that means little by itself (e.g. a strength, a volume). For
+    // the others: addNumber.
     // chosen: called when the user has chosen a number, at each change by the keys or the wheel, but
     // once at the end of a drag (e.g. to play it).
-    private def slider(low: Int, up: Int, get: () => Int, set: Int => Unit,
+    private def slider(low: Int, up: Int, step: Int, unit: String, get: () => Int, set: Int => Unit,
                        chosen: () => Unit): (NumberSlider, JLabel) = {
-        val s = new NumberSlider(low, up)
-        val value = new NumberLabel(up)
-        value.setText(s.getValue.toString)
+        val s = new NumberSlider(low, up, step)
+        def textOf(n: Int) = s"$n$unit"
+        val value = new NumberLabel(textOf(up))
+        value.setText(textOf(s.getValue))
         s.addChangeListener(_ => {
-            value.setText(s.getValue.toString)
+            value.setText(textOf(s.getValue))
             if (!isRefreshing()) {
                 // Applied at once, stored a little later: a drag changes it many times (as addNumber)
                 if (s.getValue != get()) {
@@ -663,17 +665,18 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                        low: Int, up: Int, getNumber: () => Int, setNumber: Int => Unit,
                        enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
                        tip: Option[String] = None, key: Option[String] = None): Unit = {
-        val (s, value) = slider(low, up, getNumber, setNumber, ignore)
+        val (s, value) = slider(low, up, 1, "", getNumber, setNumber, ignore)
         addCheckWith(engText, get, set, choiceText, Nil, Some(value), s, enabled, shownIf, tip, key)
     }
 
-    // A number set with a slider in its card (slider). enabled, shownIf: as addCheck.
+    // A number set with a slider in its card (slider), by step, with its unit (e.g. %). enabled,
+    // shownIf: as addCheck.
     def addSlider(name: String, low: Int, up: Int, get: () => Int, set: Int => Unit,
-                  chosen: () => Unit = ignore, enabled: Option[() => Boolean] = None,
+                  step: Int = 1, unit: String = "", chosen: () => Unit = ignore, enabled: Option[() => Boolean] = None,
                   shownIf: Option[() => Boolean] = None, tip: Option[String] = None,
                   key: Option[String] = None): Unit = {
         val parts = addCard(Some(name), tip, key, indent = false)
-        val (s, value) = slider(low, up, get, set, chosen)
+        val (s, value) = slider(low, up, step, unit, get, set, chosen)
         enableWith(parts.texts ++ Seq[JComponent](value, s), usedIf(parts, shownIf, enabled))
         keyTip(Seq(value, s), key)
         setControl(parts, row(Seq(value, s), 8), named = Some(s), tip = tip)

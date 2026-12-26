@@ -12,6 +12,7 @@ package hooktest
 import java.awt.{ Component, Container, Dimension, Window }
 import java.awt.event.{ ActionEvent, FocusEvent, InputEvent, InputMethodEvent, KeyEvent, MouseEvent, MouseWheelEvent }
 import java.awt.font.TextHitInfo
+import java.nio.file.Files
 import java.text.AttributedString
 import javax.swing._
 import javax.swing.event.{ ListDataEvent, ListDataListener }
@@ -68,10 +69,17 @@ class SettingsDialogSuite extends munit.FunSuite {
         def slider: NumberSlider = components.collectFirst { case s: NumberSlider => s }.get
     }
 
-    private def withDialog(conv: String => String)(make: SettingsDialog => Unit)(test: Dialog => Unit): Unit = {
-        val dialog = onEdt {
+    private def withDialog(conv: String => String)(make: SettingsDialog => Unit)(test: Dialog => Unit): Unit =
+        withDialogOf({
             val d = new SettingsDialog(conv)
             make(d)
+            d
+        })(test)
+
+    // make: on the event dispatch thread
+    private def withDialogOf(make: => SettingsDialog)(test: Dialog => Unit): Unit = {
+        val dialog = onEdt {
+            val d = make
             d.frame.addNotify()
             d.frame.setSize(new Dimension(940, 700))
             d.retext()
@@ -802,6 +810,188 @@ class SettingsDialogSuite extends munit.FunSuite {
                 assert(d.shows(n.toString))
                 assertEquals(bounds, before)
             }
+        }
+    }
+
+    // The slider of a speed: from 10 to 300 by 10, in percent. A speed between the steps (set in the
+    // file) is kept until it is moved.
+    private def withSpeedSlider(first: Int)(test: (Dialog, NumberSlider) => Unit): Unit = {
+        var number = first
+        chosen.clear()
+        numbers.clear()
+        withDialog(identity)(_.addPage("Page").addSlider("Speed", 10, 300, () => number, n => {
+            number = n
+            numbers += n
+        }, step = 10, unit = "%", chosen = () => chosen += number)) { d =>
+            test(d, onEdt(d.slider))
+        }
+    }
+
+    test("the keys and the wheel move a slider by its step, also from between two") {
+        for ((name, expected) <- Seq("RIGHT" -> 85, "UP" -> 85, "LEFT" -> 65, "DOWN" -> 65, "PAGE_UP" -> 105,
+                                     "PAGE_DOWN" -> 45, "HOME" -> 10, "END" -> 300))
+            withSpeedSlider(75) { (d, s) =>
+                assert(d.shows("75%"))
+                onEdt(key(s, name))
+                assertEquals(take(numbers), Seq(expected), name)
+                assert(d.shows(s"$expected%"), name)
+            }
+        withSpeedSlider(75) { (d, s) =>
+            onEdt {
+                focus(s, gained = true)
+                for (notches <- Seq(1.0, -2.0, 25.0, -50.0)) wheel(s, notches)
+                assertEquals(take(numbers), Seq(85, 65, 300, 10))
+            }
+        }
+    }
+
+    // As thumbAt, of a slider with more numbers than places: the place of the nearest one
+    private def placeOf(s: JSlider, n: Int): Int = {
+        val ui = s.getUI.asInstanceOf[javax.swing.plaf.basic.BasicSliderUI]
+        (0 until s.getWidth).minBy(x => Math.abs(ui.valueForXPosition(x) - n))
+    }
+
+    test("the mouse sets a slider to its steps, a click on the thumb leaves a number between two") {
+        withSpeedSlider(75) { (d, s) =>
+            onEdt {
+                // Pressed on the thumb and released, the mouse moved up or down only: nothing set
+                for (on <- Seq(-5, 0, 5)) {
+                    val x = placeOf(s, 75) + on
+                    press(s, x)
+                    drag(s, x)
+                    drag(s, x)
+                    release(s, x)
+                    assertEquals((s.getValue, take(numbers), take(chosen)), (75, Nil, Seq(75)), s"$on from its middle")
+                }
+                // Pressed beside the thumb: to the nearest step. Dragged: to the steps.
+                press(s, placeOf(s, 203))
+                assertEquals(s.getValue, 200)
+                for (x <- s.getWidth + 500 to -500 by -3) drag(s, x)
+                release(s, -500)
+                val set = take(numbers)
+                assertEquals(set, 200 +: (300 to 10 by -10))
+                assertEquals(take(chosen), Seq(10))
+            }
+        }
+        // Dragged by the thumb: to the steps, back at the place of the press too
+        withSpeedSlider(75) { (d, s) =>
+            onEdt {
+                val x = placeOf(s, 75)
+                press(s, x)
+                drag(s, x + 40)
+                assert(s.getValue > 100 && s.getValue % 10 == 0, s.getValue)
+                drag(s, x)
+                assert(Set(70, 80)(s.getValue), s.getValue)
+                release(s, x)
+                // The keys are not of the mouse: by a step from any number
+                s.setValue(75)
+                key(s, "RIGHT")
+                assertEquals(s.getValue, 85)
+            }
+        }
+    }
+
+    test("the number of a slider is as wide with any number, its unit too") {
+        withSpeedSlider(10) { (d, s) =>
+            val widths = Seq(20, 300, 10).map { n =>
+                onEdt(s.setValue(n))
+                assert(d.shows(s"$n%"))
+                onEdt {
+                    d.d.frame.validate()
+                    val l = d.components.collectFirst { case l: NumberLabel => l }.get
+                    assert(l.getWidth >= l.getFontMetrics(l.getFont).stringWidth(l.getText))
+                    l.getWidth
+                }
+            }
+            assertEquals(widths.distinct.size, 1)
+        }
+    }
+
+    // The settings dialog of W10Wheel itself: its Scroll page
+    test("the speeds and the reverse scrolls in the Scroll page") {
+        // First: it sets the folder of the tests, or the file written would be the user's
+        Harness.reset(DataID.Middle, DataID.None)
+        val path = Properties.getPath(Properties.DEFAULT_DEF)
+        val language = Context.getUILanguage
+        def load(language: String): Unit = {
+            Files.writeString(path, s"uiLanguage=$language\n")
+            Context.setSelectedProperties(Properties.DEFAULT_DEF)
+            Context.loadProperties
+            Harness.reset(DataID.Middle, DataID.None)
+        }
+        load(DataID.English)
+        try withDialogOf {
+            val d = Context.ForTests.newSettingsDialog()
+            d.selectPage("Scroll")
+            d
+        } { d =>
+            val note = "The scroll speed and Inertial Scroll are not used while Real Wheel Mode is enabled"
+            val texts = Seq("Horizontal Scroll", "Reverse Vertical Scroll", "Reverse Horizontal Scroll", "Swap Scroll (V.H)",
+                            "Vertical scroll speed", "Horizontal scroll speed", "Inertial Scroll", note)
+            def shown = texts.filter(d.shows)
+            def named[A <: JComponent](name: String)(pick: PartialFunction[Component, A]): A =
+                onEdt(d.components.collect(pick).find(_.getAccessibleContext.getAccessibleName == name).get)
+            val sliders = Seq("Vertical scroll speed", "Horizontal scroll speed").map(named(_) { case s: NumberSlider => s })
+            def enabled = onEdt(sliders.map(_.isEnabled))
+            assertEquals(shown, texts)
+            // In this order
+            assertEquals(onEdt {
+                d.components.collect { case l: JLabel if texts.contains(l.getText) && d.isShown(l) => l }
+                    .sortBy(l => SwingUtilities.convertPoint(l, 0, 0, d.d.frame).y).map(_.getText)
+            }, texts)
+
+            // The settings are set on the hook thread
+            def byUser(f: => Unit): Unit = onEdt(HookThread.ForTests.asCurrent(f))
+            // Each its own, the other as it was
+            def speeds = (Context.getVerticalScrollSpeed, Context.getHorizontalScrollSpeed)
+            assertEquals(enabled, Seq(true, true))
+            for ((s, expected) <- sliders.zip(Seq((130, 100), (100, 130)))) {
+                byUser(key(s, "PAGE_UP"))
+                assertEquals(speeds, expected)
+                byUser(key(s, "PAGE_DOWN"))
+                assertEquals(speeds, (100, 100))
+            }
+            def reverses = (Context.isReverseVerticalScroll, Context.isReverseHorizontalScroll)
+            for ((name, expected) <- Seq("Reverse Vertical Scroll" -> (true, false), "Reverse Horizontal Scroll" -> (false, true))) {
+                val sw = named(name) { case t: ToggleSwitch => t }
+                byUser(sw.doClick(0))
+                assertEquals(reverses, expected)
+                byUser(sw.doClick(0))
+                assertEquals(reverses, (false, false))
+            }
+
+            // Without the horizontal scroll: not its settings, but found by the search, disabled
+            Context.ForTests.setBoolean(DataID.horizontalScroll, false)
+            refresh(d)
+            assertEquals(shown, texts.diff(Seq("Reverse Horizontal Scroll", "Horizontal scroll speed")))
+            d.search("horizontalScrollSpeed")
+            // The note of the page with any setting of it found
+            assertEquals(shown, Seq("Horizontal scroll speed", note))
+            assertEquals(enabled(1), false)
+            d.search("reverseHorizontalScroll")
+            assertEquals(shown, Seq("Reverse Horizontal Scroll", note))
+            val reverseH = named("Reverse Horizontal Scroll") { case t: ToggleSwitch => t }
+            assert(!onEdt(reverseH.isEnabled))
+            d.search("")
+            Context.ForTests.setBoolean(DataID.horizontalScroll, true)
+
+            // In Real Wheel Mode: shown, the speeds disabled
+            Context.ForTests.setBoolean(DataID.realWheelMode, true)
+            refresh(d)
+            assertEquals(shown, texts)
+            assertEquals(enabled, Seq(false, false))
+            Context.ForTests.setBoolean(DataID.realWheelMode, false)
+            refresh(d)
+            assertEquals(enabled, Seq(true, true))
+
+            // In Japanese too: each text has its translation
+            for (text <- texts) assert(Locale.convLang(DataID.Japanese, text) != text, text)
+        }
+        finally {
+            // The language as before for the other tests, and no file left: the dialog may have stored
+            // the settings of this test in it (e.g. the trigger), which another test would load
+            load(language)
+            Files.deleteIfExists(path)
         }
     }
 }

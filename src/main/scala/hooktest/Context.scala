@@ -1560,6 +1560,8 @@ object Context {
         case DataID.scrollLocktime => "Scroll mode lock time"
         case DataID.verticalThreshold => "Vertical scroll threshold"
         case DataID.horizontalThreshold => "Horizontal scroll threshold"
+        case DataID.verticalScrollSpeed => "Vertical scroll speed"
+        case DataID.horizontalScrollSpeed => "Horizontal scroll speed"
         case DataID.wheelDelta => "Wheel delta"
         case DataID.vWheelMove => "Vertical move per notch"
         case DataID.hWheelMove => "Horizontal move per notch"
@@ -1750,16 +1752,26 @@ object Context {
         val scroll = dialog.addPage("Scroll")
         addBool(scroll, "Cursor Change", DataID.cursorChange, "Changes the cursor in scroll mode")
         addBool(scroll, "Horizontal Scroll", DataID.horizontalScroll, "Scrolls horizontally too\nDisable it if you do not use it")
-        addBool(scroll, "Reverse Scroll (Flip)", DataID.reverseScroll, "Reverses the direction of the scroll")
+        addBool(scroll, "Reverse Vertical Scroll", DataID.reverseScroll, "Reverses the direction of the vertical scroll")
+        addBoolIf(scroll, "Reverse Horizontal Scroll", DataID.reverseHorizontalScroll, () => isHorizontalScroll,
+                  "Reverses the direction of the horizontal scroll")
         addBool(scroll, "Swap Scroll (V.H)", DataID.swapScroll, "Swaps the vertical and the horizontal scroll")
+        scroll.addGap()
         // Not with Real Wheel Mode (Windows.initScroll): a setting of another page, told by the note
+        val directUsed = () => !isRealWheelMode
+        def addSpeed(id: String, shownIf: () => Boolean, tip: String): Unit =
+            scroll.addSlider(numberLabel(id), 10, 300, () => getNumberOfName(id), n => onHook(setNumberOfName(id, n)),
+                             step = 10, unit = "%", enabled = Some(directUsed), shownIf = Some(shownIf),
+                             tip = Some(tip), key = Some(id))
+        addSpeed(DataID.verticalScrollSpeed, always, "Changes the speed of the vertical scroll")
+        addSpeed(DataID.horizontalScrollSpeed, () => isHorizontalScroll, "Changes the speed of the horizontal scroll")
         scroll.addCheckSlider("Inertial Scroll", getBool(DataID.inertialScroll), setBool(DataID.inertialScroll),
                               "Strength", 1, 10, () => getNumberOfName(DataID.inertialScrollStrength),
                               n => onHook(setNumberOfName(DataID.inertialScrollStrength, n)),
-                              enabled = Some(() => !isRealWheelMode),
+                              enabled = Some(directUsed),
                               tip = Some("Keeps scrolling after a flick of the ball"),
                               key = Some(s"${DataID.inertialScroll}, ${DataID.inertialScrollStrength}"))
-        scroll.addNote("Inertial Scroll is not used while Real Wheel Mode is enabled")
+        scroll.addNote("The scroll speed and Inertial Scroll are not used while Real Wheel Mode is enabled")
         scroll.addGap()
         // The thresholds of the standard scroll: not with VH Adjuster (Windows.initStdMode)
         addNumberIf(scroll, DataID.verticalThreshold, 0, 500, always, () => !isVhAdjusterMode,
@@ -1818,7 +1830,7 @@ object Context {
 
         val realWheel = dialog.addPage("Real Wheel Mode")
         addBool(realWheel, "Enabled", DataID.realWheelMode,
-                "Scrolls as a real wheel does, a notch at a time\nThe accel table is not used")
+                "Scrolls as a real wheel does, a notch at a time\nThe accel table, the scroll speed and Inertial Scroll are not used")
         realWheel.addGap()
         addNumberIf(realWheel, DataID.wheelDelta, 10, 500, () => isRealWheelMode, always,
                     "The wheel value of a notch (a usual mouse sends 120)")
@@ -2982,5 +2994,7 @@ object Context {
         // The custom table set as by the settings dialog
         def setCustomTable(thresholds: Array[Int], multipliers: Array[Double]): Unit =
             Context.setCustomTable(thresholds, multipliers)
+        // A settings dialog of its own (not that of the menu, kept once made), on the Swing thread
+        def newSettingsDialog(): SettingsDialog = createSettingsDialog()
     }
 }
