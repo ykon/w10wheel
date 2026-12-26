@@ -1096,8 +1096,8 @@ final class SettingsDialog(conv: String => String) {
     // read again what may have changed outside W10Wheel (e.g. the task of the auto start)
     var activated: () => Unit = () => ()
 
-    // A change by the user is not stored yet (storeChanged)
-    private var unstored = false
+    // A change by the user is not stored yet (storeChanged). Reset by a load too (refreshAllLater).
+    @volatile private var unstored = false
     // A change of the language waits for its texts to be set (retextLater, from any thread)
     @volatile private var retextWaiting = false
 
@@ -1619,8 +1619,12 @@ final class SettingsDialog(conv: String => String) {
     // Shows the settings and the list of the properties again (after a load, Add, Delete...): later,
     // a switch is made by the box of the properties in its handler. From any thread. after: run once
     // they are shown (also if the dialog is not made yet: show refreshes it).
+    // A change waiting to be stored is dropped now (it is not the setting any more), not by the
+    // refresh: one made in between, after the load, is stored.
     def refreshAllLater(after: () => Unit = () => ()): Unit = {
         loadWaiting = true
+        changedTimer.stop()
+        unstored = false
         SwingUtilities.invokeLater(() => {
             // First: a load made from now on waits for its own refresh
             loadWaiting = false

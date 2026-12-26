@@ -163,6 +163,10 @@ class SwitchSuite extends munit.FunSuite {
     // The box of pollTimeout: the only one from 50
     private def timeoutBox(d: SettingsDialog): JSpinner =
         spinners(d).find(_.getModel.asInstanceOf[SpinnerNumberModel].getMinimum == Integer.valueOf(50)).get
+    private def swapBox(d: SettingsDialog): JCheckBox =
+        all(d.frame.getContentPane).collectFirst {
+            case b: JCheckBox if b.getAccessibleContext.getAccessibleName == "Swap Scroll (V.H)" => b
+        }.get
     private def typeIn(s: JSpinner, text: String): Unit =
         s.getEditor.asInstanceOf[JSpinner.DefaultEditor].getTextField.setText(text)
     private def numberOf(s: JSpinner): Int = s.getValue.asInstanceOf[Number].intValue
@@ -562,6 +566,87 @@ class SwitchSuite extends munit.FunSuite {
                 onEdt(box.setValue(323))
                 settle()
                 assert(read(DEFAULT).contains("pollTimeout=323"))
+            }
+        }
+    }
+
+    test("Default without a file is not made by leaving it unchanged") {
+        withFiles(GAME -> Seq(EN)) {
+            def noFile(): Unit = assert(!Files.exists(fileOf(DEFAULT)))
+            switchTo(DEFAULT)
+            switchTo(GAME)
+            noFile()
+
+            // The lists have files of their own
+            switchTo(DEFAULT)
+            Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
+            switchTo(GAME)
+            assertEquals(Files.readAllLines(Properties.getExclusionsPath(DEFAULT)).asScala.toSeq, Seq(EXCLUDED_PROGRAM))
+            noFile()
+
+            // Changed: all the settings written
+            switchTo(DEFAULT)
+            assertEquals(Context.getExcludedPrograms, Vector(EXCLUDED_PROGRAM))
+            Context.ForTests.setNumber(DataID.pollTimeout, 321)
+            switchTo(GAME)
+            assert(read(DEFAULT).contains("pollTimeout=321"))
+            assert(read(DEFAULT).contains("verticalThreshold="))
+        }
+    }
+
+    test("a reload cancels the store waiting, not that of a change after it") {
+        withFiles(GAME -> Seq(EN, "pollTimeout=400")) {
+            withDialog { d =>
+                val store = d.changed
+                var stores = 0
+                d.changed = () => {
+                    stores += 1
+                    store()
+                }
+                onEdt {
+                    timeoutBox(d).setValue(321)
+                    Context.reloadProperties
+                }
+                settle()
+                assertEquals(stores, 0)
+                assertEquals(Context.getPollTimeout, 400)
+
+                // Before the dialog is refreshed
+                val before = Context.isSwapScroll
+                onEdt {
+                    Context.reloadProperties
+                    swapBox(d).doClick(0)
+                }
+                settle()
+                assertEquals(stores, 1)
+                assertEquals(Context.isSwapScroll, !before)
+                assert(read(GAME).contains(s"swapScroll=${!before}"))
+            }
+        }
+    }
+
+    test("the question and the error of a switch have no owner without the settings dialog, others the default one") {
+        withFiles(GAME -> Seq(EN), TEST -> Seq(EN)) {
+            // As the remap settings dialog shown alone
+            val other = onEdt(new JFrame())
+            Dialog.setDefaultOwner(() => Some(other))
+            val owners = ListBuffer.empty[Option[java.awt.Window]]
+            Dialog.showPane = (owner, pane, _) => {
+                owners += owner
+                pane.setValue(pane.getOptions.head)
+            }
+            try {
+                fileOf(GAME).toFile.setWritable(false)
+                Context.ForTests.setNumber(DataID.pollTimeout, 300)
+                locked(fileOf(TEST))(switchTo(TEST))
+                assertEquals(owners.toList, List(None, None))
+                owners.clear()
+                onEdt(Dialog.askRestartAsAdmin())
+                assertEquals(owners.toList, List(Some(other)))
+            }
+            finally {
+                Dialog.setDefaultOwner(() => None)
+                onEdt(other.dispose())
             }
         }
     }

@@ -1712,7 +1712,7 @@ object Context {
         val owner = dialog.frame
         // After the dialog has shown the settings depending on the change (e.g. Dragged Lock is shown for
         // a drag trigger only, the keyboard hook is off again if it could not be installed)
-        dialog.changed = () => storeFromDialog()
+        dialog.changed = () => storeProperties
 
         def setBool(id: String): Boolean => Unit = b => onHook(setBooleanOfName(id, b))
         def getBool(id: String): () => Boolean = () => getBooleanOfName(id)
@@ -2625,14 +2625,6 @@ object Context {
         hasUnstoredChanges
     }
 
-    // A change made in the settings dialog stored, unless nothing is left to store (it was dropped by a
-    // load before the dialog stored it): the store would make the file of Default if there is none.
-    // Also after an error of a store: cleared if the change that could not be stored is undone.
-    private def storeFromDialog(): Unit = storeLock.synchronized {
-        val failed = propertiesFile.storeError.isDefined || programListFiles.exists(_.file.storeError.isDefined)
-        if (failed || hasUnstoredChanges) storeProperties
-    }
-
     // The default values are kept (defaultProp) once, before the first read of a properties file is
     // tried (loadPropertiesOf, at startup): the settings are the default values only then.
     // Not after the first read that succeeds: if the one at startup fails, the settings changed
@@ -2935,7 +2927,8 @@ object Context {
         // is now: what was edited in it meanwhile (other settings too), its other keys, its comments
         // and the order of its lines are kept (the custom table: its lines too, until it is set). A
         // setting changed in both is written. The file of Default not found is written with all the
-        // settings (the first store). Other properties not found have been renamed or deleted outside W10Wheel
+        // settings once one has changed (the first store), not before (e.g. switched to other
+        // properties by a command, nothing changed). Other properties not found have been renamed or deleted outside W10Wheel
         // since they were loaded: not written again (they would come back under the old name); if
         // settings have changed, they are not stored, which is told. Not stored if the properties
         // could not be loaded (the settings would be those of other properties, or defaults). The
@@ -2962,19 +2955,16 @@ object Context {
                 val current = currentSettings
                 val changed = changedSettings(current)
 
-                if (!exists && name != DEFAULT_DEF) {
-                    if (changed.nonEmpty)
-                        throw notFound()
-                    logger.debug("Properties file not found, not changed")
-                }
-                else if (!exists) {
+                if (changed.isEmpty)
+                    logger.debug("Not changed properties")
+                else if (exists)
+                    current.update(path, changed)
+                else if (name == DEFAULT_DEF) {
                     logger.debug("First write properties")
                     current.store(path)
                 }
-                else if (changed.isEmpty)
-                    logger.debug("Not changed properties")
                 else
-                    current.update(path, changed)
+                    throw notFound()
 
                 storedSettings = current
                 propertiesFile.storeError = None

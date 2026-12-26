@@ -103,6 +103,7 @@ object Tray {
 
     private[hooktest] def createMenu(): JPopupMenu = {
         val m = new JPopupMenu()
+        items.clear()
 
         // In bold: the main item of the menu
         settingsItem = menuItem("Settings...", () => Context.showSettingsDialog())

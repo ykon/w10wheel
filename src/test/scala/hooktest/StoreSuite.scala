@@ -195,7 +195,7 @@ class StoreSuite extends munit.FunSuite {
 
     test("a properties file not read is told at startup (returned) and by the Reload button, not by --sendReloadProp") {
         loadEmpty()
-        Context.storeProperties
+        Files.write(propertiesPath, utf8("pollTimeout=300"))
         assertEquals(Context.loadProperties, None)
         val shown = scala.collection.mutable.ListBuffer.empty[String]
         val show = Dialog.showErrorMessage
@@ -543,12 +543,16 @@ class StoreSuite extends munit.FunSuite {
         Context.storeProperties
         assertBytes(propertiesPath, utf8("# \ufffd", "pollTimeout=350"), "invalid")
 
-        // The first store (no file): all the settings
+        // The first store (no file): all the settings, once one has changed
         loadEmpty()
+        Context.storeProperties
+        assert(!Files.exists(propertiesPath))
+        Context.ForTests.setNumber(DataID.pollTimeout, 250)
         Context.storeProperties
         val first = Files.readAllBytes(propertiesPath)
         val lines = new String(first, StandardCharsets.UTF_8).split("\r\n").toSeq
-        assert(lines.contains("pollTimeout=200"))
+        assert(lines.contains("pollTimeout=250"))
+        assert(lines.contains("verticalThreshold=0"), lines)
         assertBytes(propertiesPath, utf8(lines*), "first")
         assert(lines.forall(l => !l.contains("\n") && !l.contains("\r")))
     }
