@@ -10,7 +10,7 @@ package hooktest
 
 import java.awt.{ Component, Container, Dimension, Window }
 import java.net.URI
-import java.util.concurrent.{ CompletableFuture, CountDownLatch, ExecutionException, LinkedBlockingQueue, TimeUnit }
+import java.util.concurrent.{ CompletableFuture, CountDownLatch, ExecutionException, LinkedBlockingQueue, TimeoutException, TimeUnit }
 import javax.swing._
 
 import com.formdev.flatlaf.{ FlatClientProperties, FlatLightLaf }
@@ -67,6 +67,35 @@ class UpdateCheckSuite extends munit.FunSuite {
     test("an error has no version, also at the address of a release") {
         for (status <- Seq(302, 403, 404, 500))
             assertEquals(UpdateCheck.releasedVersion(status, URI.create(RELEASE + "v2.24.0")), None, status)
+    }
+
+    test("the time of a request is limited also while it takes no interrupt") {
+        assertEquals(UpdateCheck.within(10000)("done"), "done")
+        // As the choice of the proxy by Windows: it goes on until the test ends it
+        def withStuck(test: Asked => Unit): Unit = {
+            val stuck = new Asked
+            try test(stuck) finally stuck.answer.complete(None)
+        }
+        withStuck { stuck =>
+            intercept[TimeoutException](UpdateCheck.within(500)(stuck.await()))
+            assert(stuck.isInterrupted)
+        }
+        // Ended by clear (an interrupt of the thread that waits)
+        withStuck { stuck =>
+            val ended = new CompletableFuture[Throwable]
+            val waiting = new Thread(() => {
+                try {
+                    UpdateCheck.within(60000)(stuck.await())
+                    ended.complete(null)
+                }
+                catch { case e: Throwable => ended.complete(e) }
+                ()
+            })
+            waiting.setDaemon(true)
+            waiting.start()
+            waiting.interrupt()
+            assert(ended.get(10, TimeUnit.SECONDS).isInstanceOf[InterruptedException])
+        }
     }
 
     // A check asked by a Checker, on its thread: answered by the test

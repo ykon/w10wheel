@@ -7,14 +7,14 @@ package hooktest
 
 import java.net.URI
 import java.net.http.{ HttpClient, HttpRequest, HttpResponse }
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.{ FutureTask, TimeUnit }
 
 // Whether a newer version of W10Wheel has been released (as W10Wheel.NET checks it): asked only when
 // the user presses the button of the About page (Context.addUpdateCheck). Nothing is downloaded, and
 // nothing is sent but the request (not the version in use).
 private[hooktest] object UpdateCheck {
     private val logger = Logger.getLogger()
-    private val TIMEOUT_SECONDS = 10L
+    private val TIMEOUT_MS = 10000L
 
     // Compared as numbers: 2.9.0 is older than 2.23.0
     final case class Version(major: Int, minor: Int, patch: Int) extends Ordered[Version] {
@@ -57,9 +57,27 @@ private[hooktest] object UpdateCheck {
         }
     }
 
+    // The result of f, run on a thread of its own and waited for no longer than ms (else a
+    // TimeoutException), nor after an interrupt: f is interrupted then, and left if it goes on
+    private[hooktest] def within[A](ms: Long)(f: => A): A = {
+        val task = new FutureTask[A](() => f)
+        // A daemon: the exit does not wait for it
+        val t = new Thread(task, "W10Wheel update request")
+        t.setDaemon(true)
+        t.start()
+        try task.get(ms, TimeUnit.MILLISECONDS)
+        finally task.cancel(true)
+    }
+
     // The version of the latest release (not a draft or a pre-release), None if the answer is not as
-    // expected. Waits for it: an interrupt ends it. A client for each check: it is rarely made.
-    def fetchLatest(): Option[Version] = {
+    // expected. Waits for it: an interrupt ends it. The time is limited for the whole, not by the
+    // client: its timeout starts again at a redirection, and does not count the choice of the proxy
+    // (Windows may look for one on the network), made by the thread that sends the request.
+    def fetchLatest(): Option[Version] =
+        within(TIMEOUT_MS)(askLatest())
+
+    // A client for each check: it is rarely made
+    private def askLatest(): Option[Version] = {
         // The proxy of the settings of Windows (none by default in Java): read when the proxies are
         // first used, here
         System.setProperty("java.net.useSystemProxies", "true")
@@ -70,9 +88,7 @@ private[hooktest] object UpdateCheck {
                 // Not the default, which tells the version of Java
                 .header("User-Agent", Context.PROGRAM_NAME)
                 .build()
-            // For the whole: the timeout of a request starts again at a redirection
-            val response = client.sendAsync(request, HttpResponse.BodyHandlers.discarding)
-                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val response = client.send(request, HttpResponse.BodyHandlers.discarding)
             releasedVersion(response.statusCode, response.uri)
         }
         finally {
