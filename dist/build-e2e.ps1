@@ -66,7 +66,7 @@ New-Item -ItemType Directory -Force -Path $dest | Out-Null
     --input (Join-Path $jpackageDir "input") `
     --main-jar $mainJar `
     --main-class hooktest.W10Wheel `
-    --add-modules "java.base,java.desktop,java.logging,jdk.unsupported" `
+    --add-modules "java.base,java.desktop,java.logging,java.net.http,jdk.unsupported" `
     --java-options '--enable-native-access=ALL-UNNAMED' `
     --dest $dest
 if ($LASTEXITCODE -ne 0) { throw "jpackage failed with exit code $LASTEXITCODE" }
