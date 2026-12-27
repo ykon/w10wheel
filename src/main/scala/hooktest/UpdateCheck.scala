@@ -120,7 +120,7 @@ private[hooktest] object UpdateCheck {
                                          new IntByReference(4), null))
                 failed("WinHttpQueryHeaders")
             // A longer address is an error: it is not that of a release
-            val address = new Memory(2048)
+            val address = use(new Memory(2048))
             if (!api.WinHttpQueryOption(request, WINHTTP_OPTION_URL, address, new IntByReference(address.size.toInt)))
                 failed("WinHttpQueryOption")
             (status.getValue, URI.create(address.getWideString(0)))

@@ -302,7 +302,7 @@ object WinHttpEx {
     val WINHTTP_QUERY_FLAG_NUMBER = 0x20000000
     // The address of a request: where its redirections ended, once answered
     val WINHTTP_OPTION_URL = 34
-    val INTERNET_DEFAULT_HTTPS_PORT = 443
+    val INTERNET_DEFAULT_HTTPS_PORT: Short = 443
 
     val INSTANCE = Native.load("winhttp", classOf[WinHttpExTrait])
 }
@@ -314,7 +314,7 @@ trait WinHttpExTrait extends com.sun.jna.win32.StdCallLibrary {
     // In milliseconds, for each step: not for the whole request
     def WinHttpSetTimeouts(handle: Pointer, resolve: Int, connect: Int, send: Int, receive: Int): Boolean
 
-    def WinHttpConnect(session: Pointer, server: WString, port: Int, reserved: Int): Pointer
+    def WinHttpConnect(session: Pointer, server: WString, port: Short, reserved: Int): Pointer
     def WinHttpOpenRequest(connection: Pointer, verb: WString, path: WString, version: WString, referrer: WString,
                            acceptTypes: Pointer, flags: Int): Pointer
 
