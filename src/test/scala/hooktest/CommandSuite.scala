@@ -27,6 +27,7 @@ class CommandSuite extends munit.FunSuite {
         assertEquals(W10Message.W10_MESSAGE_RELOAD_PROP, 0x0FC8C5BE)
         assertEquals(W10Message.W10_MESSAGE_INIT_STATE, 0x0FC8C5BF)
         assertEquals(W10Message.W10_MESSAGE_LOAD_PROP, 0x0FC8C5C0)
+        assertEquals(W10Message.W10_MESSAGE_PAUSE_TOGGLE, 0x0FC8C5C1)
     }
 
     // The windows of the commands are made and found under it (only found here, none made)
@@ -44,6 +45,7 @@ class CommandSuite extends munit.FunSuite {
         assertEquals(decode(0x1FC8C5BDL), Some(Command.Pause(true)))
         assertEquals(decode(0x0FC8C5BEL), Some(Command.ReloadProp))
         assertEquals(decode(0x0FC8C5BFL), Some(Command.InitState))
+        assertEquals(decode(0x0FC8C5C1L), Some(Command.PauseToggle))
     }
 
     test("Pause is on with any of the top 4 bits") {
@@ -52,15 +54,16 @@ class CommandSuite extends munit.FunSuite {
     }
 
     test("the other commands are refused with a top bit set") {
-        for (value <- Seq(0x0FC8C5BCL, 0x0FC8C5BEL, 0x0FC8C5BFL); top <- Seq(0x1L, 0x8L, 0xFL))
+        for (value <- Seq(0x0FC8C5BCL, 0x0FC8C5BEL, 0x0FC8C5BFL, 0x0FC8C5C1L); top <- Seq(0x1L, 0x8L, 0xFL))
             assertEquals(decode((top << 28) | value), None, f"value: $value%x, top: $top")
     }
 
     test("other values and a parameter other than 0 are refused") {
-        for (value <- Seq(0L, 0x0FC8C5BBL, 0x0FC8C5C0L, 0xFFFFFFFFL, -1L, 0x1_0FC8C5BCL))
+        for (value <- Seq(0L, 0x0FC8C5BBL, 0x0FC8C5C0L, 0x0FC8C5C2L, 0xFFFFFFFFL, -1L, 0x1_0FC8C5BCL))
             assertEquals(decode(value), None, s"value: $value")
         assertEquals(decode(0x0FC8C5BCL, 1L), None)
         assertEquals(decode(0x0FC8C5BDL, -1L), None)
+        assertEquals(decode(0x0FC8C5C1L, 1L), None)
     }
 
     // A COPYDATASTRUCT with bytes at lpData (None: null)

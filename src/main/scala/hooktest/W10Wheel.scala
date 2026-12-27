@@ -125,6 +125,8 @@ object W10Wheel {
         // the exit code tells it). Sent as a window message (see W10Message), answered once taken.
         val sent = args.toList match {
             case "--sendExit" :: _ => Some(W10Message.sendExit())
+            // In any case, as true and false are read
+            case "--sendPause" :: arg :: _ if arg.equalsIgnoreCase("toggle") => Some(W10Message.sendPauseToggle())
             case "--sendPause" :: rest => Some(W10Message.sendPause(getBool(rest)))
             case "--sendReloadProp" :: _ => Some(W10Message.sendReloadProp)
             case "--sendInitState" :: _ => Some(W10Message.sendInitState)
