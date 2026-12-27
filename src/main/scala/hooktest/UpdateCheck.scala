@@ -48,14 +48,20 @@ private[hooktest] object UpdateCheck {
     // too: the address of a missing page (404) has the same form. The owner and the repository are not
     // compared: GitHub redirects a renamed repository to its new name.
     def releasedVersion(status: Int, uri: URI): Option[Version] = {
-        val isGitHub = uri.getScheme == "https" && uri.getRawUserInfo == null && uri.getHost == "github.com" &&
-                       (uri.getPort == -1 || uri.getPort == 443)
+        // The scheme and the host in any case: URI leaves them as they are written
+        val isGitHub = "https".equalsIgnoreCase(uri.getScheme) && "github.com".equalsIgnoreCase(uri.getHost) &&
+                       uri.getRawUserInfo == null && (uri.getPort == -1 || uri.getPort == 443)
         if (status != 200 || !isGitHub) None
         else uri.getRawPath match {
             case ReleasePath(version) => Version.parse(version)
             case _ => None
         }
     }
+
+    // The proxy of the settings of Windows (none by default in Java). At startup: Java reads it once,
+    // when the proxies are first used, whatever uses them.
+    def useSystemProxies(): Unit =
+        System.setProperty("java.net.useSystemProxies", "true")
 
     // The result of f, run on a thread of its own and waited for no longer than ms (else a
     // TimeoutException), nor after an interrupt: f is interrupted then, and left if it goes on
@@ -78,9 +84,6 @@ private[hooktest] object UpdateCheck {
 
     // A client for each check: it is rarely made
     private def askLatest(): Option[Version] = {
-        // The proxy of the settings of Windows (none by default in Java): read when the proxies are
-        // first used, here
-        System.setProperty("java.net.useSystemProxies", "true")
         val client = HttpClient.newBuilder.followRedirects(HttpClient.Redirect.NORMAL).build()
         try {
             val request = HttpRequest.newBuilder(URI.create(Context.LATEST_RELEASE_URL))

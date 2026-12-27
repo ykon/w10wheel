@@ -39,6 +39,7 @@ class UpdateCheckSuite extends munit.FunSuite {
         assertEquals(versionAt("https://github.com/someone/wheel/releases/tag/v3.0.10"), Some("3.0.10"))
         assertEquals(versionAt("https://github.com:443/ykon/w10wheel/releases/tag/v2.23.0"), Some("2.23.0"))
         assertEquals(versionAt(RELEASE + "v02.24.0"), Some("2.24.0"))
+        assertEquals(versionAt("HTTPS://GitHub.com/ykon/w10wheel/releases/tag/v2.23.0"), Some("2.23.0"))
     }
 
     test("another address has no version") {
@@ -50,6 +51,7 @@ class UpdateCheckSuite extends munit.FunSuite {
             "https://example.com/ykon/w10wheel/releases/tag/v2.24.0",
             "https://github.com.example.com/ykon/w10wheel/releases/tag/v2.24.0",
             "https://github.com@example.com/ykon/w10wheel/releases/tag/v2.24.0",
+            "https://user@github.com/ykon/w10wheel/releases/tag/v2.24.0",
             "http://github.com/ykon/w10wheel/releases/tag/v2.24.0",
             "https://github.com:8443/ykon/w10wheel/releases/tag/v2.24.0",
             // Not the whole path
@@ -93,18 +95,22 @@ class UpdateCheckSuite extends munit.FunSuite {
             })
             waiting.setDaemon(true)
             waiting.start()
+            assert(stuck.isAwaited)
             waiting.interrupt()
             assert(ended.get(10, TimeUnit.SECONDS).isInstanceOf[InterruptedException])
+            assert(stuck.isInterrupted)
         }
     }
 
     // A check asked by a Checker, on its thread: answered by the test
     private final class Asked {
         val answer = new CompletableFuture[Option[Version]]
+        val awaited = new CountDownLatch(1)
         val interrupted = new CountDownLatch(1)
 
         // An interrupt is only told: a late answer comes all the same
-        def await(): Option[Version] =
+        def await(): Option[Version] = {
+            awaited.countDown()
             try {
                 try answer.get()
                 catch {
@@ -114,7 +120,9 @@ class UpdateCheckSuite extends munit.FunSuite {
                 }
             }
             catch { case e: ExecutionException => throw e.getCause }
+        }
 
+        def isAwaited: Boolean = awaited.await(10, TimeUnit.SECONDS)
         def isInterrupted: Boolean = interrupted.await(10, TimeUnit.SECONDS)
     }
 
