@@ -766,22 +766,27 @@ class SwitchSuite extends munit.FunSuite {
             assertEquals(selected, GAME)
             assertEquals(Context.getPollTimeout, 400)
 
-            // The switch done, but not yet the reload after it: another one does not overtake it
+            // The switch done, but not yet the reload after it: another one does not overtake it. Each
+            // reads a value of its own: both are run.
             Context.setSelectedProperties(DEFAULT)
-            var between = 0
+            val seen = scala.collection.mutable.ArrayBuffer.empty[Int]
             whileBusy {
                 taken(GAME).get()
                 SwingUtilities.invokeLater(() => {
                     write(GAME, EN, "pollTimeout=450")
+                    // Between the two reloads
+                    SwingUtilities.invokeLater(() => {
+                        seen += Context.getPollTimeout
+                        write(GAME, EN, "pollTimeout=475")
+                    })
                     reload()
-                    between = Context.getPollTimeout
+                    seen += Context.getPollTimeout
                 })
                 reload()
             }
             flush()
-            assertEquals(between, 400)
-            // Both are run
-            assertEquals(Context.getPollTimeout, 450)
+            seen += Context.getPollTimeout
+            assertEquals(seen.toList, List(400, 450, 475))
 
             // All done, at once again
             write(GAME, EN, "pollTimeout=350")
