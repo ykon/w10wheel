@@ -108,7 +108,7 @@ $jpackageArgs = @(
     "--main-jar", $mainJar,
     "--main-class", "hooktest.W10Wheel",
     "--icon", (Join-Path $RepoRoot "icon\AppIcon.ico"),
-    "--add-modules", "java.base,java.desktop,java.logging,java.net.http,jdk.unsupported",
+    "--add-modules", "java.base,java.desktop,java.logging,jdk.unsupported",
     "--java-options", '--enable-native-access=ALL-UNNAMED',
     "--dest", $outputDir
 )

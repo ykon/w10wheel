@@ -245,7 +245,6 @@ object W10Wheel {
     def main(args: Array[String]): Unit = {
         procArgs(args)
 
-        UpdateCheck.useSystemProxies()
         // Before the first component (a dialog, the tray icon)
         Theme.setup()
         // The mode of the apps followed while running

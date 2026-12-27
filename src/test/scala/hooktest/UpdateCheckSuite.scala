@@ -73,14 +73,13 @@ class UpdateCheckSuite extends munit.FunSuite {
 
     test("the time of a request is limited also while it takes no interrupt") {
         assertEquals(UpdateCheck.within(10000)("done"), "done")
-        // As the choice of the proxy by Windows: it goes on until the test ends it
+        // As a call of WinHTTP: it goes on until the test ends it
         def withStuck(test: Asked => Unit): Unit = {
             val stuck = new Asked
             try test(stuck) finally stuck.answer.complete(None)
         }
         withStuck { stuck =>
             intercept[TimeoutException](UpdateCheck.within(500)(stuck.await()))
-            assert(stuck.isInterrupted)
         }
         // Ended by clear (an interrupt of the thread that waits)
         withStuck { stuck =>
@@ -98,7 +97,6 @@ class UpdateCheckSuite extends munit.FunSuite {
             assert(stuck.isAwaited)
             waiting.interrupt()
             assert(ended.get(10, TimeUnit.SECONDS).isInstanceOf[InterruptedException])
-            assert(stuck.isInterrupted)
         }
     }
 
@@ -222,11 +220,11 @@ class UpdateCheckSuite extends munit.FunSuite {
         }
         val newer = State.Newer(version("2.24.0"))
         assertEquals(check(_.complete(Some(version("2.24.0")))), newer)
-        // An answer not as expected, an error (e.g. no connection), the timeout, not loaded (e.g. a
-        // runtime without java.net.http)
+        // An answer not as expected, an error (e.g. no connection), the timeout, a function of
+        // Windows not found
         assertEquals(check(_.complete(None)), State.Failed)
         for (e <- Seq(new java.net.ConnectException("No such host"), new java.util.concurrent.TimeoutException,
-                      new NoClassDefFoundError("java/net/http/HttpClient"))) {
+                      new UnsatisfiedLinkError("winhttp"))) {
             assertEquals(check(_.complete(Some(version("2.24.0")))), newer)
             assertEquals(check(_.completeExceptionally(e)), State.Failed, e)
         }

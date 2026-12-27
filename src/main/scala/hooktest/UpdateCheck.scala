@@ -5,16 +5,23 @@ package hooktest
  * Licensed under the MIT License.
  */
 
+import java.io.IOException
 import java.net.URI
-import java.net.http.{ HttpClient, HttpRequest, HttpResponse }
 import java.util.concurrent.{ FutureTask, TimeUnit }
+
+import scala.util.Using
+
+import com.sun.jna.{ Memory, Native, Pointer, WString }
+import com.sun.jna.ptr.IntByReference
+
+import win32ex.WinHttpEx
 
 // Whether a newer version of W10Wheel has been released (as W10Wheel.NET checks it): asked only when
 // the user presses the button of the About page (Context.addUpdateCheck). Nothing is downloaded, and
 // nothing is sent but the request (not the version in use).
 private[hooktest] object UpdateCheck {
     private val logger = Logger.getLogger()
-    private val TIMEOUT_MS = 10000L
+    private val TIMEOUT_MS = 10000
 
     // Compared as numbers: 2.9.0 is older than 2.23.0
     final case class Version(major: Int, minor: Int, patch: Int) extends Ordered[Version] {
@@ -58,46 +65,66 @@ private[hooktest] object UpdateCheck {
         }
     }
 
-    // The proxy of the settings of Windows (none by default in Java). At startup: Java reads it once,
-    // when the proxies are first used, whatever uses them.
-    def useSystemProxies(): Unit =
-        System.setProperty("java.net.useSystemProxies", "true")
-
     // The result of f, run on a thread of its own and waited for no longer than ms (else a
-    // TimeoutException), nor after an interrupt: f is interrupted then, and left if it goes on
+    // TimeoutException), nor after an interrupt: f goes on then, its result dropped
     private[hooktest] def within[A](ms: Long)(f: => A): A = {
         val task = new FutureTask[A](() => f)
         // A daemon: the exit does not wait for it
         val t = new Thread(task, "W10Wheel update request")
         t.setDaemon(true)
         t.start()
-        try task.get(ms, TimeUnit.MILLISECONDS)
-        finally task.cancel(true)
+        task.get(ms, TimeUnit.MILLISECONDS)
     }
 
     // The version of the latest release (not a draft or a pre-release), None if the answer is not as
-    // expected. Waits for it: an interrupt ends it. The time is limited for the whole, not by the
-    // client: its timeout starts again at a redirection, and does not count the choice of the proxy
-    // (Windows may look for one on the network), made by the thread that sends the request.
+    // expected. Waits for it, no longer than TIMEOUT_MS: an interrupt ends the wait.
     def fetchLatest(): Option[Version] =
-        within(TIMEOUT_MS)(askLatest())
+        within(TIMEOUT_MS) {
+            val (status, uri) = head(URI.create(Context.LATEST_RELEASE_URL))
+            releasedVersion(status, uri)
+        }
 
-    // A client for each check: it is rarely made
-    private def askLatest(): Option[Version] = {
-        val client = HttpClient.newBuilder.followRedirects(HttpClient.Redirect.NORMAL).build()
-        try {
-            val request = HttpRequest.newBuilder(URI.create(Context.LATEST_RELEASE_URL))
-                .method("HEAD", HttpRequest.BodyPublishers.noBody)
-                // Not the default, which tells the version of Java
-                .header("User-Agent", Context.PROGRAM_NAME)
-                .build()
-            val response = client.send(request, HttpResponse.BodyHandlers.discarding)
-            releasedVersion(response.statusCode, response.uri)
-        }
-        finally {
-            // Not close, which would wait for a request not answered
-            client.shutdownNow()
-        }
+    // A handle of WinHTTP
+    private final class Internet(val handle: Pointer) extends AutoCloseable {
+        def close(): Unit = WinHttpEx.INSTANCE.WinHttpCloseHandle(handle)
+    }
+
+    private def failed(function: String): Nothing =
+        throw new IOException(s"$function: error ${Native.getLastError()}")
+
+    private def opened(function: String, handle: Pointer): Internet =
+        if (handle == null) failed(function) else new Internet(handle)
+
+    // The status and the address of the answer to a HEAD request of a page (https), its redirections
+    // followed (not to http). By WinHTTP: with the proxy and the certificates of Windows.
+    private[hooktest] def head(page: URI): (Int, URI) = {
+        import WinHttpEx._
+        val api = WinHttpEx.INSTANCE
+        Using.Manager { use =>
+            // Without a name of the program (User-Agent)
+            val session = use(opened("WinHttpOpen",
+                api.WinHttpOpen(null, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null, null, 0))).handle
+            // Of each step, for the thread to end: the whole is limited by within
+            if (!api.WinHttpSetTimeouts(session, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS))
+                failed("WinHttpSetTimeouts")
+            val connection = use(opened("WinHttpConnect",
+                api.WinHttpConnect(session, new WString(page.getHost), INTERNET_DEFAULT_HTTPS_PORT, 0))).handle
+            val request = use(opened("WinHttpOpenRequest",
+                api.WinHttpOpenRequest(connection, new WString("HEAD"), new WString(page.getRawPath), null, null, null,
+                                       WINHTTP_FLAG_SECURE))).handle
+            if (!api.WinHttpSendRequest(request, null, 0, null, 0, 0, null)) failed("WinHttpSendRequest")
+            if (!api.WinHttpReceiveResponse(request, null)) failed("WinHttpReceiveResponse")
+
+            val status = new IntByReference
+            if (!api.WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null, status,
+                                         new IntByReference(4), null))
+                failed("WinHttpQueryHeaders")
+            // A longer address is an error: it is not that of a release
+            val address = new Memory(2048)
+            if (!api.WinHttpQueryOption(request, WINHTTP_OPTION_URL, address, new IntByReference(address.size.toInt)))
+                failed("WinHttpQueryOption")
+            (status.getValue, URI.create(address.getWideString(0)))
+        }.get
     }
 
     enum State {
