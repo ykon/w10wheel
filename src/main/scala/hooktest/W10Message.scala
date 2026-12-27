@@ -194,36 +194,40 @@ object W10Message {
         sendMessage(W10_MESSAGE_RELOAD_PROP, false)
     }
 
-    // The switches taken (LOAD_PROP) and not done yet: they run on the Swing thread
-    private val switchesWaiting = new AtomicInteger(0)
+    // The commands gone on to the Swing thread (laterOnSwing) and not done yet
+    private val swingWaiting = new AtomicInteger(0)
+
+    // On the hook thread: f run later on the Swing thread, in the order given. An exception is logged.
+    private def laterOnSwing(f: () => Unit): Unit = {
+        swingWaiting.incrementAndGet()
+        SwingUtilities.invokeLater(() => {
+            try f()
+            catch { case e: Exception => logger.warn(s"command: $e") }
+            finally swingWaiting.decrementAndGet()
+        })
+    }
 
     private def reload(): Unit =
         if (!Context.isExitRequested) Context.reloadProperties
 
-    // At once, on this thread (the hook thread), unless a switch taken before it is not done yet: a
-    // reload would overtake it, and drop the changes that the switch was to store. It goes then through
-    // the queue of the Swing thread, after the switch, still read and applied on the hook thread (the
-    // Swing thread waits for it). Not always: the Swing thread may be busy (e.g. more than a second at
-    // startup, as it makes its first window), and the settings would be the old ones until then.
+    // At once, on this thread (the hook thread), unless a switch taken before it is not done yet, or a
+    // reload after one: it would overtake the switch, and drop the changes that the switch was to
+    // store. It goes then through the queue of the Swing thread too, still read and applied on the
+    // hook thread (the Swing thread waits for it). Not always: the Swing thread may be busy (e.g. more
+    // than a second at startup, as it makes its first window), and the settings would be the old ones
+    // until then.
     private def recvReloadProp(): Unit = {
         logger.debug("recv W10_MESSAGE_RELOAD_PROP")
-        if (switchesWaiting.get == 0)
+        if (swingWaiting.get == 0)
             reload()
         else
-            SwingUtilities.invokeLater(() => {
-                try HookThread.call(reload())
-                catch { case e: Exception => logger.warn(s"command: $e") }
-            })
+            laterOnSwing(() => HookThread.call(reload()))
     }
 
-    // On the hook thread too: the switch runs later, on the Swing thread, as by the settings dialog
+    // The switch runs on the Swing thread, as by the settings dialog
     private def recvLoadProp(name: String): Unit = {
         logger.debug(s"recv W10_MESSAGE_LOAD_PROP: $name")
-        switchesWaiting.incrementAndGet()
-        SwingUtilities.invokeLater(() => {
-            try Context.switchPropertiesTo(name)
-            finally switchesWaiting.decrementAndGet()
-        })
+        laterOnSwing(() => Context.switchPropertiesTo(name))
     }
 
     def sendInitState: Boolean = {

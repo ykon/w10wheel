@@ -766,7 +766,24 @@ class SwitchSuite extends munit.FunSuite {
             assertEquals(selected, GAME)
             assertEquals(Context.getPollTimeout, 400)
 
-            // The switch done, at once again
+            // The switch done, but not yet the reload after it: another one does not overtake it
+            Context.setSelectedProperties(DEFAULT)
+            var between = 0
+            whileBusy {
+                taken(GAME).get()
+                SwingUtilities.invokeLater(() => {
+                    write(GAME, EN, "pollTimeout=450")
+                    reload()
+                    between = Context.getPollTimeout
+                })
+                reload()
+            }
+            flush()
+            assertEquals(between, 400)
+            // Both are run
+            assertEquals(Context.getPollTimeout, 450)
+
+            // All done, at once again
             write(GAME, EN, "pollTimeout=350")
             whileBusy {
                 reload()
