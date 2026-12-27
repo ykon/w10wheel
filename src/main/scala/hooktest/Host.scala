@@ -11,7 +11,7 @@ import com.sun.jna.{ Native, Pointer }
 import com.sun.jna.platform.win32.{ BaseTSD, Guid, Kernel32, Kernel32Util, User32, Win32Exception, WinNT, WinUser }
 import com.sun.jna.platform.win32.COM.Unknown
 import com.sun.jna.platform.win32.WinDef._
-import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT, WINDOWINFO }
+import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT, LowLevelKeyboardProc, WINDOWINFO }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 import com.sun.jna.ptr.{ IntByReference, PointerByReference }
@@ -67,6 +67,14 @@ object Host {
 
     private def callNextHook(hhk: HHOOK, nCode: Int, wParam: WPARAM, ptr: Pointer): LRESULT =
         u32.CallNextHookEx(hhk, nCode, wParam, new LPARAM(Pointer.nativeValue(ptr)))
+
+    // The keyboard hook installed (SetWindowsHookEx): null if it could not be
+    @volatile var installKeyboardHook: LowLevelKeyboardProc => HHOOK =
+        proc => Windows.setHook(proc)
+
+    // A keyboard hook removed (UnhookWindowsHookEx): whether it was
+    @volatile var removeKeyboardHook: HHOOK => Boolean =
+        hhk => Windows.unhook(hhk)
 
     // The cursor position (GetCursorPos): None if it cannot be read
     @volatile var getCursorPos: () => Option[POINT] = () => {

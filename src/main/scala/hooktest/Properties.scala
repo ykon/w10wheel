@@ -364,10 +364,11 @@ object Properties {
     private val userDefReg = s"^\\.$PROGRAM_NAME\\.(?!--)(.+)\\.$PROP_EXT$$".r
     
     // Files only. Not the file of Default whatever its case (Default cannot be a name of
-    // properties: Context.whyNotFileName).
+    // properties: Context.whyNotFileName). The name first: the folder is the user's profile, and
+    // only the files of W10Wheel in it are asked for.
     private def isPropFile(f: File): Boolean = {
         val name = f.getName
-        f.isFile && !name.equalsIgnoreCase(BAD_DEFAULT_NAME) && userDefReg.findFirstIn(name).isDefined
+        !name.equalsIgnoreCase(BAD_DEFAULT_NAME) && userDefReg.findFirstIn(name).isDefined && f.isFile
     }
     
     def getUserDefName(file: File) = {
@@ -377,16 +378,12 @@ object Properties {
         }
     }
     
-    // Empty if the folder cannot be listed
-    def getPropFiles: Array[File] = {
-        Option(new File(USER_DIR).listFiles()).getOrElse(Array.empty[File]).filter(isPropFile)
-    }
-     
-    // The names of the properties in the order of the list of the settings dialog: without case, as
-    // Windows compares the names of files (those that differ in case only, in a folder made
-    // case-sensitive: by their chars)
-    def getUserDefNames: Seq[String] =
-        sortNames(getPropFiles.toSeq.map(getUserDefName))
+    // The names of the properties (not Default) in the order of the list of the settings dialog:
+    // without case, as Windows compares the names of files (those that differ in case only, in a
+    // folder made case-sensitive: by their chars). None if the folder cannot be listed.
+    def getUserDefNames: Option[Seq[String]] =
+        Option(new File(USER_DIR).listFiles())
+            .map(files => sortNames(files.toSeq.filter(isPropFile).map(getUserDefName)))
 
     private[hooktest] def sortNames(names: Seq[String]): Seq[String] =
         names.sortBy(n => (Context.ProgramList.keyOf(n), n))
@@ -404,26 +401,41 @@ object Properties {
     def exists(name: String): Boolean =
         Files.exists(getPath(name))
 
+    // Default, whatever its case: no other properties can have this name (isPropFile,
+    // Context.whyNotFileName)
+    private def isDefaultName(name: String): Boolean =
+        name.equalsIgnoreCase(DEFAULT_DEF)
+
+    // The name in the list of the files that is name: as it is, else in another case. Compared as
+    // Windows does: equalsIgnoreCase takes some names of different files as the same (e.g. U+00B5,
+    // the micro sign, and U+039C, the Greek capital mu).
+    private def pickName(name: String): Option[String] = {
+        import Context.ProgramList.keyOf
+        val key = keyOf(name)
+        val names = getUserDefNames.getOrElse(Seq.empty)
+        names.find(_ == name).orElse(names.find(keyOf(_) == key))
+    }
+
+    // The name of properties as in the list of their files (None if it is not in it): for a name got
+    // from another program (--sendLoadProp), which may be less trusted than W10Wheel run as
+    // administrator. No path is made of it: one with ..\ in it would be that of a file elsewhere.
+    // Default always exists (as findName).
+    def findListed(name: String): Option[String] =
+        if (isDefaultName(name)) Some(DEFAULT_DEF)
+        else if (name.isBlank) None
+        else pickName(name)
+
     // The name of existing properties as in their file name (None if they do not exist, as the file
     // system tells): name may differ in case (e.g. typed as an argument), which Windows ignores, but
     // not the list of the settings dialog, which compares the names (the selected properties would
     // not be shown). The same name if it is listed (only a folder made case-sensitive can have both
-    // cases). Not the name of Default in any case: a file of that name is not listed (isPropFile).
-    // Default itself is for the caller to accept, it needs no file.
-    def findName(name: String): Option[String] = {
-        if (name.equalsIgnoreCase(DEFAULT_DEF) || !exists(name))
-            None
-        else {
-            // Compared as Windows does: equalsIgnoreCase takes some names of different files as the
-            // same (e.g. U+00B5, the micro sign, and U+039C, the Greek capital mu)
-            import Context.ProgramList.keyOf
-            val key = keyOf(name)
-            val names = try getPropFiles.map(getUserDefName) catch { case _: Exception => Array.empty[String] }
-            names.find(_ == name)
-                .orElse(names.find(keyOf(_) == key))
-                .orElse(Some(name))
-        }
-    }
+    // cases). Default always exists (its file is not written until a setting is changed), and is
+    // found in any case too: never a file of that name (.W10Wheel.default.properties), which is not
+    // listed (isPropFile).
+    def findName(name: String): Option[String] =
+        if (isDefaultName(name)) Some(DEFAULT_DEF)
+        else if (!exists(name)) None
+        else pickName(name).orElse(Some(name))
     
     // The lines of the file of new properties (Context.addProperties), made complete in memory
     // before the file is created: a copy of the file of src (its comments, its other keys, e.g. the

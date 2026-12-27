@@ -48,6 +48,9 @@ object Harness {
     // The cursor position cannot be read (GetCursorPos), until the next reset
     @volatile var cursorFails = false
     private val sent = new ConcurrentLinkedQueue[INPUT]()
+    // The keyboard hook cannot be installed, until the next reset; whether it is installed
+    @volatile var keyboardHookFails = false
+    @volatile var keyboardHooked = false
 
     // The inputs SendInput fails to send (setFailSendInput)
     @volatile private var failSendInput: INPUT => Boolean = _ => false
@@ -343,6 +346,21 @@ object Harness {
         Host.wheelScrollChars = () => wheelScrollChars
         // No box waiting for a click (e.g. a load of a file a test locks): the message is logged
         Dialog.showErrorMessage = (_, _) => ()
+        // Nor a question, canceled (its last button)
+        Dialog.showPane = (_, pane, _) => pane.setValue(pane.getOptions.last)
+        Host.installKeyboardHook = _ => {
+            if (keyboardHookFails) null
+            else {
+                keyboardHooked = true
+                val hhk = new WinUser.HHOOK
+                hhk.setPointer(Pointer.createConstant(1L))
+                hhk
+            }
+        }
+        Host.removeKeyboardHook = _ => {
+            keyboardHooked = false
+            true
+        }
     }
 
     // The folder of the properties files: one of this run of the tests (in the temp folder), not
@@ -541,6 +559,7 @@ object Harness {
         cursor = (500, 400)
         rawInputFails = false
         cursorFails = false
+        keyboardHookFails = false
         Context.ForTests.setExcludedPrograms(Nil)
         Context.ForTests.setHScrollPrograms(Nil)
         posted.clear()
