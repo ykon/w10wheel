@@ -5,6 +5,9 @@ package hooktest
  * Licensed under the MIT License.
  */
 
+import java.util.concurrent.atomic.AtomicInteger
+import javax.swing.SwingUtilities
+
 import com.sun.jna.{ Memory, Pointer }
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.platform.win32.{ BaseTSD, Kernel32, User32, WinBase, WinNT, WinUser }
@@ -191,17 +194,35 @@ object W10Message {
         sendMessage(W10_MESSAGE_RELOAD_PROP, false)
     }
 
-    // Through the queue of the Swing thread, where the switches run (takeLoadProp): the two run in the
-    // order received. Run here at once, a reload would overtake a switch taken before it, and drop the
-    // changes that the switch was to store. The file is read and applied on the hook thread, which the
-    // Swing thread waits for: a switch taken after it does not start before its end.
+    // The switches taken (LOAD_PROP) and not done yet: they run on the Swing thread
+    private val switchesWaiting = new AtomicInteger(0)
+
+    private def reload(): Unit =
+        if (!Context.isExitRequested) Context.reloadProperties
+
+    // At once, on this thread (the hook thread), unless a switch taken before it is not done yet: a
+    // reload would overtake it, and drop the changes that the switch was to store. It goes then through
+    // the queue of the Swing thread, after the switch, still read and applied on the hook thread (the
+    // Swing thread waits for it). Not always: the Swing thread may be busy (e.g. more than a second at
+    // startup, as it makes its first window), and the settings would be the old ones until then.
     private def recvReloadProp(): Unit = {
         logger.debug("recv W10_MESSAGE_RELOAD_PROP")
-        javax.swing.SwingUtilities.invokeLater(() => {
-            if (!Context.isExitRequested) {
-                try HookThread.call(Context.reloadProperties)
+        if (switchesWaiting.get == 0)
+            reload()
+        else
+            SwingUtilities.invokeLater(() => {
+                try HookThread.call(reload())
                 catch { case e: Exception => logger.warn(s"command: $e") }
-            }
+            })
+    }
+
+    // On the hook thread too: the switch runs later, on the Swing thread, as by the settings dialog
+    private def recvLoadProp(name: String): Unit = {
+        logger.debug(s"recv W10_MESSAGE_LOAD_PROP: $name")
+        switchesWaiting.incrementAndGet()
+        SwingUtilities.invokeLater(() => {
+            try Context.switchPropertiesTo(name)
+            finally switchesWaiting.decrementAndGet()
         })
     }
 
@@ -262,10 +283,7 @@ object W10Message {
             decodeLoadProp(lParam)
                 .filter(_ => !Context.isSwitchBlocked)
                 .flatMap(Properties.findListed)
-                .map(name => () => {
-                    logger.debug(s"recv W10_MESSAGE_LOAD_PROP: $name")
-                    javax.swing.SwingUtilities.invokeLater(() => Context.switchPropertiesTo(name))
-                })
+                .map(name => () => recvLoadProp(name))
     }
 
     enum Command {
@@ -298,7 +316,7 @@ object W10Message {
     }
 
     // Run after the message has been answered, on the hook thread (HookThread.post), in the order
-    // received (a reload and a switch go on to the Swing thread: recvReloadProp, takeLoadProp): the
+    // received (a switch goes on to the Swing thread, and a reload after it: recvReloadProp): the
     // sender waits for the answer. A load reads the file and installs the keyboard hook again (an
     // error shown if it fails). After the message loop has ended (W10Wheel is exiting), the command is
     // dropped. An exception is logged, not thrown out of the task.

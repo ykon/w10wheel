@@ -739,6 +739,42 @@ class SwitchSuite extends munit.FunSuite {
         }
     }
 
+    test("a reload does not wait for the Swing thread, but after a switch taken") {
+        withFiles(DEFAULT -> Seq(EN, "pollTimeout=200"), GAME -> Seq(EN, "pollTimeout=400")) {
+            def reload(): Unit = W10Message.run(W10Message.Command.ReloadProp)
+            // During f, the Swing thread is busy (e.g. at startup)
+            def whileBusy(f: => Unit): Unit = {
+                val end = new java.util.concurrent.CountDownLatch(1)
+                SwingUtilities.invokeLater(() => end.await())
+                try f finally end.countDown()
+            }
+
+            write(DEFAULT, EN, "pollTimeout=250")
+            whileBusy {
+                reload()
+                assertEquals(Context.getPollTimeout, 250)
+            }
+            flush()
+
+            write(DEFAULT, EN, "pollTimeout=300")
+            whileBusy {
+                taken(GAME).get()
+                reload()
+                assertEquals(Context.getPollTimeout, 250)
+            }
+            flush()
+            assertEquals(selected, GAME)
+            assertEquals(Context.getPollTimeout, 400)
+
+            // The switch done, at once again
+            write(GAME, EN, "pollTimeout=350")
+            whileBusy {
+                reload()
+                assertEquals(Context.getPollTimeout, 350)
+            }
+        }
+    }
+
     test("a command is refused, or does nothing once taken, while the properties cannot be switched") {
         withFiles(DEFAULT -> Seq(EN), GAME -> KEYBOARD_ON) {
             val run = taken(GAME).get
