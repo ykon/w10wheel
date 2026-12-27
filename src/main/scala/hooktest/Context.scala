@@ -115,6 +115,7 @@ object Context {
 
     def isPaused = Pause.mode
     def setPaused(b: Boolean) = Pause.mode = b
+    def togglePaused(): Unit = Pause.toggleMode
 
     // A list of programs (e.g. those in whose windows the triggers do nothing), each in a file of
     // its own (see ProgramListFile): their entries (Apps: the full paths of their .exe, and the apps

@@ -187,7 +187,7 @@ object Tray {
             // keyboard: Enter on the icon, without a button)
             override def mouseClicked(e: AwtMouseEvent): Unit = {
                 if (e.getButton == AwtMouseEvent.BUTTON1 && e.getClickCount == 2)
-                    HookThread.post(() => Context.setPaused(!Context.isPaused))
+                    HookThread.post(() => Context.togglePaused())
             }
         })
 

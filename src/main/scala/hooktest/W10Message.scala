@@ -44,6 +44,8 @@ import win32ex.User32Ex
 //   The others are read as they are: no bit of the top 4 set.
 //     RELOAD_PROP 0x0FC8C5BE
 //     INIT_STATE  0x0FC8C5BF
+//     PAUSE_TOGGLE 0x0FC8C5C1 (off if W10Wheel is paused when it runs the command, else on). A version
+//                 without it refuses it. Not a bit of PAUSE: that version would read it as on.
 //   lParam: 0 (reserved: a message with another lParam, or another wParam, is refused).
 // - LOAD_PROP (switch to the properties of a name) is sent as WM_COPYDATA instead, to the same
 //   windows: its text does not fit in the message above (refused with this number).
@@ -77,6 +79,7 @@ object W10Message {
     val W10_MESSAGE_RELOAD_PROP = W10_MESSAGE_BASE + 3
     val W10_MESSAGE_INIT_STATE = W10_MESSAGE_BASE + 4
     val W10_MESSAGE_LOAD_PROP = W10_MESSAGE_BASE + 5
+    val W10_MESSAGE_PAUSE_TOGGLE = W10_MESSAGE_BASE + 6
     private val MAX_NAME_BYTES = 510
 
     private val CLASS_NAME = "W10Wheel.Command"
@@ -189,6 +192,16 @@ object W10Message {
         Context.setPaused(b)
     }
 
+    def sendPauseToggle(): Boolean = {
+        logger.debug("send W10_MESSAGE_PAUSE_TOGGLE")
+        sendMessage(W10_MESSAGE_PAUSE_TOGGLE, false)
+    }
+
+    private def recvPauseToggle(): Unit = {
+        logger.debug("recv W10_MESSAGE_PAUSE_TOGGLE")
+        Context.togglePaused()
+    }
+
     def sendReloadProp: Boolean = {
         logger.debug("send W10_MESSAGE_RELOAD_PROP")
         sendMessage(W10_MESSAGE_RELOAD_PROP, false)
@@ -293,6 +306,7 @@ object W10Message {
     enum Command {
         case Exit
         case Pause(on: Boolean)
+        case PauseToggle
         case ReloadProp
         case InitState
     }
@@ -306,6 +320,7 @@ object W10Message {
             val msg = wParam.toInt
             if (msg == W10_MESSAGE_EXIT) Some(Command.Exit)
             else if (getFlag(msg) == W10_MESSAGE_PAUSE) Some(Command.Pause(getBoolBit(msg)))
+            else if (msg == W10_MESSAGE_PAUSE_TOGGLE) Some(Command.PauseToggle)
             else if (msg == W10_MESSAGE_RELOAD_PROP) Some(Command.ReloadProp)
             else if (msg == W10_MESSAGE_INIT_STATE) Some(Command.InitState)
             else None
@@ -315,6 +330,7 @@ object W10Message {
     private[hooktest] def run(command: Command): Unit = command match {
         case Command.Exit => recvExit()
         case Command.Pause(b) => recvPause(b)
+        case Command.PauseToggle => recvPauseToggle()
         case Command.ReloadProp => recvReloadProp()
         case Command.InitState => recvInitState
     }
