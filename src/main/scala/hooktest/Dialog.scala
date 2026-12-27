@@ -22,7 +22,7 @@ object Dialog {
     private val logger = Logger.getLogger()
     private lazy val convLang: String => String = Context.convLang
 
-    // The owner of the boxes shown without one: the settings dialog while it is shown (they are
+    // The owner of the boxes that are not of a window (showOverDefault): the settings dialog while it is shown (they are
     // modal to it and centered on it), else none (on top of the other windows: W10Wheel has no
     // window in the foreground)
     @volatile private var defaultOwner: () => Option[Window] = () => None
@@ -42,11 +42,18 @@ object Dialog {
         }
     }
 
-    // On the Swing thread
-    private def show(owner: Option[Window], pane: JOptionPane, title: String): Unit = {
-        val o = owner.orElse(defaultOwner())
-        val dialog = pane.createDialog(o.orNull, title)
-        if (o.isEmpty) {
+    // On the Swing thread. owner: null for none (in the middle of the screen, over the other windows).
+    // The tests replace what shows the box (showPane), and answer it.
+    private def show(owner: Window, pane: JOptionPane, title: String): Unit =
+        showPane(Option(owner), pane, title)
+
+    // The box of what is not of a window (e.g. errorMessage): modal to the dialog shown, if one is
+    private def showOverDefault(pane: JOptionPane, title: String): Unit =
+        showPane(defaultOwner(), pane, title)
+
+    @volatile private[hooktest] var showPane: (Option[Window], JOptionPane, String) => Unit = (owner, pane, title) => {
+        val dialog = pane.createDialog(owner.orNull, title)
+        if (owner.isEmpty) {
             dialog.setAlwaysOnTop(true)
             dialog.setIconImages(Tray.appIcons)
         }
@@ -76,7 +83,7 @@ object Dialog {
     // The box of errorMessage (the message, its title translated): the tests replace it, so that
     // no box waits for a click (e.g. a load of a file they lock)
     @volatile private[hooktest] var showErrorMessage: (String, String) => Unit = (msg, title) =>
-        onUI(() => show(None, messagePane(msg, JOptionPane.ERROR_MESSAGE), title))
+        onUI(() => showOverDefault(messagePane(msg, JOptionPane.ERROR_MESSAGE), title))
 
     def errorMessage(msg: String, title: String = "Error"): Unit = {
         logger.debug(s"errorMessage: $msg")
@@ -86,19 +93,20 @@ object Dialog {
     def errorMessageE(e: Exception): Unit =
         errorMessage(Option(e.getMessage).getOrElse(e.toString), e.getClass.getName)
 
-    // An error of an action of the settings dialog (owner): what failed (heading) and why
+    // An error of an action of the settings dialog (owner, null if it is not shown): what failed
+    // (heading) and why
     def showError(owner: Window, heading: String, e: Throwable): Unit = {
         val msg = Option(e.getMessage).getOrElse(e.toString)
-        show(Some(owner), messagePane(s"$heading\n\n$msg", JOptionPane.ERROR_MESSAGE), Context.PROGRAM_NAME)
+        show(owner, messagePane(s"$heading\n\n$msg", JOptionPane.ERROR_MESSAGE), Context.PROGRAM_NAME)
     }
 
     // A warning of an action of the settings dialog (owner): what happened (heading) and what it
     // happened to (text). On the Swing thread.
     def showWarning(owner: Window, heading: String, text: String): Unit =
-        show(Some(owner), messagePane(s"$heading\n\n$text", JOptionPane.WARNING_MESSAGE), Context.PROGRAM_NAME)
+        show(owner, messagePane(s"$heading\n\n$text", JOptionPane.WARNING_MESSAGE), Context.PROGRAM_NAME)
 
-    // The confirmation of an action that cannot be undone, modal to owner (the settings dialog): its
-    // button says what it does, and Cancel is the default (Enter does not do it by mistake). On the
+    // The confirmation of an action that cannot be undone, modal to owner (the settings dialog, null
+    // if it is not shown): its button says what it does, and Cancel is the default (Enter does not do it by mistake). On the
     // Swing thread. icon: instead of the warning (e.g. the shield of UAC for an action that runs
     // W10Wheel as administrator).
     def confirm(owner: Window, heading: String, text: String, actionText: String, icon: Option[Icon] = None): Boolean = {
@@ -106,7 +114,7 @@ object Dialog {
         val options = Array[AnyRef](actionText, cancel)
         val pane = new JOptionPane(wrapped(s"$heading\n\n$text"), JOptionPane.WARNING_MESSAGE,
                                    JOptionPane.DEFAULT_OPTION, icon.orNull, options, cancel)
-        show(Some(owner), pane, Context.PROGRAM_NAME)
+        show(owner, pane, Context.PROGRAM_NAME)
         pane.getValue == actionText
     }
 
@@ -120,7 +128,7 @@ object Dialog {
         val msg = text.map(t => s"$heading\n\n$t").getOrElse(heading)
         val pane = new JOptionPane(msg, JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
                                    options, options(default))
-        show(Some(owner), pane, Context.PROGRAM_NAME)
+        show(owner, pane, Context.PROGRAM_NAME)
         val v = pane.getValue
         val i = options.indexWhere(_ eq v)
         if (i >= 0) Some(i) else None
@@ -216,7 +224,7 @@ object Dialog {
             val pane = new JOptionPane(panel, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
                                        Array[AnyRef](restart, continueWithout), restart)
             Seq(restart, continueWithout).foreach(b => b.addActionListener(_ => pane.setValue(b)))
-            show(None, pane, Context.PROGRAM_NAME)
+            showOverDefault(pane, Context.PROGRAM_NAME)
 
             val v = pane.getValue
             // Only with Continue: the choice to run without the rights. Not if closed or restarted.

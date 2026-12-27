@@ -785,8 +785,10 @@ object Context {
     // else removed. Also removed while paused: nothing of the keyboard is seen then (the up of a
     // key held when the pause starts passes alone; the trigger key held when it ends passes until
     // its up, KEventHandler.hookInstalled, the other keys pass anyway). Installed again when the
-    // pause ends (reinstallKeyboardHook). The mouse hook is removed too (see Pause.mode).
-    private def setKeyboardHookOf(on: Boolean): Unit = {
+    // pause ends (reinstallKeyboardHook). The mouse hook is removed too (see Pause.mode). The error
+    // if it could not be installed, not shown here: a load shows it once all its settings are applied
+    // (selectProperties).
+    private def tryKeyboardHookOf(on: Boolean): Option[String] = {
         import Hook.KeyboardHookResult._
         val b = needsKeyboardHook(on)
         Hook.setOrUnsetKeyboardHook(b) match {
@@ -802,24 +804,39 @@ object Context {
                     stored.setBoolean(DataID.keyboardHook, false)
                     storedSettings = stored
                 }
-                refreshSettingsLater()
 
                 KEventHandler.changeTrigger(targetVKCode, false)
-                Dialog.errorMessage(s"${convLang("Failed keyboard hook install")}: $err", "Error")
+                Some(keyboardHookMessage(err))
             // Replaced on every load (e.g. Reload after Windows removed it): keys may have been
             // missed only if Windows had removed the old one
-            case Replaced(true) => KEventHandler.hookLost()
+            case Replaced(true) =>
+                KEventHandler.hookLost()
+                None
             // Installed where there was none (at startup, at the end of a pause, turned on): the
             // records of the keys were reset when it was removed or could not be installed; a
             // trigger key held now passes
-            case Installed => KEventHandler.hookInstalled()
+            case Installed =>
+                KEventHandler.hookInstalled()
+                None
             // Replaced seamlessly, the old one still installed: nothing was missed, nothing is
             // changed (a keyboard scroll goes on, unless a load ends it: applyProperties). Not
             // replaced (it could not be): the old one stays.
-            case _ if b => ()
-            case _ => KEventHandler.changeTrigger(targetVKCode, false)
+            case _ if b => None
+            case _ =>
+                KEventHandler.changeTrigger(targetVKCode, false)
+                None
         }
     }
+
+    private def keyboardHookMessage(err: String): String =
+        s"${convLang("Failed keyboard hook install")}: $err"
+
+    // Not at a load: the failure shown at once
+    private def setKeyboardHookOf(on: Boolean): Unit =
+        tryKeyboardHookOf(on).foreach(msg => {
+            refreshSettingsLater()
+            Dialog.errorMessage(msg)
+        })
 
     // Installs the hooks again, to be first in the chain again (the newest hook is called first):
     // after a resume or an unlock (SessionEvents), when mouse software can install its hook again
@@ -970,11 +987,75 @@ object Context {
     private def refreshSettingsDialog(): Unit =
         Option(settingsDialog).foreach(_.refreshAllLater())
 
+    // The same, then after is run on the Swing thread (also if the dialog is not made yet)
+    private def refreshSettingsDialogThen(after: () => Unit): Unit =
+        Option(settingsDialog) match {
+            case Some(d) => d.refreshAllLater(after)
+            case None => javax.swing.SwingUtilities.invokeLater(() => after())
+        }
+
     private def refreshSettingsLater(): Unit =
         Option(settingsDialog).foreach(_.refreshLater())
 
     private def retextSettingsDialog(): Unit =
         Option(settingsDialog).foreach(_.retextLater())
+
+    // The questions and the errors of a switch of the properties being shown, and the errors of a load
+    // (the keyboard hook, the file not read at startup) shown or to be: the properties are not
+    // switched from outside the settings dialog meanwhile (isSwitchBlocked). Counted: they may
+    // overlap (e.g. the errors of two loads). Not the switch itself: the Swing thread does nothing
+    // else during it, and a command received meanwhile (on the hook thread) is run after it.
+    private val switchHolds = new AtomicInteger(0)
+
+    // Held from now until what is returned is called (once: again does nothing). Any thread.
+    private def holdSwitch(): () => Unit = {
+        switchHolds.incrementAndGet()
+        val held = new java.util.concurrent.atomic.AtomicBoolean(true)
+        () => if (held.getAndSet(false)) switchHolds.decrementAndGet()
+    }
+
+    private def holdingSwitch[T](f: => T): T = {
+        val release = holdSwitch()
+        try f finally release()
+    }
+
+    // The error of a load (msg) shown by show, which runs it on the Swing thread later (e.g. once the
+    // settings dialog is refreshed): the switches held from now until it is closed. Not shown once
+    // Exit is asked (e.g. by the Restart Manager): the exit would wait for its answer.
+    private def showLoadError(msg: String)(show: (() => Unit) => Unit): Unit = {
+        val release = holdSwitch()
+        try {
+            show(() => {
+                try {
+                    if (!isExitRequested) Dialog.errorMessage(msg)
+                }
+                finally {
+                    release()
+                }
+            })
+        }
+        catch {
+            case e: Throwable =>
+                release()
+                throw e
+        }
+    }
+
+    // The error of the load at startup (loadProperties): shown from the message loop, once the hooks
+    // are installed (W10Wheel.init)
+    def showStartupLoadError(msg: String): Unit =
+        showLoadError(msg)(run => HookThread.post(() => javax.swing.SwingUtilities.invokeLater(() => run())))
+
+    // A question or an error of a switch, or the error of a load, is shown (switchHolds)
+    def isSwitchHeld: Boolean = switchHolds.get > 0
+
+    // Whether the properties cannot be switched from outside the settings dialog now (the tray menu,
+    // --sendLoadProp): something is being done with the selected ones, which would go on with the
+    // others (e.g. the question of Reset to defaults, the drag of a slider). Also while UAC is
+    // answered: the new instance is started with their name. Any thread: does not wait for the Swing
+    // thread.
+    def isSwitchBlocked: Boolean =
+        isSwitchHeld || restarting || Option(settingsDialog).exists(_.isBusy)
 
     // The remap settings dialog: as the settings dialog, made when it is opened first, then kept
     @volatile private var remapDialog: RemapDialog = null
@@ -1019,8 +1100,14 @@ object Context {
     private def notReadMessage(name: String, e: Throwable): String =
         s"${convLang("The properties file could not be read")}: $name\n\n${messageOf(e)}"
 
-    // The name of properties as shown: only Default is translated
-    private def shownPropertiesName(name: String) =
+    // The names of the properties to choose from (the settings dialog, the tray menu), Default first.
+    // Only it and the selected ones if the folder cannot be read. Not the selected ones if their file
+    // has been deleted outside W10Wheel.
+    def propertiesNames: Seq[String] =
+        DEFAULT_DEF +: Properties.getUserDefNames.getOrElse(Seq(selectedProperties).filter(_ != DEFAULT_DEF))
+
+    // The name of properties as shown: only Default is translated (the other names are the user's)
+    def shownPropertiesName(name: String) =
         if (name == DEFAULT_DEF) convLang(name) else name
 
     private def openPropertiesDir(): Unit = {
@@ -1151,6 +1238,7 @@ object Context {
         keys.foreach(k => prop.setProperty(k, defaultProp.getProperty(k)))
 
         try {
+            // No error of the keyboard hook: it is off by default, only removed
             applyProperties()
         }
         catch {
@@ -1219,9 +1307,9 @@ object Context {
         }
     }
 
-    // Set while UAC is answered (on the Swing thread): the button is grayed (pressed again, it would
+    // Set while UAC is answered (on the Swing thread; read by isSwitchBlocked on any): the button is grayed (pressed again, it would
     // start a second instance as administrator, which would wait for the lock and then fail)
-    private var restarting = false
+    @volatile private var restarting = false
 
     // The dialogs that show the restart (grayed while restarting)
     private def refreshRestart(): Unit = {
@@ -1493,19 +1581,22 @@ object Context {
         readAutoStartStatus(turned = true)
     }
 
-    // From the settings dialog (owner). The settings of the selected properties are stored first: if
-    // some could not be (e.g. a read-only file, or properties not loaded), switching loses them,
-    // which is asked. The properties switched to are loaded only if they can be read: else nothing
-    // changes, and why is shown.
+    // Modal to owner (the settings dialog, null if it is not shown), on the Swing thread. The settings
+    // of the selected properties are stored first, with a number being typed in the dialog and the
+    // changes waiting in it (after the switch they would go to the other properties): if some could
+    // not be (e.g. a read-only file, or properties not loaded), switching loses them, which is asked.
+    // The properties switched to are loaded only if they can be read: else nothing changes, and why
+    // is shown. Not switched if Exit is asked during the question.
     private def switchProperties(owner: java.awt.Window, name: String): Unit = {
+        commitSettingsDialog()
         val unstored = storeAndCheckUnstored()
 
-        val go = !unstored || {
+        val go = !unstored || holdingSwitch {
             Dialog.confirm(owner, convLang("The changes could not be saved"),
                            whyUnstored + convLang("Switching loses the changes that could not be saved."), convLang("Switch"))
         }
 
-        if (!go)
+        if (!go || isExitRequested)
             // The current properties selected again in the list
             refreshSettingsDialog()
         else {
@@ -1515,10 +1606,17 @@ object Context {
             }
             err.foreach(e => {
                 refreshSettingsDialog()
-                Dialog.showError(owner, convLang("The properties file could not be read"), e)
+                holdingSwitch(Dialog.showError(owner, convLang("The properties file could not be read"), e))
             })
         }
     }
+
+    // The properties switched from outside the settings dialog, to a name of the list
+    // (Properties.findListed), on the Swing thread. Not the selected ones: their file is not read
+    // again (Reload does).
+    def switchPropertiesTo(name: String): Unit =
+        if (!isExitRequested && !isSwitchBlocked && name != selectedProperties)
+            switchProperties(shownFrames.find(f => Option(settingsDialog).exists(_.frame eq f)).orNull, name)
 
     // Not None: it is Mouse unchecked in the settings dialog
     private val triggerItems = Seq(
@@ -1634,16 +1732,17 @@ object Context {
         // The ranges of loadProperties
         def addNumberIf(page: SettingsPage, id: String, low: Int, up: Int, shownIf: () => Boolean,
                         enabled: () => Boolean, tip: String, unit: Option[String] = None): Unit =
-            page.addNumber(numberLabel(id), low, up, () => getNumberOfName(id), n => onHook(setNumberOfName(id, n)),
+            // Not a number typed before a load the dialog does not show yet: it would be stored over
+            // the file just read (seen on the hook thread, which loads: not in the middle of one)
+            page.addNumber(numberLabel(id), low, up, () => getNumberOfName(id),
+                           n => onHook(if (!dialog.isLoadWaiting) setNumberOfName(id, n)),
                            enabled = Some(enabled), shownIf = Some(shownIf), unit = unit, tip = Some(tip), key = Some(id))
         def addTime(page: SettingsPage, id: String, low: Int, up: Int, shownIf: () => Boolean, tip: String): Unit =
             addNumberIf(page, id, low, up, shownIf, always, tip, Some("ms"))
 
         dialog.addPropertiesLabel("Properties")
         dialog.addPropertiesComboBox(
-            // Only Default is translated: the other names are the user's
-            () => (DEFAULT_DEF -> convLang(DEFAULT_DEF)) +:
-                  Properties.getUserDefNames.map(n => n -> n),
+            () => propertiesNames.map(n => n -> shownPropertiesName(n)),
             name => name == selectedProperties,
             name => switchProperties(owner, name))
         dialog.addPropertiesButton("Add", () => addProperties(owner))
@@ -1988,9 +2087,12 @@ object Context {
         chooser.setMultiSelectionEnabled(true)
         chooser.setAcceptAllFileFilterUsed(false)
         chooser.setFileFilter(new SystemFileChooser.FileNameExtensionFilter(convLang("Programs (*.exe)"), "exe"))
-        val chosen =
+        // No switch meanwhile (isSwitchBlocked): Windows disables the settings dialog only while its
+        // dialog is open, which it opens and closes on another thread, a little after and before
+        val chosen = holdingSwitch {
             if (chooser.showOpenDialog(owner) == SystemFileChooser.APPROVE_OPTION) chooser.getSelectedFiles.toSeq
             else Seq.empty
+        }
 
         val programs = chosen.map(f => f -> programOf(f))
         val others = programs.collect { case (f, None) => f.getAbsolutePath }
@@ -2010,11 +2112,12 @@ object Context {
     // The message boxes shown without an owner are modal to a dialog while it is shown: the one
     // focused, else the settings dialog, else the remap settings dialog
     private def setDialogOwner(): Unit =
-        Dialog.setDefaultOwner(() => {
-            val shown = Seq(Option(settingsDialog).map(_.frame), Option(remapDialog).map(_.frame))
-                .flatten.filter(_.isVisible)
-            shown.find(_.isFocused).orElse(shown.headOption)
-        })
+        Dialog.setDefaultOwner(() => shownFrames.find(_.isFocused).orElse(shownFrames.headOption))
+
+    // Not one minimized: Windows hides the windows it owns
+    private def shownFrames: Seq[javax.swing.JFrame] =
+        Seq(Option(settingsDialog).map(_.frame), Option(remapDialog).map(_.frame)).flatten
+            .filter(f => f.isVisible && (f.getExtendedState & java.awt.Frame.ICONIFIED) == 0)
 
     // From the tray menu, on the Swing thread
     // page: shown first (e.g. About), chosen before the dialog is shown (not after another one)
@@ -2559,11 +2662,15 @@ object Context {
     }
 
     // Loads the selected properties at startup. If their file cannot be read, their lists of programs
-    // are still read and applied, each on its own, and the error to show is returned: later, not
-    // here, the hooks are not installed yet (W10Wheel.init).
+    // are still read and applied, each on its own, and the error to show is returned (that of the
+    // keyboard hook if they could be read): later, not here, the hooks are not installed yet
+    // (showStartupLoadError).
     def loadProperties: Option[String] = {
         val name = selectedProperties
-        loadPropertiesOf(name, startup = true).left.toOption.map(e => notReadMessage(name, e))
+        loadPropertiesOf(name, startup = true) match {
+            case Left(e) => Some(notReadMessage(name, e))
+            case Right(hookError) => hookError
+        }
     }
 
     // Loads the properties name and selects them. If their file cannot be read, nothing changes
@@ -2577,7 +2684,9 @@ object Context {
     // of the stores (see storeLock). Read before, it could be read before a store in progress on the
     // Swing thread had written it, and its older settings applied after (the store's would run
     // until the next load, and be written over by the next store).
-    private def loadPropertiesOf(name: String, startup: Boolean): Either[Throwable, Unit] = storeLock.synchronized {
+    //
+    // At startup, the error of the keyboard hook is returned (Right), else it is shown (None).
+    private def loadPropertiesOf(name: String, startup: Boolean): Either[Throwable, Option[String]] = storeLock.synchronized {
         saveDefaultsOnce()
         readProperties(name) match {
             case Left(e) =>
@@ -2590,18 +2699,32 @@ object Context {
                 }
                 refreshSettingsLater()
                 Left(e)
+            case Right(p) if startup =>
+                Right(applySelected(name, p, readLists(name)))
             case Right(p) =>
                 selectProperties(name, p, readLists(name))
-                Right(())
+                Right(None)
         }
     }
 
+    // Selects the properties name, read in p, and applies them (applySelected), then shows them in the
+    // settings dialog. The error of the keyboard hook is shown at the end, once the dialog is
+    // refreshed: shown before, a number being typed in it would be set (its box loses the focus) and
+    // stored in the properties loaded.
+    private def selectProperties(name: String, p: Properties.SProperties,
+                                 lists: Seq[Either[Throwable, Array[String]]]): Unit =
+        applySelected(name, p, lists) match {
+            case Some(msg) => showLoadError(msg)(refreshSettingsDialogThen)
+            case None => refreshSettingsDialog()
+        }
+
     // Selects the properties name, read in p (readProperties), and applies them, with their lists of
-    // programs read (readLists, in the order of programListFiles, see applyList)
+    // programs read (readLists, in the order of programListFiles, see applyList). The error of the
+    // keyboard hook if it could not be installed, not shown here.
     // Under the lock of the stores: a store on the Swing thread (the settings dialog) does not write
     // the settings of other properties, or a half selected state
-    private def selectProperties(name: String, p: Properties.SProperties,
-                                 lists: Seq[Either[Throwable, Array[String]]]): Unit = storeLock.synchronized {
+    private def applySelected(name: String, p: Properties.SProperties,
+                              lists: Seq[Either[Throwable, Array[String]]]): Option[String] = storeLock.synchronized {
         // (the default values have been kept before p was read: see saveDefaultsOnce)
         selectedProperties = name
 
@@ -2612,12 +2735,15 @@ object Context {
         propertiesFile.loadError = None
         propertiesFile.storeError = None
 
-        try {
-            applyProperties()
-        }
-        catch {
-            case e: Exception => logger.warn(s"load: ${e.toString}")
-        }
+        val hookError =
+            try {
+                applyProperties()
+            }
+            catch {
+                case e: Exception =>
+                    logger.warn(s"load: ${e.toString}")
+                    None
+            }
         storedSettings = currentSettings
         applyLists(name, lists)
         // A double trigger's wait in progress for a down over a program excluded now ends (its down
@@ -2625,12 +2751,13 @@ object Context {
         // start scroll mode over it
         EventWaiter.endIfExcluded()
 
-        refreshSettingsDialog()
         // The tip of the tray icon has the name of the properties
         Tray.update()
+        hookError
     }
 
-    private def applyProperties(): Unit = {
+    // The error of the keyboard hook if it could not be installed (tryKeyboardHookOf)
+    private def applyProperties(): Option[String] = {
         setTriggerOfProperty
         setAccelOfProperty
         setCustomAccelOfProperty
@@ -2642,7 +2769,7 @@ object Context {
 
         BooleanNames.filter(_ != DataID.reverseHorizontalScroll).foreach(n => setBooleanOfProperty(n))
         setReverseHorizontalOfProperty()
-        setKeyboardHookOf(keyboardHook)
+        val hookError = tryKeyboardHookOf(keyboardHook)
 
         val setNum = (n: String, l: Int, u: Int) => setNumberOfProperty(n, l, u)
         setNum(DataID.pollTimeout, 50, 500)
@@ -2665,13 +2792,13 @@ object Context {
 
         // The scroll settings are read when scroll mode starts (Windows.initScroll): a scroll in
         // progress (Reload, switching properties) ends once they are set, so that the new ones
-        // apply from the next (also one started meanwhile, e.g. during the error dialog of the
-        // keyboard hook). Not if the file could not be read: the settings have not changed. The
+        // apply from the next. Not if the file could not be read: the settings have not changed. The
         // mouse triggers' has ended already if the trigger changed (changeTrigger), and the
         // keyboard trigger's if its key changed or its hook was turned off or lost
-        // (setKeyboardHookOf). Their trigger's up (and the trigger key's repeats) are still
+        // (tryKeyboardHookOf). Their trigger's up (and the trigger key's repeats) are still
         // suppressed.
         exitScrollMode
+        hookError
     }
 
     private val NumberNames: Array[String] = {
@@ -2800,7 +2927,8 @@ object Context {
         // is now: what was edited in it meanwhile (other settings too), its other keys, its comments
         // and the order of its lines are kept (the custom table: its lines too, until it is set). A
         // setting changed in both is written. The file of Default not found is written with all the
-        // settings (the first store). Other properties not found have been renamed or deleted outside W10Wheel
+        // settings once one has changed (the first store), not before (e.g. switched to other
+        // properties by a command, nothing changed). Other properties not found have been renamed or deleted outside W10Wheel
         // since they were loaded: not written again (they would come back under the old name); if
         // settings have changed, they are not stored, which is told. Not stored if the properties
         // could not be loaded (the settings would be those of other properties, or defaults). The
@@ -2827,19 +2955,16 @@ object Context {
                 val current = currentSettings
                 val changed = changedSettings(current)
 
-                if (!exists && name != DEFAULT_DEF) {
-                    if (changed.nonEmpty)
-                        throw notFound()
-                    logger.debug("Properties file not found, not changed")
-                }
-                else if (!exists) {
+                if (changed.isEmpty)
+                    logger.debug("Not changed properties")
+                else if (exists)
+                    current.update(path, changed)
+                else if (name == DEFAULT_DEF) {
                     logger.debug("First write properties")
                     current.store(path)
                 }
-                else if (changed.isEmpty)
-                    logger.debug("Not changed properties")
                 else
-                    current.update(path, changed)
+                    throw notFound()
 
                 storedSettings = current
                 propertiesFile.storeError = None
@@ -2998,5 +3123,14 @@ object Context {
             Context.setCustomTable(thresholds, multipliers)
         // A settings dialog of its own (not that of the menu, kept once made), on the Swing thread
         def newSettingsDialog(): SettingsDialog = createSettingsDialog()
+        // d as that of the menu during f (refreshed by a load, its changes stored by a switch)
+        def withSettingsDialog[T](d: SettingsDialog)(f: => T): T = {
+            val before = settingsDialog
+            settingsDialog = d
+            try f finally settingsDialog = before
+        }
+        // While UAC is answered (restartAsAdmin)
+        def setRestarting(b: Boolean): Unit = restarting = b
+        def setUILanguage(lang: String): Unit = Context.setUILanguage(lang)
     }
 }

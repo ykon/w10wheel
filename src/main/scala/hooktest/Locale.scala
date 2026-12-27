@@ -94,6 +94,7 @@ private object LocaleData {
         "Properties does not exist" -> "設定ファイルが存在しません",
         "Unknown Command" -> "不明なコマンド",
         "Command Error" -> "コマンドのエラー",
+        "Specify the name of the properties" -> "設定ファイル名を指定してください",
 
         "Error" -> "エラー",
         "Stopped" -> "停止中",

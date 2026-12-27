@@ -271,7 +271,7 @@ object Hook {
 
     def unhookKeyboard: Unit = {
         if (keyboardHhk != null) {
-            Windows.unhook(keyboardHhk)
+            Host.removeKeyboardHook(keyboardHhk)
             keyboardHhk = null
         }
     }
@@ -289,7 +289,7 @@ object Hook {
         if (b && closed)
             Unchanged
         else if (b) {
-            val hhk = Windows.setHook(keyboardProc)
+            val hhk = Host.installKeyboardHook(keyboardProc)
             getHookError(hhk) match {
                 case Some(err) if old != null =>
                     logger.warn(s"setOrUnsetKeyboardHook: not replaced: $err")
@@ -297,7 +297,7 @@ object Hook {
                 case Some(err) => Failed(err)
                 case None =>
                     keyboardHhk = hhk
-                    if (old == null) Installed else Replaced(!Windows.unhook(old))
+                    if (old == null) Installed else Replaced(!Host.removeKeyboardHook(old))
             }
         }
         else if (old != null) {

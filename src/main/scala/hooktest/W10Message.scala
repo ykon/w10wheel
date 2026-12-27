@@ -5,18 +5,18 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import com.sun.jna.Pointer
+import com.sun.jna.{ Memory, Pointer }
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.platform.win32.{ BaseTSD, Kernel32, User32, WinBase, WinNT, WinUser }
 import com.sun.jna.platform.win32.WinNT.HANDLE
 import com.sun.jna.platform.win32.WinDef.{ HWND, LPARAM, LRESULT, WPARAM }
-import com.sun.jna.platform.win32.WinUser.{ WNDCLASSEX, WindowProc }
+import com.sun.jna.platform.win32.WinUser.{ COPYDATASTRUCT, WNDCLASSEX, WindowProc }
 
 import win32ex.User32Ex
 
-// The commands (--sendExit, --sendPause, --sendReloadProp, --sendInitState) are sent by another
-// instance of W10Wheel, started with the command, to the one running, as window messages (no hook
-// is needed to receive them). The protocol is shared by W10Wheel.NET, W10Wheel (Java) and
+// The commands (--sendExit, --sendPause, --sendReloadProp, --sendInitState, --sendLoadProp) are sent
+// by another instance of W10Wheel, started with the command, to the one running, as window messages
+// (no hook is needed to receive them). The protocol is shared by W10Wheel.NET, W10Wheel (Java) and
 // W10Wheel.rs, so that the command of any of them reaches any of them running: keep it the same in
 // all three.
 //
@@ -42,6 +42,15 @@ import win32ex.User32Ex
 //     RELOAD_PROP 0x0FC8C5BE
 //     INIT_STATE  0x0FC8C5BF
 //   lParam: 0 (reserved: a message with another lParam, or another wParam, is refused).
+// - LOAD_PROP (switch to the properties of a name) is sent as WM_COPYDATA instead, to the same
+//   windows: its text does not fit in the message above (refused with this number).
+//     dwData: 0x0FC8C5C0, all its 64 bits compared
+//     lpData: the name in UTF-16LE, without a NUL at its end
+//     cbData: the bytes of the name, 2 to 510, even
+//   wParam: 0 (not read). A version without it does not handle WM_COPYDATA: it returns 0.
+//   The receiver looks the name up in the list of its files only (no path is made of it, see
+//   Properties.findListed): refused if there are none of that name, or if W10Wheel cannot switch now
+//   (Context.isSwitchBlocked). Checked again when it is run: nothing is done then.
 // - Sent with SendMessageTimeout (SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 5000 ms). The receiver
 //   returns 1 if it has taken the command, else 0. It does not run it while answering: it runs it
 //   later on its own thread, the commands in the order they are received. The sender exits with 0
@@ -51,8 +60,8 @@ import win32ex.User32Ex
 //   (its lock released). 1000 ms if one could not be opened. The exit code stays 0 (taken) if one
 //   has not ended in time: it may still hold its lock then.
 // - The receiver allows the message from the processes of a lower integrity
-//   (ChangeWindowMessageFilterEx, MSGFLT_ALLOW): a command started as a user reaches W10Wheel
-//   running as administrator (UIPI would drop it).
+//   (ChangeWindowMessageFilterEx, MSGFLT_ALLOW), WM_COPYDATA too: a command started as a user reaches
+//   W10Wheel running as administrator (UIPI would drop it).
 object W10Message {
     private val logger = Logger.getLogger()
     private val u32 = User32.INSTANCE
@@ -64,6 +73,8 @@ object W10Message {
     val W10_MESSAGE_PAUSE = W10_MESSAGE_BASE + 2
     val W10_MESSAGE_RELOAD_PROP = W10_MESSAGE_BASE + 3
     val W10_MESSAGE_INIT_STATE = W10_MESSAGE_BASE + 4
+    val W10_MESSAGE_LOAD_PROP = W10_MESSAGE_BASE + 5
+    private val MAX_NAME_BYTES = 510
 
     private val CLASS_NAME = "W10Wheel.Command"
     private val MESSAGE_NAME = "W10Wheel.Command"
@@ -105,10 +116,10 @@ object W10Message {
         loop(null, Nil)
     }
 
-    // Whether the window has taken the command
-    private def sendTo(hwnd: HWND, id: Int, msg: Int): Boolean = {
+    // Whether the window has taken the message
+    private def sendTo(hwnd: HWND, id: Int, wParam: Long, lParam: Long): Boolean = {
         val result = new BaseTSD.ULONG_PTRByReference()
-        val sent = u32ex.SendMessageTimeoutW(hwnd, id, new WPARAM(msg.toLong & 0xFFFFFFFFL), new LPARAM(0),
+        val sent = u32ex.SendMessageTimeoutW(hwnd, id, new WPARAM(wParam), new LPARAM(lParam),
                                              WinUser.SMTO_ABORTIFHUNG | WinUser.SMTO_ERRORONEXIT, SEND_TIMEOUT_MS, result)
         val res = result.getValue.longValue
         val ok = sent.longValue != 0
@@ -125,30 +136,33 @@ object W10Message {
             Option(k32.OpenProcess(WinNT.SYNCHRONIZE, false, pid.getValue))
     }
 
-    // To each W10Wheel running (see the protocol above): true if one has taken it. waitExit (EXIT):
-    // then waits for the processes that have taken it to end.
+    // A message to each W10Wheel running (see the protocol above): true if one has taken it. waitExit
+    // (EXIT): then waits for the processes that have taken it to end.
+    private def sendToAll(id: Int, wParam: Long, lParam: Long, waitExit: Boolean): Boolean = {
+        // Whether it has taken it, and its process (opened before: not another one given its ID
+        // after it has ended). Sent to each, also after one has taken it.
+        val results = findWindows().map(hwnd => {
+            val proc = if (waitExit) openProcessOf(hwnd) else None
+            (sendTo(hwnd, id, wParam, lParam), proc)
+        })
+        for ((taken, proc) <- results; h <- proc) {
+            if (taken && k32.WaitForSingleObject(h, EXIT_WAIT_MS) != WinBase.WAIT_OBJECT_0)
+                logger.warn("W10Message: not ended in time")
+            k32.CloseHandle(h)
+        }
+        if (waitExit && results.exists { case (taken, proc) => taken && proc.isEmpty })
+            Thread.sleep(EXIT_WAIT_UNOPENED_MS)
+        results.exists(_._1)
+    }
+
     private def sendMessage(msg: Int, waitExit: Boolean): Boolean = {
         val id = messageId
         if (id == 0) {
             logger.warn(registered._2)
             false
         }
-        else {
-            // Whether it has taken it, and its process (opened before: not another one given its
-            // ID after it has ended). Sent to each, also after one has taken it.
-            val results = findWindows().map(hwnd => {
-                val proc = if (waitExit) openProcessOf(hwnd) else None
-                (sendTo(hwnd, id, msg), proc)
-            })
-            for ((taken, proc) <- results; h <- proc) {
-                if (taken && k32.WaitForSingleObject(h, EXIT_WAIT_MS) != WinBase.WAIT_OBJECT_0)
-                    logger.warn("W10Message: not ended in time")
-                k32.CloseHandle(h)
-            }
-            if (waitExit && results.exists { case (taken, proc) => taken && proc.isEmpty })
-                Thread.sleep(EXIT_WAIT_UNOPENED_MS)
-            results.exists(_._1)
-        }
+        else
+            sendToAll(id, msg.toLong & 0xFFFFFFFFL, 0, waitExit)
     }
 
     def sendExit(): Boolean = {
@@ -177,9 +191,18 @@ object W10Message {
         sendMessage(W10_MESSAGE_RELOAD_PROP, false)
     }
 
-    private def recvReloadProp: Unit = {
+    // Through the queue of the Swing thread, where the switches run (takeLoadProp): the two run in the
+    // order received. Run here at once, a reload would overtake a switch taken before it, and drop the
+    // changes that the switch was to store. The file is read and applied on the hook thread, which the
+    // Swing thread waits for: a switch taken after it does not start before its end.
+    private def recvReloadProp(): Unit = {
         logger.debug("recv W10_MESSAGE_RELOAD_PROP")
-        Context.reloadProperties
+        javax.swing.SwingUtilities.invokeLater(() => {
+            if (!Context.isExitRequested) {
+                try HookThread.call(Context.reloadProperties)
+                catch { case e: Exception => logger.warn(s"command: $e") }
+            }
+        })
     }
 
     def sendInitState: Boolean = {
@@ -190,6 +213,59 @@ object W10Message {
     private def recvInitState: Unit = {
         logger.debug("recv W10_MESSAGE_INIT_STATE")
         Context.initState
+    }
+
+    // The data of LOAD_PROP (see the protocol) given to f, valid until it returns
+    private[hooktest] def withLoadPropData[T](name: String)(f: Long => T): T = {
+        val bytes = name.getBytes(java.nio.charset.StandardCharsets.UTF_16LE)
+        // (Memory cannot be empty)
+        scala.util.Using.resource(new Memory(math.max(bytes.length, 1))) { text =>
+            text.write(0, bytes, 0, bytes.length)
+            val data = new COPYDATASTRUCT
+            data.dwData = new BaseTSD.ULONG_PTR(W10_MESSAGE_LOAD_PROP)
+            data.cbData = bytes.length
+            data.lpData = text
+            data.write()
+            // f has its address only: its memory would be freed with it by a GC during the send
+            try f(Pointer.nativeValue(data.getPointer))
+            finally java.lang.ref.Reference.reachabilityFence(data)
+        }
+    }
+
+    def sendLoadProp(name: String): Boolean = {
+        logger.debug(s"send W10_MESSAGE_LOAD_PROP: $name")
+        withLoadPropData(name)(data => sendToAll(WinUser.WM_COPYDATA, 0, data, false))
+    }
+
+    // The name in the data of a WM_COPYDATA (its lParam), None if it is not LOAD_PROP
+    private[hooktest] def decodeLoadProp(lParam: Long): Option[String] = {
+        if (lParam == 0)
+            None
+        else {
+            val data = new COPYDATASTRUCT(new Pointer(lParam))
+            if (data.dwData.longValue == W10_MESSAGE_LOAD_PROP && data.lpData != null &&
+                data.cbData >= 2 && data.cbData <= MAX_NAME_BYTES && data.cbData % 2 == 0)
+                Some(new String(data.lpData.getCharArray(0, data.cbData / 2)))
+            else
+                None
+        }
+    }
+
+    // What a WM_COPYDATA has W10Wheel do later, None if it is refused. The name as in the list of the
+    // properties (its case may differ), listed here: the sender waits for the answer. Switched on the
+    // Swing thread, as by the settings dialog. Whether they are those selected is seen when it is
+    // run: a switch taken before may not be done yet.
+    private[hooktest] def takeLoadProp(lParam: Long): Option[() => Unit] = {
+        if (Context.isExitRequested)
+            None
+        else
+            decodeLoadProp(lParam)
+                .filter(_ => !Context.isSwitchBlocked)
+                .flatMap(Properties.findListed)
+                .map(name => () => {
+                    logger.debug(s"recv W10_MESSAGE_LOAD_PROP: $name")
+                    javax.swing.SwingUtilities.invokeLater(() => Context.switchPropertiesTo(name))
+                })
     }
 
     enum Command {
@@ -214,17 +290,18 @@ object W10Message {
         }
     }
 
-    private def run(command: Command): Unit = command match {
+    private[hooktest] def run(command: Command): Unit = command match {
         case Command.Exit => recvExit()
         case Command.Pause(b) => recvPause(b)
-        case Command.ReloadProp => recvReloadProp
+        case Command.ReloadProp => recvReloadProp()
         case Command.InitState => recvInitState
     }
 
     // Run after the message has been answered, on the hook thread (HookThread.post), in the order
-    // received: the sender waits for the answer. A load reads the file and installs the keyboard
-    // hook again (an error shown if it fails). After the message loop has ended (W10Wheel is
-    // exiting), the command is dropped. An exception is logged, not thrown out of the task.
+    // received (a reload and a switch go on to the Swing thread: recvReloadProp, takeLoadProp): the
+    // sender waits for the answer. A load reads the file and installs the keyboard hook again (an
+    // error shown if it fails). After the message loop has ended (W10Wheel is exiting), the command is
+    // dropped. An exception is logged, not thrown out of the task.
     private def later(f: () => Unit): Unit = {
         HookThread.post(() => {
             try {
@@ -265,11 +342,32 @@ object W10Message {
         }
     }
 
+    // WM_COPYDATA, on the hook thread too
+    private def procCopyData(lParam: LPARAM): LRESULT = {
+        try {
+            takeLoadProp(lParam.longValue) match {
+                case Some(run) =>
+                    later(run)
+                    new LRESULT(1)
+                case None =>
+                    logger.debug("W10Message: refused: WM_COPYDATA")
+                    new LRESULT(0)
+            }
+        }
+        catch {
+            case e: Exception =>
+                logger.warn(s"W10Message: $e")
+                new LRESULT(0)
+        }
+    }
+
     // Kept for the life of the process: Windows calls it
     private val windowProc = new WindowProc {
         override def callback(hwnd: HWND, uMsg: Int, wParam: WPARAM, lParam: LPARAM): LRESULT = {
             if (uMsg != 0 && uMsg == messageId)
                 procMessage(wParam, lParam)
+            else if (uMsg == WinUser.WM_COPYDATA)
+                procCopyData(lParam)
             else
                 u32.DefWindowProc(hwnd, uMsg, wParam, lParam)
         }
@@ -296,8 +394,9 @@ object W10Message {
                     Some(s"CreateWindowEx: ${Windows.getLastErrorMessage}")
                 else {
                     // Not fatal: only the commands from the processes of a lower integrity are dropped
-                    if (!u32ex.ChangeWindowMessageFilterEx(hwnd, messageId, MSGFLT_ALLOW, null))
-                        logger.warn(s"ChangeWindowMessageFilterEx: ${Windows.getLastErrorMessage}")
+                    for (msg <- Seq(messageId, WinUser.WM_COPYDATA))
+                        if (!u32ex.ChangeWindowMessageFilterEx(hwnd, msg, MSGFLT_ALLOW, null))
+                            logger.warn(s"ChangeWindowMessageFilterEx: ${Windows.getLastErrorMessage}")
                     window = hwnd
                     None
                 }

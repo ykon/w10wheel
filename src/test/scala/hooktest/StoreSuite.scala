@@ -195,7 +195,7 @@ class StoreSuite extends munit.FunSuite {
 
     test("a properties file not read is told at startup (returned) and by the Reload button, not by --sendReloadProp") {
         loadEmpty()
-        Context.storeProperties
+        Files.write(propertiesPath, utf8("pollTimeout=300"))
         assertEquals(Context.loadProperties, None)
         val shown = scala.collection.mutable.ListBuffer.empty[String]
         val show = Dialog.showErrorMessage
@@ -230,18 +230,25 @@ class StoreSuite extends munit.FunSuite {
         val show = Dialog.showErrorMessage
         Dialog.showErrorMessage = (msg, _) => shown += msg
         def flush(): Unit = SwingUtilities.invokeAndWait(() => ())
+        // As once the message loop runs
+        def showAtStartup(msg: String): Unit = {
+            Context.showStartupLoadError(msg)
+            HookThread.ForTests.runPosted()
+        }
+        HookThread.ForTests.dropPosted()
         try {
-            W10Wheel.showStartupError("one")
+            showAtStartup("one")
             flush()
             assertEquals(shown.toList, List("one"))
 
             // Asked after the error was passed to the Swing thread, before it is shown there
             SwingUtilities.invokeAndWait { () =>
-                W10Wheel.showStartupError("two")
+                showAtStartup("two")
                 Context.ForTests.setExitRequested(true)
             }
             flush()
             assertEquals(shown.toList, List("one"))
+            assert(!Context.isSwitchHeld)
         }
         finally {
             Context.ForTests.setExitRequested(false)
@@ -536,12 +543,16 @@ class StoreSuite extends munit.FunSuite {
         Context.storeProperties
         assertBytes(propertiesPath, utf8("# \ufffd", "pollTimeout=350"), "invalid")
 
-        // The first store (no file): all the settings
+        // The first store (no file): all the settings, once one has changed
         loadEmpty()
+        Context.storeProperties
+        assert(!Files.exists(propertiesPath))
+        Context.ForTests.setNumber(DataID.pollTimeout, 250)
         Context.storeProperties
         val first = Files.readAllBytes(propertiesPath)
         val lines = new String(first, StandardCharsets.UTF_8).split("\r\n").toSeq
-        assert(lines.contains("pollTimeout=200"))
+        assert(lines.contains("pollTimeout=250"))
+        assert(lines.contains("verticalThreshold=0"), lines)
         assertBytes(propertiesPath, utf8(lines*), "first")
         assert(lines.forall(l => !l.contains("\n") && !l.contains("\r")))
     }
@@ -772,10 +783,10 @@ class StoreSuite extends munit.FunSuite {
         loadEmpty()
         for (n <- Seq("cherry", "Banana", "apple"))
             Files.writeString(Properties.getPath(n), "pollTimeout=300\r\n")
-        assertEquals(Properties.getUserDefNames, Seq("apple", "Banana", "cherry"))
+        assertEquals(Properties.getUserDefNames, Some(Seq("apple", "Banana", "cherry")))
     }
 
-    test("properties are found by name in any case, but not a file of the name of Default") {
+    test("properties are found by name in any case, Default never as a file of its name") {
         loadEmpty()
         val other = Properties.getPath("Other")
         val bad = Properties.getPath("default")
@@ -784,7 +795,7 @@ class StoreSuite extends munit.FunSuite {
             for (path <- Seq(other, bad))
                 Files.writeString(path, "pollTimeout=300\r\n")
             for (name <- Seq("default", "DEFAULT", "Default"))
-                assertEquals(Properties.findName(name), None, name)
+                assertEquals(Properties.findName(name), Some("Default"), name)
             for (name <- Seq("Other", "other", "OTHER"))
                 assertEquals(Properties.findName(name), Some("Other"), name)
             assertEquals(Properties.findName("none"), None)

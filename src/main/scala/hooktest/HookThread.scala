@@ -189,5 +189,17 @@ object HookThread {
             thread = Thread.currentThread
             try f finally thread = before
         }
+
+        // f with the Swing thread as this one: what it calls during f (the settings dialog, a switch
+        // of the properties) is run at once
+        def asSwing[T](f: => T): T = {
+            val before = thread
+            javax.swing.SwingUtilities.invokeAndWait(() => thread = Thread.currentThread)
+            try f finally thread = before
+        }
+
+        // The tasks posted run on the calling thread, or dropped
+        def runPosted(): Unit = runTasks()
+        def dropPosted(): Unit = tasks.clear()
     }
 }
