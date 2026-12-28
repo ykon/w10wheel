@@ -781,9 +781,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         // Esc is the dialog's, which sets the number being typed (SettingsDialog.escape): the box would
         // drop it, and take the key ("none": no action)
         field.getInputMap.put(KeyStroke.getKeyStroke("ESCAPE"), "none")
-        // Larger than the boxes of the forms: the number is the setting
+        // Wider than the boxes of the forms: the number is the setting
         sp.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(120))
-        sp.putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, Integer.valueOf(32))
         spinners += sp
 
         sp.addChangeListener(_ => {
