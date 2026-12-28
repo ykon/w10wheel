@@ -215,11 +215,8 @@ object Dialog {
             SettingsUI.shieldIcon(lineHeight).foreach(restart.setIcon)
             val continueWithout = new JButton(convLang("Continue anyway"))
             // Larger than the buttons of the other boxes: the choice of the startup, at a glance
-            Seq(restart, continueWithout).foreach(b => {
-                b.putClientProperty(FlatClientProperties.STYLE, "margin: 6,18,6,18")
-                b.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(150))
-                b.putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, Integer.valueOf(36))
-            })
+            Seq(restart, continueWithout).foreach(
+                _.putClientProperty(FlatClientProperties.STYLE, "margin: 11,18,11,18"))
 
             val pane = new JOptionPane(panel, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
                                        Array[AnyRef](restart, continueWithout), restart)

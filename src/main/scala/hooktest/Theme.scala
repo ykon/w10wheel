@@ -62,6 +62,14 @@ object Theme {
         laf
     }
 
+    // The buttons and the boxes higher than those of FlatLaf (22), easier to click: 34 and 30, about
+    // as those of W10Wheel.NET. In both themes; the font is that of Windows, not larger.
+    private val controlSizes: java.util.Map[String, String] = java.util.Map.of(
+        "Button.margin", "8,14,8,14",
+        "ComboBox.padding", "6,6,6,6",
+        "Spinner.padding", "6,6,6,6",
+        "TextField.margin", "6,6,6,6")
+
     private def install(d: Boolean): Unit = {
         dark = d
         FlatLaf.setup(if (d) darkLaf else new FlatLightLaf)
@@ -75,6 +83,7 @@ object Theme {
             val d = isWindowsDark
             val run: Runnable = () => {
                 try {
+                    FlatLaf.setGlobalExtraDefaults(controlSizes)
                     install(d)
                 }
                 catch {
