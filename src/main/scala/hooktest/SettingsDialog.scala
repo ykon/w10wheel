@@ -105,15 +105,19 @@ private[hooktest] object SettingsUI {
         else Some(new ImageIcon(new java.awt.image.BaseMultiResolutionImage(images*)))
     }
 
-    // A window moved into the working area of its display (as far as it fits)
-    def moveIntoWorkingArea(w: Window): Unit = {
+    // The working area of the display of a window (without the taskbar)
+    def workingArea(w: Window): Rectangle = {
         val gc = w.getGraphicsConfiguration
         val b = gc.getBounds
         val in = Toolkit.getDefaultToolkit.getScreenInsets(gc)
-        val (l, t) = (b.x + in.left, b.y + in.top)
-        val (r, btm) = (b.x + b.width - in.right, b.y + b.height - in.bottom)
-        val x = math.max(l, math.min(w.getX, r - w.getWidth))
-        val y = math.max(t, math.min(w.getY, btm - w.getHeight))
+        new Rectangle(b.x + in.left, b.y + in.top, b.width - in.left - in.right, b.height - in.top - in.bottom)
+    }
+
+    // A window moved into the working area of its display (as far as it fits)
+    def moveIntoWorkingArea(w: Window): Unit = {
+        val a = workingArea(w)
+        val x = math.max(a.x, math.min(w.getX, a.x + a.width - w.getWidth))
+        val y = math.max(a.y, math.min(w.getY, a.y + a.height - w.getHeight))
         if (x != w.getX || y != w.getY) w.setLocation(x, y)
     }
 
@@ -124,6 +128,22 @@ private[hooktest] object SettingsUI {
             w.pack()
             if (w.isVisible) moveIntoWorkingArea(w)
         }
+    }
+
+    // A window of a fixed size (packed) fitted to its contents, its list (scroll) as high as height,
+    // or lower if the window would be higher than available (the height of the working area, e.g. at
+    // 175% on a display of 1080 lines): the buttons under the list are not off the screen
+    def fitList(w: Window, scroll: JScrollPane, height: Int, available: Int): Unit = {
+        val d = scroll.getPreferredSize
+        val others = w.getPreferredSize.height - d.height
+        val h = math.max(UIScale.scale(100), math.min(height, available - others))
+        if (h != d.height) {
+            scroll.setPreferredSize(new Dimension(d.width, h))
+            scroll.invalidate()
+        }
+        fit(w)
+        // Not packed if its size is the same (e.g. the list lower for a text higher): laid out again
+        w.validate()
     }
 
     // A window at the center of the display of the cursor
@@ -1710,11 +1730,8 @@ final class SettingsDialog(conv: String => String) {
             retext()
             if (first) {
                 // Large enough for the explanations of the settings, within the working area
-                val gc = frame.getGraphicsConfiguration
-                val b = gc.getBounds
-                val in = Toolkit.getDefaultToolkit.getScreenInsets(gc)
-                frame.setSize(math.min(UIScale.scale(940), b.width - in.left - in.right),
-                              math.min(UIScale.scale(700), b.height - in.top - in.bottom))
+                val a = workingArea(frame)
+                frame.setSize(math.min(UIScale.scale(940), a.width), math.min(UIScale.scale(700), a.height))
                 centerOnCursorDisplay(frame)
             }
             moveIntoWorkingArea(frame)

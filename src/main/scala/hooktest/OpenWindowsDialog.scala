@@ -93,9 +93,11 @@ object OpenWindowsDialog {
     final class Parts(val dialog: JDialog, val filter: JTextField, val table: JTable, val entry: JLabel,
                       val refresh: JButton, val load: () => Unit, val chosen: () => Seq[String])
 
-    // The dialog of ask. entryIcon: the icon of an entry (Apps.entryIcon).
+    // The dialog of ask. entryIcon: the icon of an entry (Apps.entryIcon). workingHeight: the height
+    // it can have (that of the working area).
     def build(owner: Window, conv: String => String, title: String, listWindows: () => Seq[Apps.OpenWindow],
-              entryIcon: String => Option[BufferedImage]): Parts = {
+              entryIcon: String => Option[BufferedImage],
+              workingHeight: Window => Int = SettingsUI.workingArea(_).height): Parts = {
         val dialog = new JDialog(owner, title, java.awt.Dialog.ModalityType.APPLICATION_MODAL)
         // Closed by its close box as by Cancel: disposed (not hidden), a listing still running then
         // fills nothing (see load)
@@ -147,7 +149,8 @@ object OpenWindowsDialog {
         table.setRowHeight(math.max(table.getFontMetrics(table.getFont).getHeight, iconSize) + UIScale.scale(6))
 
         val scroll = new JScrollPane(table)
-        scroll.setPreferredSize(new Dimension(UIScale.scale(560), UIScale.scale(300)))
+        val listHeight = UIScale.scale(300)
+        scroll.setPreferredSize(new Dimension(UIScale.scale(560), listHeight))
 
         // The filter: its label on the left, the box the rest of the width
         val filterLabel = new JLabel(conv("Filter:"))
@@ -306,10 +309,12 @@ object OpenWindowsDialog {
         dialog.setContentPane(panel)
         dialog.setResizable(false)
         dialog.pack()
+        SettingsUI.fitList(dialog, scroll, listHeight, workingHeight(dialog))
         // The program as wide as its header until the windows are found (e.g. a filter typed
         // meanwhile), not half of the list
         fitColumns()
         dialog.setLocationRelativeTo(owner)
+        SettingsUI.moveIntoWorkingArea(dialog)
         new Parts(dialog, filter, table, entry, refresh, () => load(), () => res)
     }
 

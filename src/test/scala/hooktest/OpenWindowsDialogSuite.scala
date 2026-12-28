@@ -10,7 +10,7 @@ package hooktest
 // (those of its keys in the look and feel), run on the event dispatch thread.
 
 import java.awt.event.ActionEvent
-import javax.swing.{ JComponent, JTable, KeyStroke, SwingUtilities }
+import javax.swing.{ JComponent, JScrollPane, JTable, KeyStroke, SwingUtilities }
 
 class OpenWindowsDialogSuite extends munit.FunSuite {
     private def window(title: String): Apps.OpenWindow = {
@@ -187,5 +187,16 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
             assertEquals(selectedTitles(d), Seq.empty[String])
             assertEquals(entry(d), "")
         }
+    }
+
+    test("the list is lower only if the dialog would be higher than the working area") {
+        def heights(available: Int): (Int, Int) = onEdt {
+            val d = OpenWindowsDialog.build(null, identity, "Test", () => Seq.empty, _ => None, _ => available)
+            try (d.dialog.getHeight, SwingUtilities.getAncestorOfClass(classOf[JScrollPane], d.table).getHeight)
+            finally d.dialog.dispose()
+        }
+        val (full, list) = heights(10000)
+        assertEquals(heights(full), (full, list))
+        assertEquals(heights(full - 50), (full - 50, list - 50))
     }
 }

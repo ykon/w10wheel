@@ -79,10 +79,11 @@ object CustomTableDialog {
     private def parseDouble(s: String): Option[Double] =
         s.toDoubleOption.orElse(parseLocal(s).map(_.doubleValue))
 
-    // The dialog of ask
+    // The dialog of ask. workingHeight: the height it can have (that of the working area).
     def build(owner: Window, conv: String => String, title: String, initial: (Array[String], Array[String]),
               tables: Seq[(String, Array[Int], Array[Double])],
-              validate: (Array[Int], Array[Double]) => Option[String]): Parts = {
+              validate: (Array[Int], Array[Double]) => Option[String],
+              workingHeight: Window => Int = SettingsUI.workingArea(_).height): Parts = {
         val dialog = new JDialog(owner, title, java.awt.Dialog.ModalityType.APPLICATION_MODAL)
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE)
 
@@ -128,7 +129,9 @@ object CustomTableDialog {
         })
 
         val scroll = new JScrollPane(grid)
-        scroll.setPreferredSize(new Dimension(UIScale.scale(300), UIScale.scale(320)))
+        val gridHeight = UIScale.scale(320)
+        scroll.setPreferredSize(new Dimension(UIScale.scale(300), gridHeight))
+        def fitDialog(): Unit = SettingsUI.fitList(dialog, scroll, gridHeight, workingHeight(dialog))
 
         // The texts above and under the grid wrapped at the width of the other controls (textWidth,
         // set once they are laid out), not to widen the dialog. In pt: a px of the HTML of Swing is
@@ -211,7 +214,7 @@ object CustomTableDialog {
             why = read().left.toOption
             showWhy()
             // A reason of more lines: the dialog fitted to it, after the change of the grid
-            SwingUtilities.invokeLater(() => SettingsUI.fit(dialog))
+            SwingUtilities.invokeLater(() => if (dialog.isDisplayable) fitDialog())
         }
 
         def stopEditing(): Unit =
@@ -311,7 +314,9 @@ object CustomTableDialog {
         dialog.setContentPane(panel)
         dialog.setResizable(false)
         dialog.pack()
+        fitDialog()
         dialog.setLocationRelativeTo(owner)
+        SettingsUI.moveIntoWorkingArea(dialog)
         new Parts(dialog, grid, tablesBox, copy, insert, delete, ok, () => model.getRowCount - 1,
                   () => why.map(conv).getOrElse(""), (r, c) => errors.get((r, c)).map(conv).getOrElse(""),
                   () => read().toOption, () => res)
