@@ -1116,7 +1116,7 @@ class SettingsDialogSuite extends munit.FunSuite {
                     page.addHeading("Heading", tip = Some("Heading tip"))
                     page.addCheck("Name", () => true, _ => (), tip = Some("Explanation"))
                     page.addNumber("Number", 0, 500, () => 3, _ => ())
-                    page.addButton("Button", () => ())
+                    page.addButton("Button", () => (), result = Some(() => Some((NoteKind.Plain, "Result"))))
                     page.addNote("Note")
                 } { t =>
                     def sizeOf(text: String): Int = onEdt(t.components.collectFirst {
@@ -1129,6 +1129,7 @@ class SettingsDialogSuite extends munit.FunSuite {
                     assertEquals(onEdt(t.spinner.getEditor.asInstanceOf[JSpinner.DefaultEditor].getTextField.getFont.getSize), larger)
                     for (text <- Seq("Heading tip", "Explanation", "0 - 500", "Note")) assertEquals(sizeOf(text), normal, text)
                     assert(sizeOf("Heading") > sizeOf("Name"))
+                    assertEquals(sizeOf("Result"), sizeOf("Heading"))
                 }
             }
         }

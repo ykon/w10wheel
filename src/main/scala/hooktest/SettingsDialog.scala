@@ -69,6 +69,9 @@ private[hooktest] object SettingsUI {
         }
     }
 
+    // The headings of the cards, and the result of an action (addButton): larger than the names
+    val HEADING_STYLE = "font: bold 140%"
+
     // A note with the icon of its kind before it (getNote: its kind and its text, already converted;
     // None: empty). It keeps the height of a line when empty: the page does not change its size.
     // indent: in the units of the UI (not scaled).
@@ -406,7 +409,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val t = title.map(engText => {
             // Wrapped as the explanation: a long name (e.g. a warning before a button) is not cut
             val l = if (beside.isEmpty) new WrapLabel(secondary = false) else new JLabel()
-            if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 140%")
+            if (heading) l.putClientProperty(FlatClientProperties.STYLE, HEADING_STYLE)
             titleIcon.foreach(kind => {
                 l.setIcon(new NoteIcon(kind, () => l.getFontMetrics(l.getFont).getHeight))
                 l.setIconTextGap(UIScale.scale(4))
@@ -767,7 +770,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // The result of the action of a card (addButton), in place of its explanation while there is one
     private def addResult(parts: CardParts, get: () => Option[(NoteKind, String)]): Unit = {
         val l = new WrapLabel(secondary = false)
-        l.putClientProperty(FlatClientProperties.STYLE, "font: bold 120%")
+        l.putClientProperty(FlatClientProperties.STYLE, HEADING_STYLE)
         val icon = new NoteIcon(NoteKind.Plain, () => l.getFontMetrics(l.getFont).getHeight)
         l.setIcon(icon)
         l.setIconTextGap(UIScale.scale(4))
