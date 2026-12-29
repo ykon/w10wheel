@@ -26,7 +26,7 @@ Windows 10 / 11 (x64)
 
 ## ダウンロード
 
-[最新のリリース](https://github.com/ykon/w10wheel/releases/latest)から次のどちらかをダウンロードしてください。各バージョンの変更点は[リリースの一覧](https://github.com/ykon/w10wheel/releases)にあります。
+[最新のリリース](https://github.com/ykon/w10wheel/releases/latest)から次のどちらかをダウンロードしてください。各バージョンの変更点は[リリースの一覧](https://github.com/ykon/w10wheel/releases)にあります。設定の「バージョン情報」ページの「更新を確認」で新しいバージョンがあるか調べられます。
 
 | ファイル | |
 |---|---|

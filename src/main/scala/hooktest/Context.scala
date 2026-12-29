@@ -22,6 +22,8 @@ object Context {
     val PROGRAM_VERSION: String =
         Option(getClass.getPackage).flatMap(p => Option(p.getImplementationVersion)).getOrElse("dev")
     val PROJECT_URL = "https://github.com/ykon/w10wheel"
+    // Redirected by GitHub to the page of the latest release (UpdateCheck)
+    val LATEST_RELEASE_URL = PROJECT_URL + "/releases/latest"
     val README_URL = PROJECT_URL + "/blob/master/README.md"
     val README_JA_URL = PROJECT_URL + "/blob/master/README.ja.md"
     private val logger = Logger.getLogger()
@@ -1706,6 +1708,29 @@ object Context {
         }
     }
 
+    // The check for updates in the About page: a button, the page of the latest release opened beside
+    // it (always shown: the search shows or hides a card as a whole), and the result in the same card
+    // until the dialog is closed. current, fetch, post: as UpdateCheck.Checker.
+    private[hooktest] def addUpdateCheck(dialog: SettingsDialog, page: SettingsPage, conv: String => String,
+                                         current: UpdateCheck.Version, fetch: () => Option[UpdateCheck.Version],
+                                         post: (() => Unit) => Unit): Unit = {
+        import UpdateCheck.State
+        val checker = new UpdateCheck.Checker(current, fetch, post, () => dialog.refreshLater())
+        // Not grayed while checking: the focus would move to the next control
+        page.addButton("Check for updates", () => checker.start(), tip = Some("Asks GitHub for the latest version"),
+                       // Always this address, not one from the answer
+                       links = Seq("Release page" -> (() => LATEST_RELEASE_URL)),
+                       result = Some(() => checker.state match {
+                           case State.NotChecked => None
+                           case State.Checking => Some((NoteKind.Plain, conv("Checking for updates...")))
+                           case State.NoNewer => Some((NoteKind.Info, conv("W10Wheel is up to date")))
+                           case State.Newer(v) =>
+                               Some((NoteKind.Info, java.text.MessageFormat.format(conv("Version {0} is available"), v.toString)))
+                           case State.Failed => Some((NoteKind.Warning, conv("Could not check for updates")))
+                       }))
+        dialog.closed = () => checker.clear()
+    }
+
     // The settings dialog (as in W10Wheel.NET). A change is applied and stored at once. Not for Pause
     // (in the tray menu): it is not stored.
     private def createSettingsDialog(): SettingsDialog = {
@@ -2014,7 +2039,8 @@ object Context {
                            HSCROLL_PROGRAMS_TIP)
 
         // About, the last page (not a dialog of its own): the version, as administrator or not, the
-        // Java runtime, the license, and the libraries with theirs
+        // Java runtime, the license and the links, the check for updates, and the libraries with
+        // their licenses
         val about = dialog.addPage(AboutPage)
         about.addInfo(PROGRAM_NAME,
                       Seq("Version" -> (() => PROGRAM_VERSION),
@@ -2023,6 +2049,8 @@ object Context {
                           "License" -> (() => "MIT")),
                       links = Seq("GitHub" -> (() => PROJECT_URL),
                                   "README" -> (() => Locale.readmeUrl(uiLanguage))))
+        addUpdateCheck(dialog, about, convLang, UpdateCheck.currentVersion, () => UpdateCheck.fetchLatest(),
+                       f => javax.swing.SwingUtilities.invokeLater(() => f()))
         about.addInfo("Libraries", Seq("Scala" -> (() => "Apache-2.0"),
                                        "Java Native Access (JNA)" -> (() => "Apache-2.0 / LGPL-2.1"),
                                        "FlatLaf" -> (() => "Apache-2.0")))

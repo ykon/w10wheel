@@ -138,8 +138,8 @@ private[hooktest] object SettingsUI {
 
     // A button that opens a page in the browser (e.g. GitHub in About); url: read when clicked (the
     // README in the language then)
-    def linkButton(text: String, url: () => String): JButton = {
-        val b = new JButton(text)
+    def linkButton(url: () => String): JButton = {
+        val b = new JButton()
         b.addActionListener(_ => {
             try Desktop.getDesktop.browse(new java.net.URI(url()))
             catch { case e: Exception => Logger.getLogger().warn(s"browse: $e") }
@@ -571,14 +571,27 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             gv.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), 0)
             grid.add(v, gv)
         }
-        parts.words ++= rows.map(_._1) ++ links.map(_._1)
-        if (links.nonEmpty) {
-            val buttons = new JPanel(new GridLayout(1, 0, UIScale.scale(6), 0))
-            buttons.setOpaque(false)
-            links.foreach { case (text, url) => buttons.add(linkButton(text, url)) }
-            parts.card.setControl(buttons)
-        }
+        parts.words ++= rows.map(_._1)
+        if (links.nonEmpty) parts.card.setControl(side(linkButtons(parts, links)))
         parts.card.setBody(grid)
+    }
+
+    // The buttons of links on a card (each a text and the page it opens in the browser), found by
+    // the search
+    private def linkButtons(parts: CardParts, links: Seq[(String, () => String)]): Seq[JButton] =
+        links.map { case (engText, url) =>
+            val b = linkButton(url)
+            register(Binding(ignore, () => b.setText(conv(engText))))
+            parts.words += engText
+            b
+        }
+
+    // The buttons on the right of a card, side by side, as wide as each other
+    private def side(buttons: Seq[JButton]): JPanel = {
+        val panel = new JPanel(new GridLayout(1, 0, UIScale.scale(6), 0))
+        panel.setOpaque(false)
+        buttons.foreach(panel.add(_))
+        panel
     }
 
     // Check boxes side by side after the label, on its line in its card (e.g. the modifier keys of
@@ -696,12 +709,15 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // card with its explanation (tip). enabled: as addCheck (e.g. not while the action is in
     // progress); shownIf: as addCheck; indent: as addCheck (e.g. an action of the choice above).
     // warning: the name of the card, after the warning icon (what the button is for, e.g. not running as administrator),
-    // shown as it is while the button is disabled. key: the settings that the action makes (e.g.
-    // those of the custom table).
+    // shown as it is while the button is disabled. links: more buttons after it, as those of addInfo.
+    // result: what the action has come to (its kind and its text, already converted; None if none), in
+    // place of the explanation, bold and larger: seen when it comes. key: the settings that the action
+    // makes (e.g. those of the custom table).
     def addButton(engText: String, onClick: () => Unit, shield: Boolean = false,
                   enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
                   tip: Option[String] = None, indent: Boolean = false,
-                  warning: Option[String] = None, key: Option[String] = None): Unit = {
+                  warning: Option[String] = None, links: Seq[(String, () => String)] = Nil,
+                  result: Option[() => Option[(NoteKind, String)]] = None, key: Option[String] = None): Unit = {
         val parts = addCard(warning, tip, key, indent, titleIcon = warning.map(_ => NoteKind.Warning))
         val usable = usedIf(parts, shownIf, enabled)
         parts.words += engText
@@ -721,7 +737,31 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 b.setText(conv(engText))
                 if (shield) shieldIcon(b.getFontMetrics(b.getFont).getHeight).foreach(b.setIcon)
             }))
-        setControl(parts, b, tip = tip)
+        result.foreach(addResult(parts, _))
+        if (links.isEmpty) setControl(parts, b, tip = tip)
+        else setControl(parts, side(b +: linkButtons(parts, links)), named = Some(b), tip = tip)
+    }
+
+    // The result of the action of a card (addButton), in place of its explanation while there is one
+    private def addResult(parts: CardParts, get: () => Option[(NoteKind, String)]): Unit = {
+        val l = new WrapLabel(secondary = false)
+        l.putClientProperty(FlatClientProperties.STYLE, "font: bold 120%")
+        val icon = new NoteIcon(NoteKind.Plain, () => l.getFontMetrics(l.getFont).getHeight)
+        l.setIcon(icon)
+        l.setIconTextGap(UIScale.scale(4))
+        parts.card.addText(l)
+        register(Binding(() => {
+            val res = get()
+            res.foreach { case (kind, text) =>
+                icon.kind = kind
+                l.setText(text)
+            }
+            l.setVisible(res.isDefined)
+            parts.desc.foreach(_.setVisible(res.isEmpty))
+            // The icon may have changed alone
+            l.revalidate()
+            l.repaint()
+        }, ignore))
     }
 
     // A short note (e.g. what a setting of the page depends on), out of the cards. settings: of how
@@ -1095,6 +1135,9 @@ final class SettingsDialog(conv: String => String) {
     // Called when the dialog is activated (shown, or back from another window or a message box): to
     // read again what may have changed outside W10Wheel (e.g. the task of the auto start)
     var activated: () => Unit = () => ()
+    // Called when the dialog is closed: to end what was only for the time it was open (e.g. the check
+    // for updates)
+    var closed: () => Unit = () => ()
 
     // A change by the user is not stored yet (storeChanged). Reset by a load too (refreshAllLater).
     @volatile private var unstored = false
@@ -1342,6 +1385,7 @@ final class SettingsDialog(conv: String => String) {
     def close(): Unit = {
         commitNumbers()
         flushChanged()
+        closed()
         frame.setVisible(false)
         // Opened again with all the settings
         endSearch()

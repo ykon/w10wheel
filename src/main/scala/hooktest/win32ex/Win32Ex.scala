@@ -293,3 +293,40 @@ object WinmmEx {
 trait WinmmExTrait extends com.sun.jna.win32.StdCallLibrary {
     def PlaySoundW(pszSound: Pointer, hmod: Pointer, fdwSound: Int): Boolean
 }
+
+object WinHttpEx {
+    // The proxy of the settings of Windows, a script or its detection included
+    val WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY = 4
+    val WINHTTP_FLAG_SECURE = 0x00800000
+    val WINHTTP_QUERY_STATUS_CODE = 19
+    val WINHTTP_QUERY_FLAG_NUMBER = 0x20000000
+    // The address of a request: where its redirections ended, once answered
+    val WINHTTP_OPTION_URL = 34
+    val INTERNET_DEFAULT_HTTPS_PORT: Short = 443
+
+    val INSTANCE = Native.load("winhttp", classOf[WinHttpExTrait])
+}
+
+// The handles (HINTERNET: null if it fails) are closed by WinHttpCloseHandle
+trait WinHttpExTrait extends com.sun.jna.win32.StdCallLibrary {
+    def WinHttpOpen(agent: WString, accessType: Int, proxy: WString, proxyBypass: WString, flags: Int): Pointer
+
+    // In milliseconds, for each step: not for the whole request
+    def WinHttpSetTimeouts(handle: Pointer, resolve: Int, connect: Int, send: Int, receive: Int): Boolean
+
+    def WinHttpConnect(session: Pointer, server: WString, port: Short, reserved: Int): Pointer
+    def WinHttpOpenRequest(connection: Pointer, verb: WString, path: WString, version: WString, referrer: WString,
+                           acceptTypes: Pointer, flags: Int): Pointer
+
+    // context: a DWORD_PTR (null: 0)
+    def WinHttpSendRequest(request: Pointer, headers: WString, headersLength: Int, optional: Pointer,
+                           optionalLength: Int, totalLength: Int, context: Pointer): Boolean
+    def WinHttpReceiveResponse(request: Pointer, reserved: Pointer): Boolean
+
+    // size, in bytes: of the buffer, then of what is written to it
+    def WinHttpQueryHeaders(request: Pointer, infoLevel: Int, name: WString, buffer: IntByReference,
+                            size: IntByReference, index: Pointer): Boolean
+    def WinHttpQueryOption(handle: Pointer, option: Int, buffer: Pointer, size: IntByReference): Boolean
+
+    def WinHttpCloseHandle(handle: Pointer): Boolean
+}

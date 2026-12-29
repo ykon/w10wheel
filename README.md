@@ -26,7 +26,7 @@ Turn on the Windows option that scrolls inactive windows:
 
 ## Download
 
-Download one of these from the [latest release](https://github.com/ykon/w10wheel/releases/latest). The changes in each version are in the [list of releases](https://github.com/ykon/w10wheel/releases).
+Download one of these from the [latest release](https://github.com/ykon/w10wheel/releases/latest). The changes in each version are in the [list of releases](https://github.com/ykon/w10wheel/releases). **Check for updates** on the About page of the settings tells whether there is a newer version.
 
 | File | |
 |---|---|
