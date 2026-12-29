@@ -82,7 +82,9 @@ object Tray {
         val selected = Context.getSelectedProperties
         propertiesItem.removeAll()
         names.foreach(name => {
-            val item = new JCheckBoxMenuItem(Context.shownPropertiesName(name), name == selected)
+            val item = PlainText.of(new JCheckBoxMenuItem())
+            item.setText(Context.shownPropertiesName(name))
+            item.setSelected(name == selected)
             // Once the menu has closed: a question may be shown until it is answered
             item.addActionListener(_ => SwingUtilities.invokeLater(() => Context.switchPropertiesTo(name)))
             propertiesItem.add(item)

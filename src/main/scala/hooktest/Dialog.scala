@@ -61,24 +61,31 @@ object Dialog {
         dialog.dispose()
     }
 
-    // A message as it is, or folded if a line is too wide for a box (JOptionPane does not fold the
-    // lines): in HTML of a fixed width, its spaces kept (e.g. the indent of a line)
-    private def wrapped(msg: String): Any = {
+    // A box of a message, plain (PlainText, set before the message: each of its lines is a label) but if it
+    // is a HTML of wrapped
+    private def paneOf(msg: String, kind: Int, options: Array[AnyRef], default: AnyRef, icon: Icon = null,
+                       html: Boolean = false): JOptionPane = {
+        val pane = new JOptionPane("", kind, JOptionPane.DEFAULT_OPTION, icon, options, default)
+        if (!html) PlainText.of(pane)
+        pane.setMessage(msg)
+        pane
+    }
+
+    // A message folded if a line is too wide for a box (JOptionPane does not fold the lines): in HTML
+    // of a fixed width, its spaces kept (e.g. the indent of a line). None: as it is.
+    private def wrapped(msg: String): Option[String] = {
         val font = UIManager.getFont("Label.font")
         val metrics = new JLabel().getFontMetrics(if (font != null) font else new java.awt.Font("Dialog", java.awt.Font.PLAIN, 12))
-        if (msg.linesIterator.forall(l => metrics.stringWidth(l) <= 560)) msg
+        if (msg.linesIterator.forall(l => metrics.stringWidth(l) <= 560)) None
         else {
             val html = msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("  ", "&nbsp; ").replace("\n", "<br>")
-            s"<html><div style='width: 490px'>$html</div></html>"
+            Some(s"<html><div style='width: 490px'>$html</div></html>")
         }
     }
 
-    private def messagePane(msg: Any, kind: Int) = {
-        val pane = new JOptionPane(msg, kind)
-        pane.setOptions(Array[AnyRef](convLang("OK")))
-        pane
-    }
+    private def messagePane(msg: String, kind: Int) =
+        paneOf(msg, kind, Array[AnyRef](convLang("OK")), null)
 
     // The box of errorMessage (the message, its title translated): the tests replace it, so that
     // no box waits for a click (e.g. a load of a file they lock)
@@ -112,8 +119,9 @@ object Dialog {
     def confirm(owner: Window, heading: String, text: String, actionText: String, icon: Option[Icon] = None): Boolean = {
         val cancel = convLang("Cancel")
         val options = Array[AnyRef](actionText, cancel)
-        val pane = new JOptionPane(wrapped(s"$heading\n\n$text"), JOptionPane.WARNING_MESSAGE,
-                                   JOptionPane.DEFAULT_OPTION, icon.orNull, options, cancel)
+        val msg = s"$heading\n\n$text"
+        val html = wrapped(msg)
+        val pane = paneOf(html.getOrElse(msg), JOptionPane.WARNING_MESSAGE, options, cancel, icon.orNull, html.isDefined)
         show(owner, pane, Context.PROGRAM_NAME)
         pane.getValue == actionText
     }
@@ -126,8 +134,7 @@ object Dialog {
                default: Int): Option[Int] = {
         val options = actionTexts.toArray[AnyRef]
         val msg = text.map(t => s"$heading\n\n$t").getOrElse(heading)
-        val pane = new JOptionPane(msg, JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
-                                   options, options(default))
+        val pane = paneOf(msg, JOptionPane.WARNING_MESSAGE, options, options(default))
         show(owner, pane, Context.PROGRAM_NAME)
         val v = pane.getValue
         val i = options.indexWhere(_ eq v)
@@ -140,7 +147,7 @@ object Dialog {
     def askText(owner: Window, title: String, prompt: String, validate: String => Option[String]): Option[String] = {
         val dialog = new JDialog(owner, title, java.awt.Dialog.ModalityType.APPLICATION_MODAL)
         val box = new JTextField(24)
-        val error = new JLabel(" ")
+        val error = new PlainLabel(" ")
         Theme.setSmall(error)
         error.setForeground(Theme.color("Component.error.focusedBorderColor", java.awt.Color.RED))
         val ok = new JButton(convLang("OK"))
@@ -150,7 +157,7 @@ object Dialog {
         val panel = new JPanel()
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS))
         panel.setBorder(new ScaledEmptyBorder(12, 12, 12, 12))
-        val promptLabel = new JLabel(prompt)
+        val promptLabel = new PlainLabel(prompt)
         Seq[JComponent](promptLabel, box, error).foreach(c => {
             c.setAlignmentX(Component.LEFT_ALIGNMENT)
             panel.add(c)

@@ -111,6 +111,8 @@ object CustomTableDialog {
                       mix(c.getBlue, background.getBlue))
         }
         grid.setDefaultRenderer(classOf[Object], new DefaultTableCellRenderer {
+            PlainText.of(this)
+
             override def getTableCellRendererComponent(t: JTable, value: Any, isSelected: Boolean, hasFocus: Boolean,
                                                        row: Int, col: Int): Component = {
                 // The background of the table (setBackground keeps the tint of the last cell)
@@ -152,8 +154,8 @@ object CustomTableDialog {
         val insert = new JButton(conv("Insert Row"))
         val delete = new JButton(conv("Delete Row"))
         // Copy from: a table chosen, copied by Copy
-        val copyLabel = new JLabel(conv("Copy from:"))
-        val tablesBox = new JComboBox[String]()
+        val copyLabel = new PlainLabel(conv("Copy from:"))
+        val tablesBox = new PlainComboBox
         tables.foreach { case (text, _, _) => tablesBox.addItem(conv(text)) }
         copyLabel.setLabelFor(tablesBox)
         val copy = new JButton(conv("Copy"))

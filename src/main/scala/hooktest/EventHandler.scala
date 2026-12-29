@@ -866,7 +866,7 @@ object EventHandler {
     private def changeDragCursor(): Unit = {
         if (dragCursorLeft) {
             dragCursorLeft = false
-            if (ctx.isCursorChange && !ctx.isVhAdjusterMode)
+            if (ctx.isCursorChange && !Windows.isVhAdjusting)
                 Windows.changeCursorV
         }
     }

@@ -89,7 +89,7 @@ import Cards._
 // (LineBreak; a line break of the text: a new line), within its border, after its icon (in the
 // middle of the first line, e.g. of a note). secondary: an explanation, in gray. A label: its text
 // is read by the accessibility, and its font is the theme's.
-private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with HeightForWidth {
+private[hooktest] final class WrapLabel(secondary: Boolean) extends PlainLabel with HeightForWidth {
     setVerticalAlignment(SwingConstants.TOP)
 
     private def lineHeight: Int = getFontMetrics(getFont).getHeight
@@ -246,7 +246,7 @@ private[hooktest] final class NumberSlider(low: Int, up: Int, step: Int = 1) ext
 
 // The number of a slider: as wide as the widest (its text), so that what is beside it keeps its
 // place
-private[hooktest] final class NumberLabel(widest: String) extends JLabel {
+private[hooktest] final class NumberLabel(widest: String) extends PlainLabel {
     setHorizontalAlignment(SwingConstants.TRAILING)
 
     override def getPreferredSize: Dimension = {
@@ -560,6 +560,15 @@ private[hooktest] final class StackLayout extends LayoutManager2 {
             y += h
         }
     }
+}
+
+// Rows of a page that are together (e.g. the settings of the item selected in a list): one row of the
+// page, laid out as a page
+private[hooktest] final class RowsPanel(rows: StackLayout) extends JPanel(rows) with HeightForWidth {
+    def this() = this(new StackLayout)
+    setOpaque(false)
+
+    def heightFor(width: Int): Int = rows.heightFor(this, width)
 }
 
 // A page in its scroll pane: as wide as the pane (the texts wrap), as high as its rows (it scrolls)

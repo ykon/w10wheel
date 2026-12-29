@@ -36,11 +36,11 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
         (Remap.Target.NoChange +: (0 until BUTTON_COUNT).filter(_ != b).map(Remap.Target.Button(_)).toVector) :+
             Remap.Target.Disabled)
 
-    private val adminNote = new JLabel()
+    private val adminNote = new PlainLabel()
     private val restartButton = new JButton()
     private val enabledCheck = new JCheckBox()
-    private val buttonLabels = Vector.fill(BUTTON_COUNT)(new JLabel())
-    private val combos = Vector.fill(BUTTON_COUNT)(new JComboBox[String]())
+    private val buttonLabels = Vector.fill(BUTTON_COUNT)(new PlainLabel())
+    private val combos = Vector.fill(BUTTON_COUNT)(new PlainComboBox)
     // As the cards of the settings dialog
     private val card = new JPanel(new GridBagLayout()) {
         setOpaque(false)

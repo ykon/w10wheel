@@ -20,7 +20,7 @@ import com.formdev.flatlaf.util.{ ScaledEmptyBorder, ScaledImageIcon, UIScale }
 // A label of a path on a line, cut in its middle when it is too long (OpenWindowsDialog.ellipsizePath,
 // as Explorer does: the file name kept). Its text, read by a screen reader, is the whole path. As
 // narrow as its insets: it takes the width it is given, not widening the dialog to a long path.
-final class PathLabel extends JLabel {
+final class PathLabel extends PlainLabel {
     override def getPreferredSize: Dimension = {
         val insets = getInsets
         new Dimension(insets.left + insets.right, getFontMetrics(getFont).getHeight + insets.top + insets.bottom)
@@ -115,7 +115,9 @@ object OpenWindowsDialog {
             def getValueAt(row: Int, col: Int): AnyRef = if (col == 0) windows(row).title else windows(row).program
             override def getColumnName(col: Int): String = columns(col)
         }
-        val table = new JTable(model)
+        val table = new JTable(model) {
+            override def createToolTip(): JToolTip = PlainText.of(super.createToolTip())
+        }
         // The filter (windowMatches): not sorted, the windows in the order they are found
         val sorter = new TableRowSorter(model)
         (0 until model.getColumnCount).foreach(sorter.setSortable(_, false))
@@ -133,8 +135,11 @@ object OpenWindowsDialog {
         table.setFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, null)
         table.setFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, null)
 
-        // The window with the icon of its program, the entry in the tooltips
+        // The window with the icon of its program, the entry in the tooltips. Its title is not of
+        // W10Wheel (e.g. that of a web page): never HTML.
         val renderer = new DefaultTableCellRenderer {
+            PlainText.of(this)
+
             override def getTableCellRendererComponent(t: JTable, value: Any, isSelected: Boolean, hasFocus: Boolean,
                                                        row: Int, col: Int): Component = {
                 super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, col)
@@ -153,12 +158,12 @@ object OpenWindowsDialog {
         scroll.setPreferredSize(new Dimension(UIScale.scale(560), listHeight))
 
         // The filter: its label on the left, the box the rest of the width
-        val filterLabel = new JLabel(conv("Filter:"))
+        val filterLabel = new PlainLabel(conv("Filter:"))
         val filter = new JTextField()
         filterLabel.setLabelFor(filter)
         val entry = new PathLabel
         Theme.setSmall(entry)
-        val note = new JLabel(conv("A program not listed: open its window, then Refresh"))
+        val note = new PlainLabel(conv("A program not listed: open its window, then Refresh"))
         Theme.setSmall(note)
         note.setForeground(Theme.color("Label.disabledForeground", Color.GRAY))
         val refresh = new JButton(conv("Refresh"))

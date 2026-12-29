@@ -458,6 +458,19 @@ class SettingsDialogSuite extends munit.FunSuite {
         }
     }
 
+    // To hear the notch sound again
+    test("the current choice chosen again is set again, not by a refresh") {
+        var kind = "a"
+        val set = scala.collection.mutable.ArrayBuffer.empty[String]
+        withDialog(identity)(_.addPage("Page").addCheckComboBox("Sound", () => true, _ => (), "Kind",
+                Seq("a" -> "Ratchet", "b" -> "Click"), _ == kind, id => { kind = id; set += id })) { d =>
+            val box = onEdt(d.components.collectFirst { case c: JComboBox[?] => c }.get)
+            for (i <- Seq(0, 1, 1)) onEdt(box.setSelectedIndex(i))
+            refresh(d)
+            assertEquals(set.toSeq, Seq("a", "b", "b"))
+        }
+    }
+
     // What the dialog has stored (its changed), and how many before the click
     private val stored = scala.collection.mutable.ArrayBuffer.empty[String]
     private var storedBefore = 0
