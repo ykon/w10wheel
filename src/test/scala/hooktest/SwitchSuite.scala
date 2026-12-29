@@ -857,6 +857,8 @@ class SwitchSuite extends munit.FunSuite {
                              Seq("Settings...", "Remap Settings...", "Properties", "Pause", "About", "Exit"))
                 assertEquals(shownIn(menu),
                              Seq(DEFAULT -> true, "a & b" -> false, GAME -> false, "Pause" -> false, TEST -> false))
+                // The names never taken for HTML (PlainText)
+                assert(namesOf(menu).forall(_.getClientProperty("html.disable") == java.lang.Boolean.TRUE))
 
                 onEdt(namesOf(menu)(1).doClick(0))
                 flush()

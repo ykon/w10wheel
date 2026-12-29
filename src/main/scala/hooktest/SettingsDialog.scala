@@ -77,7 +77,7 @@ private[hooktest] object SettingsUI {
     // indent: in the units of the UI (not scaled).
     // wrap: the text wraps to the width given (WrapLabel: in a card, on a page), else on one line
     def noteRow(getNote: () => Option[(NoteKind, String)], indent: Int, wrap: Boolean = false): (JComponent, Binding) = {
-        val label = if (wrap) new WrapLabel(secondary = false) else new JLabel()
+        val label = if (wrap) new WrapLabel(secondary = false) else new PlainLabel()
         Theme.setSmall(label)
         label.setText(" ")
         val icon = new NoteIcon(NoteKind.Plain, () => label.getFontMetrics(label.getFont).getHeight)
@@ -432,7 +432,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val card = new Card
         val t = title.map(engText => {
             // Wrapped as the explanation: a long name (e.g. a warning before a button) is not cut
-            val l = if (beside.isEmpty) new WrapLabel(secondary = false) else new JLabel()
+            val l = if (beside.isEmpty) new WrapLabel(secondary = false) else new PlainLabel()
             if (heading) l.putClientProperty(FlatClientProperties.STYLE, HEADING_STYLE)
             titleIcon.foreach(kind => {
                 l.setIcon(new NoteIcon(kind, () => l.getFontMetrics(l.getFont).getHeight))
@@ -509,7 +509,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     private def comboBoxOf(items: Seq[(String, () => String)], widest: Option[() => Seq[String]],
                            isCurrent: String => Boolean, set: String => Unit) = {
         val ids = items.map(_._1)
-        val cb = new JComboBox[String]()
+        val cb = new PlainComboBox
         cb.addActionListener(_ => {
             val i = cb.getSelectedIndex
             // Also when the current choice is chosen again (e.g. to hear the notch sound again)
@@ -580,7 +580,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // getText: the text, already converted, that follows the settings. Returns what shows it again
     // alone.
     private def addTitle(getText: () => String, shownIf: () => Boolean): () => Unit = {
-        val l = new JLabel()
+        val l = new PlainLabel()
         l.putClientProperty(FlatClientProperties.STYLE, HEADING_STYLE)
         l.setBorder(new ScaledEmptyBorder(0, 4, 4, 4))
         val show = () => l.setText(getText())
@@ -668,9 +668,9 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val grid = new JPanel(new GridBagLayout())
         grid.setOpaque(false)
         rows.zipWithIndex.foreach { case ((name, value), i) =>
-            val n = new JLabel()
+            val n = new PlainLabel()
             n.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground")
-            val v = new JLabel()
+            val v = new PlainLabel()
             register(Binding(ignore, () => {
                 n.setText(conv(name))
                 v.setText(value())
@@ -743,7 +743,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val parts = addCard(Some(engText), tip, key, indent = false)
         val usable = usedIf(parts, shownIf, enabled)
         parts.words ++= choiceText +: choices
-        val choice = new JLabel()
+        val choice = new PlainLabel()
         choice.setLabelFor(input)
         val made = Seq[JComponent](choice) ++ value ++ Seq(input)
         // The input enabled while it has a use: the search shows it also when it has none
@@ -989,7 +989,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             case Some(u) => s"$low - $up $u"
             case None => s"$low - $up"
         }
-        val range = new JLabel(rangeText, SwingConstants.CENTER)
+        val range = new PlainLabel(rangeText, SwingConstants.CENTER)
         Theme.setSmall(range)
         range.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground")
         val box = new JPanel(new BorderLayout(0, UIScale.scale(3)))
@@ -1068,6 +1068,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         missingRow.setVisible(false)
         def showMissing(): Unit = missingRow.setVisible(missingNote.isDefined && someNotFound)
         list.setCellRenderer(new DefaultListCellRenderer {
+            PlainText.of(this)
+
             override def getListCellRendererComponent(l: JList[?], value: Any, index: Int,
                                                       isSelected: Boolean, cellHasFocus: Boolean): Component = {
                 super.getListCellRendererComponent(l, value, index, isSelected, cellHasFocus)
@@ -1634,6 +1636,8 @@ final class SettingsDialog(conv: String => String) {
         // The selection rounded, inside the list (as in the settings of Windows)
         nav.putClientProperty(FlatClientProperties.STYLE, "selectionArc: 8; selectionInsets: 1,0,1,0")
         nav.setCellRenderer(new DefaultListCellRenderer {
+            PlainText.of(this)
+
             // Set again for each cell: the renderer sets its own border (of the focus) each time
             private val cellBorder = new ScaledEmptyBorder(8, 12, 8, 24)
 
@@ -1679,7 +1683,7 @@ final class SettingsDialog(conv: String => String) {
             }
             def caretPositionChanged(e: InputMethodEvent): Unit = ()
         })
-        val nothingFound = new JLabel()
+        val nothingFound = new PlainLabel()
         nothingFound.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground")
         nothingFound.setVerticalAlignment(SwingConstants.TOP)
         nothingFound.setBorder(new ScaledEmptyBorder(22, 24, 12, 24))
@@ -1725,7 +1729,7 @@ final class SettingsDialog(conv: String => String) {
         listedPages :+= index
 
         // The name of the page above it, the cards under it (they scroll)
-        val header = new JLabel()
+        val header = new PlainLabel()
         header.putClientProperty(FlatClientProperties.STYLE, "font: 175%")
         header.setBorder(new ScaledEmptyBorder(16, 24, 12, 24))
         register(Binding(ignore, () => header.setText(conv(engText))))
@@ -1767,7 +1771,7 @@ final class SettingsDialog(conv: String => String) {
     }
 
     def addPropertiesLabel(engText: String): Unit = {
-        val l = new JLabel()
+        val l = new PlainLabel()
         register(Binding(ignore, () => l.setText(conv(engText))))
         addTop(l)
     }
@@ -1777,7 +1781,7 @@ final class SettingsDialog(conv: String => String) {
     // has been changed by the user.
     def addPropertiesComboBox(getItems: () => Seq[(String, String)], isCurrent: String => Boolean,
                               switchTo: String => Unit): Unit = {
-        val cb = new JComboBox[String]()
+        val cb = new PlainComboBox
         var ids = Seq.empty[String]
 
         def selectCurrent(): Unit =

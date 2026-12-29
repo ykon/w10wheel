@@ -89,7 +89,7 @@ import Cards._
 // (LineBreak; a line break of the text: a new line), within its border, after its icon (in the
 // middle of the first line, e.g. of a note). secondary: an explanation, in gray. A label: its text
 // is read by the accessibility, and its font is the theme's.
-private[hooktest] final class WrapLabel(secondary: Boolean) extends JLabel with HeightForWidth {
+private[hooktest] final class WrapLabel(secondary: Boolean) extends PlainLabel with HeightForWidth {
     setVerticalAlignment(SwingConstants.TOP)
 
     private def lineHeight: Int = getFontMetrics(getFont).getHeight
@@ -246,7 +246,7 @@ private[hooktest] final class NumberSlider(low: Int, up: Int, step: Int = 1) ext
 
 // The number of a slider: as wide as the widest (its text), so that what is beside it keeps its
 // place
-private[hooktest] final class NumberLabel(widest: String) extends JLabel {
+private[hooktest] final class NumberLabel(widest: String) extends PlainLabel {
     setHorizontalAlignment(SwingConstants.TRAILING)
 
     override def getPreferredSize: Dimension = {
