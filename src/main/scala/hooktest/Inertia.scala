@@ -278,15 +278,16 @@ object Inertia {
         }
     }
 
-    // Scroll mode starts (Windows.initScroll): with inertia if available (not in Real Wheel Mode)
-    def begin(available: Boolean): Unit = {
+    // Scroll mode starts (Windows.initScroll): with inertia if on (enabled, for all the programs or for the
+    // one scrolled, and not in Real Wheel Mode)
+    def begin(on: Boolean): Unit = {
         clear()
         movedAt = NEVER
         handledAt = NEVER
         stepAt = Host.milliseconds()
         stepCount = Host.tickCount()
         stoppedAt = None
-        active = available && enabled
+        active = on
     }
 
     // Scroll mode has ended (Context.Scroll)

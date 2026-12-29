@@ -46,6 +46,23 @@ object Apps {
     def normalizeAppEntry(entry: String): Option[String] =
         appIdOfEntry(entry).map(entryOfApp)
 
+    // An entry as the lists of programs keep it ("" if it is empty). A full path is written as Windows
+    // gives the path of a process (e.g. "/" as "\", ".."): a relative one (e.g. written in the file by
+    // hand) is kept as it is, it would be taken from the current folder. The quotes around a path are
+    // dropped (e.g. pasted from Copy as path of Explorer): no path can have one.
+    def normalizeEntry(entry: String): String = {
+        val p = entry.strip.dropWhile(_ == '"').reverse.dropWhile(_ == '"').reverse.strip
+        normalizeAppEntry(p).getOrElse {
+            try {
+                val fp = java.nio.file.Paths.get(p)
+                if (fp.isAbsolute) fp.normalize.toString else p
+            }
+            catch {
+                case _: java.nio.file.InvalidPathException => p
+            }
+        }
+    }
+
     // f called with COM initialized on the thread (STA), as the shell needs it: on a thread of its
     // own (e.g. a lookup of the settings dialog), not the Swing thread
     def withCom[A](f: => A): A = {
@@ -197,6 +214,19 @@ object Apps {
                     }
                 (entry, found)
         }
+    }
+
+    // The short name of an entry, from its text as describeEntry gives it: the name of an app (its
+    // AUMID if it has none), the file name of a program
+    def shortName(entry: String, described: String): String = appIdOfEntry(entry) match {
+        case Some(id) =>
+            val idPart = s" ($id)"
+            if (described.endsWith(idPart)) described.dropRight(idPart.length) else id
+        case None =>
+            entry.substring(entry.lastIndexWhere(c => c == '\\' || c == '/') + 1) match {
+                case "" => entry
+                case name => name
+            }
     }
 
     // The entry that excludes the program of a top-level window, as the hooks match it

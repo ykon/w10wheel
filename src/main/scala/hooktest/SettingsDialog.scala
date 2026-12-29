@@ -298,18 +298,26 @@ private[hooktest] object SettingsSearch {
             .map(c => if (c >= '\u30a1' && c <= '\u30f6') (c - 0x60).toChar else c)
 }
 
+// The settings of the item selected in a list (SettingsPage.addList), under it. title: that of an item
+// (from the item and its text in the list), already converted; hint: the text while none or several are
+// selected (English); add: adds the settings to the page, those of the item it is given (None while they
+// are not shown).
+final class ListDetails(val title: (String, String) => String, val hint: String,
+                        val add: (SettingsPage, () => Option[String]) => Unit)
+
 // A page: a card for each setting (Card), one under another: its name and its explanation (tip: an
 // English text, converted as the other texts) on the left, its control on the right (a switch for
 // an on/off setting). A change by the user sets the setting and calls changed (changedLater for a
 // number); a change by refresh (isRefreshing) does not. isReloading: the settings have been loaded
 // (Reload, a switch of the properties): a number being typed is dropped. key: the name of the
 // setting in the properties file, shown as the tooltip of the card (to find it in the file and the
-// Readme). grid: the panel of the page (its layout is set here).
+// Readme). grid: the panel of the page (its layout is set here). withRefreshing: runs what sets the
+// controls from the settings (isRefreshing meanwhile).
 final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel, register: Binding => Unit,
                                             isRefreshing: () => Boolean, changed: () => Unit,
                                             changedLater: () => Unit, setTip: (JComponent, String, Option[String]) => Unit,
                                             isReloading: () => Boolean, spinners: ArrayBuffer[JSpinner],
-                                            beforeAction: () => Unit) {
+                                            beforeAction: () => Unit, withRefreshing: (() => Unit) => Unit) {
     private val layout = grid.getLayout match {
         case l: StackLayout => l
         case _ =>
@@ -324,6 +332,11 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     private val cards = ArrayBuffer.empty[CardParts]
     // The notes out of the cards that are of some settings (addNote), with the cards of these
     private val notes = ArrayBuffer.empty[(JComponent, Seq[CardParts])]
+    // The other rows out of the cards that are not always shown, with when they are (addTitle, addHint)
+    private val rowsShownIf = ArrayBuffer.empty[(JComponent, () => Boolean)]
+    // The pages in this one (addDetails): not found by the search setting by setting, shown with the
+    // list they are of, by the uses of their own settings
+    private val inner = ArrayBuffer.empty[SettingsPage]
 
     // In the units of the UI (not scaled): the indent of an option of the setting above, the spaces
     // between the cards, and between the groups of settings (addGap)
@@ -366,13 +379,15 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             c.body.foreach { case (body, used) => body.setVisible(c.found || used()) }
         })
         notes.foreach { case (note, of) => note.setVisible(of.exists(_.card.isVisible)) }
+        rowsShownIf.foreach { case (row, shownIf) => row.setVisible(shownIf()) }
+        val hiddenInside = inner.map(_.showUsed()).contains(true)
         val grouped = cards.forall(_.listed)
         if (layout.grouped != grouped) {
             layout.grouped = grouped
             grid.revalidate()
             grid.repaint()
         }
-        before.exists(!_.isVisible)
+        hiddenInside || before.exists(!_.isVisible)
     }
 
     private def keyTip(cs: Seq[JComponent], key: Option[String]): Unit =
@@ -476,18 +491,38 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     // items: the IDs of the choices and their texts; isCurrent: whether the ID is the setting
-    private def comboBox(items: Seq[(String, String)], isCurrent: String => Boolean, set: String => Unit) = {
+    private def comboBox(items: Seq[(String, String)], isCurrent: String => Boolean, set: String => Unit) =
+        comboBoxOf(items.map { case (id, engText) => id -> (() => conv(engText)) }, None, isCurrent, set)
+
+    // The same with texts already converted, read again at each refresh (they may follow the settings).
+    // widest: the other texts that the items may have (its width does not change with them), None if
+    // they have no other.
+    private def comboBoxOf(items: Seq[(String, () => String)], widest: Option[() => Seq[String]],
+                           isCurrent: String => Boolean, set: String => Unit) = {
         val ids = items.map(_._1)
         val cb = new JComboBox[String]()
         cb.addActionListener(_ => {
             val i = cb.getSelectedIndex
-            if (i >= 0) onChange(() => set(ids(i)))
+            // Told also when the current choice is chosen again: no change (e.g. a speed of its own
+            // would be set to its first value again)
+            if (i >= 0 && !isRefreshing() && !isCurrent(ids(i))) onChange(() => set(ids(i)))
         })
+        def texts = items.map(_._2())
+        def fill(): Unit = {
+            cb.removeAllItems()
+            texts.foreach(cb.addItem)
+        }
         register(Binding(
-            () => cb.setSelectedIndex(ids.indexWhere(isCurrent)),
             () => {
-                cb.removeAllItems()
-                items.foreach { case (_, text) => cb.addItem(conv(text)) }
+                if (widest.isDefined && texts != (0 until cb.getItemCount).map(cb.getItemAt)) fill()
+                cb.setSelectedIndex(ids.indexWhere(isCurrent))
+            },
+            () => {
+                fill()
+                widest.foreach(others => {
+                    val fm = cb.getFontMetrics(cb.getFont)
+                    cb.setPrototypeDisplayValue((texts ++ others()).maxBy(fm.stringWidth))
+                })
             }))
         cb
     }
@@ -532,6 +567,55 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
     def addGap(): Unit =
         gap = true
+
+    // A title in the page, out of the cards, on one line (its end left out if it is longer than it).
+    // getText: the text, already converted, that follows the settings. Returns what shows it again
+    // alone.
+    private def addTitle(getText: () => String, shownIf: () => Boolean): () => Unit = {
+        val l = new JLabel()
+        l.putClientProperty(FlatClientProperties.STYLE, HEADING_STYLE)
+        l.setBorder(new ScaledEmptyBorder(0, 4, 4, 4))
+        val show = () => l.setText(getText())
+        register(Binding(show, ignore))
+        addRow(l)
+        rowsShownIf += ((l, shownIf))
+        show
+    }
+
+    // A text of the page, out of the cards, while it has a use (e.g. what to do to see the settings)
+    private def addHint(engText: String, shownIf: () => Boolean): Unit = {
+        val (c, binding) = noteRow(() => Some((NoteKind.Plain, conv(engText))), 4, wrap = true)
+        register(binding)
+        addRow(c)
+        rowsShownIf += ((c, shownIf))
+    }
+
+    // The settings of the item selected in a list (ListDetails), under its card (list), in a page in this
+    // one. chosen: the item whose settings are shown; textOf: its text in the list. Returns what shows
+    // them again (another item chosen), and what shows their title alone.
+    private def addDetails(list: CardParts, details: ListDetails, chosen: () => Option[String],
+                           textOf: String => String): (() => Unit, () => Unit) = {
+        val panel = new RowsPanel
+        val bindings = ArrayBuffer.empty[Binding]
+        val page = new SettingsPage(conv, panel, b => { bindings += b; register(b) }, isRefreshing, changed, changedLater,
+                                    setTip, isReloading, spinners, beforeAction, withRefreshing)
+        val showTitle = page.addTitle(() => chosen().map(item => details.title(item, textOf(item))).getOrElse(" "),
+                                      () => chosen().isDefined)
+        details.add(page, chosen)
+        page.cards.foreach(c => {
+            val used = c.used
+            c.used = () => chosen().isDefined && used()
+        })
+        page.addHint(details.hint, () => chosen().isEmpty)
+        inner += page
+        addRow(panel, top = GROUP_GAP)
+        notes += ((panel, Seq(list)))
+        lastCard = None
+        (() => {
+            withRefreshing(() => bindings.foreach(_.refresh()))
+            page.showUsed()
+        }, showTitle)
+    }
 
     // A heading at the top of the page, larger and bold (e.g. what a list of programs is for, to
     // tell the pages of the lists apart), with its explanation (tip) under it: the card of a list
@@ -637,37 +721,51 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         enableWith(parts.texts ++ made, usedIf(parts, shownIf, enabled))
     }
 
-    // A setting turned on and off, with the control of its choice (input), shown while it is on (e.g.
-    // the keyboard trigger and its key): the switch on the right of the name and the explanation, the
-    // control on a line under them after choiceText, its name (as in the settings of Windows: the
-    // explanation is not narrowed by the control). value: what it is set to, if it does not show it,
-    // before it. choices: their texts, for the search. enabled, shownIf: as addCheck, for both.
-    private def addCheckWith(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
-                             choices: Seq[String], value: Option[JLabel], input: JComponent,
-                             enabled: Option[() => Boolean], shownIf: Option[() => Boolean],
-                             tip: Option[String], key: Option[String]): Unit = {
+    // A setting (main: its control, e.g. a switch) with the control of a choice of it (input), shown while
+    // it has a use (choiceShown, e.g. the switch is on): main on the right of the name and the
+    // explanation, input on a line under them after choiceText, its name (as in the settings of Windows:
+    // the explanation is not narrowed by input). value: what input is set to, if it does not show it,
+    // before it. choices: their texts, for the search. choiceEnabled: whether input can be changed; None:
+    // as main, while it has a use. enabled, shownIf: as addCheck.
+    private def addChoiceWith(engText: String, main: JComponent, choiceText: String,
+                              choices: Seq[String], value: Option[JLabel], input: JComponent,
+                              choiceShown: () => Boolean, choiceEnabled: Option[() => Boolean],
+                              enabled: Option[() => Boolean], shownIf: Option[() => Boolean],
+                              tip: Option[String], key: Option[String]): Unit = {
         val parts = addCard(Some(engText), tip, key, indent = false)
         val usable = usedIf(parts, shownIf, enabled)
         parts.words ++= choiceText +: choices
-        val sw = toggle(get, set)
         val choice = new JLabel()
         choice.setLabelFor(input)
         val made = Seq[JComponent](choice) ++ value ++ Seq(input)
-        // The control enabled while the switch is on: the search shows it also while it is off
+        // The input enabled while it has a use: the search shows it also when it has none
         register(Binding(() => {
             val b = usable.forall(_())
             parts.texts.foreach(_.setEnabled(b))
-            sw.setEnabled(b)
-            made.foreach(_.setEnabled(b && sw.isSelected))
+            main.setEnabled(b)
+            val c = choiceEnabled.map(_()).getOrElse(b && choiceShown())
+            made.foreach(_.setEnabled(c))
         }, () => choice.setText(conv(choiceText))))
-        setControl(parts, sw, tip = tip)
+        setControl(parts, main, tip = tip)
         val body = new JPanel(new BorderLayout(UIScale.scale(16), 0))
         body.setOpaque(false)
         body.add(choice, BorderLayout.CENTER)
         body.add(value.map(v => row(Seq(v, input), 8)).getOrElse(input), BorderLayout.EAST)
         keyTip(made, key)
         parts.card.setBody(body)
-        parts.body = Some((body, () => sw.isSelected))
+        parts.body = Some((body, choiceShown))
+    }
+
+    // A setting turned on and off, with the control of its choice (addChoiceWith), shown while it is on
+    // (e.g. the keyboard trigger and its key)
+    private def addCheckWith(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
+                             choices: Seq[String], value: Option[JLabel], input: JComponent,
+                             choiceShown: Option[() => Boolean], choiceEnabled: Option[() => Boolean],
+                             enabled: Option[() => Boolean], shownIf: Option[() => Boolean],
+                             tip: Option[String], key: Option[String]): Unit = {
+        val sw = toggle(get, set)
+        addChoiceWith(engText, sw, choiceText, choices, value, input, choiceShown.getOrElse(() => sw.isSelected),
+                      choiceEnabled, enabled, shownIf, tip, key)
     }
 
     // A setting turned on and off, with the box of its choice (addCheckWith)
@@ -677,7 +775,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                          tip: Option[String] = None, key: Option[String] = None): Unit = {
         val cb = comboBox(items, isCurrent, setItem)
         cb.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(160))
-        addCheckWith(engText, get, set, choiceText, items.map(_._2), None, cb, enabled, shownIf, tip, key)
+        addCheckWith(engText, get, set, choiceText, items.map(_._2), None, cb, None, None, enabled, shownIf, tip, key)
     }
 
     // A slider of a number from low to up by step, and the label of its number with its unit (e.g. %),
@@ -707,13 +805,40 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         (s, value)
     }
 
-    // A setting turned on and off, with the slider of its number (addCheckWith, slider)
+    // A setting turned on and off, with the slider of its number (addCheckWith, slider). choiceShown,
+    // choiceEnabled: whether the number has a use and can be changed, if not only by the switch
+    // (addChoiceWith).
     def addCheckSlider(engText: String, get: () => Boolean, set: Boolean => Unit, choiceText: String,
                        low: Int, up: Int, getNumber: () => Int, setNumber: Int => Unit,
+                       choiceShown: Option[() => Boolean] = None, choiceEnabled: Option[() => Boolean] = None,
                        enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
                        tip: Option[String] = None, key: Option[String] = None): Unit = {
         val (s, value) = slider(low, up, 1, "", getNumber, setNumber, ignore)
-        addCheckWith(engText, get, set, choiceText, Nil, Some(value), s, enabled, shownIf, tip, key)
+        addCheckWith(engText, get, set, choiceText, Nil, Some(value), s, choiceShown, choiceEnabled, enabled, shownIf,
+                     tip, key)
+    }
+
+    // A box of choices whose texts follow the settings (comboBoxOf). enabled, shownIf: as addCheck.
+    def addChoice(engText: String, items: Seq[(String, () => String)], widest: () => Seq[String],
+                  isCurrent: String => Boolean, set: String => Unit,
+                  enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
+                  key: Option[String] = None): Unit = {
+        val parts = addCard(Some(engText), None, key, indent = false)
+        val cb = comboBoxOf(items, Some(widest), isCurrent, set)
+        enableWith(parts.texts :+ cb, usedIf(parts, shownIf, enabled))
+        setControl(parts, cb)
+    }
+
+    // As addChoice, with the slider of a number shown with one of the choices (choiceShown)
+    def addChoiceSlider(engText: String, items: Seq[(String, () => String)], widest: () => Seq[String],
+                        isCurrent: String => Boolean, set: String => Unit,
+                        choiceText: String, low: Int, up: Int, step: Int, unit: String,
+                        getNumber: () => Int, setNumber: Int => Unit, choiceShown: () => Boolean,
+                        enabled: Option[() => Boolean] = None, shownIf: Option[() => Boolean] = None,
+                        key: Option[String] = None): Unit = {
+        val cb = comboBoxOf(items, Some(widest), isCurrent, set)
+        val (s, value) = slider(low, up, step, unit, getNumber, setNumber, ignore)
+        addChoiceWith(engText, cb, choiceText, Nil, Some(value), s, choiceShown, None, enabled, shownIf, None, key)
     }
 
     // A number set with a slider in its card (slider), by step, with its unit (e.g. %). enabled,
@@ -892,15 +1017,18 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     // waiting): each is shown once looked up, meanwhile as it was, or as it is written and found.
     // An item still being looked up (or waiting) is not looked up again. A key typed selects the
     // next item whose text shown starts with the keys typed (SearchedList).
+    // details: the settings of an item, under the list while one is selected (ListDetails): the list is
+    // lower, for more of them to be seen with it.
     def addList(get: () => Seq[String], set: Seq[String] => Unit, adds: Seq[(String, () => Seq[String])],
                 removeText: String, sameItem: (String, String) => Boolean, describe: String => (String, Boolean),
-                tip: Option[String] = None, key: Option[String] = None, missingNote: Option[String] = None): Unit = {
+                tip: Option[String] = None, key: Option[String] = None, missingNote: Option[String] = None,
+                details: Option[ListDetails] = None): Unit = {
         val model = new DefaultListModel[ListRow]()
         val list = new SearchedList(model)
         list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
         val scroll = new JScrollPane(list, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                                      ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED)
-        scroll.setPreferredSize(new Dimension(UIScale.scale(380), UIScale.scale(260)))
+        scroll.setPreferredSize(new Dimension(UIScale.scale(380), UIScale.scale(if (details.isEmpty) 260 else 150)))
         // The items shown (set by refresh)
         var shown = Seq.empty[String]
 
@@ -967,6 +1095,27 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
         def rows = (0 until model.size).map(model.get)
         def updateRemove(): Unit = remove.setEnabled(!list.isSelectionEmpty)
+        // The item whose settings are shown (details), None if none or several are selected: set as they
+        // are refreshed, so that their controls set the item they show
+        var chosen: Option[String] = None
+        def choose(): Unit = chosen = list.getSelectedIndices match {
+            case Array(i) => shown.lift(i)
+            case _ => None
+        }
+        var showDetails: () => Unit = ignore
+        var showTitle: () => Unit = ignore
+        // The details once the click or the key that has changed the selection is handled (it may change
+        // in steps, e.g. none selected for a moment)
+        var detailsLater = false
+        def showDetailsLater(): Unit =
+            if (details.isDefined && !detailsLater) {
+                detailsLater = true
+                SwingUtilities.invokeLater(() => {
+                    detailsLater = false
+                    choose()
+                    showDetails()
+                })
+            }
         def show(items: Seq[String]): Unit = {
             // An item already shown keeps its text until it is looked up again
             val known = rows.map(r => r.item -> r).toMap
@@ -990,6 +1139,9 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 showMissing()
                 changed.foreach(i => model.set(i, row))
                 list.repaint()
+                // The title of the details alone (the selection has not changed): refreshed too, a
+                // choice open would lose the item highlighted in its list
+                if (chosen.contains(item)) showTitle()
             }
         }
 
@@ -1021,7 +1173,10 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
                 describeLater()
         })
 
-        list.addListSelectionListener(_ => updateRemove())
+        list.addListSelectionListener(_ => {
+            updateRemove()
+            showDetailsLater()
+        })
         // The change shows the items again (changed refreshes the dialog)
         def setItems(items: Seq[String]): Unit = onChange(() => set(items))
         def removeSelected(): Unit = {
@@ -1069,8 +1224,13 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             }
         })
         register(Binding(
-            // Only if they have changed: the selection is kept
-            () => { val items = get(); if (items != shown) show(items) },
+            // Only if they have changed: the selection is kept. The details refreshed after it (their
+            // bindings), also if the items have not changed (e.g. their settings: other properties).
+            () => {
+                val items = get()
+                if (items != shown) show(items)
+                choose()
+            },
             () => {
                 addButtons.foreach { case (text, _, add) => add.setText(conv(text)) }
                 remove.setText(conv(removeText))
@@ -1089,6 +1249,12 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         under.add(buttons, BorderLayout.SOUTH)
         body.add(under, BorderLayout.SOUTH)
         parts.card.setBody(body)
+        details.foreach(d => {
+            val (all, title) = addDetails(parts, d, () => chosen,
+                                          item => rows.find(_.item == item).map(_.text).getOrElse(item))
+            showDetails = all
+            showTitle = title
+        })
     }
 
     // A group of its own: the other radio buttons of the page are not unchecked. enabled, shownIf: as
@@ -1280,10 +1446,12 @@ final class SettingsDialog(conv: String => String) {
     private def setTip(c: JComponent, engText: String, key: Option[String]): Unit =
         register(Binding(ignore, () => c.setToolTipText(tipText(conv(engText), key))))
 
-    // The controls set from the settings do not change them (see SettingsPage.onChange)
+    // The controls set from the settings do not change them (see SettingsPage.onChange). Also inside
+    // another: refreshing until the outer one ends.
     private def withRefreshing(f: () => Unit): Unit = {
+        val outer = refreshing
         refreshing = true
-        try f() finally refreshing = false
+        try f() finally refreshing = outer
     }
 
     // The controls set from the settings, then the cards that have a use now shown, the others not
@@ -1588,7 +1756,8 @@ final class SettingsDialog(conv: String => String) {
         content.add(page, index.toString)
 
         val added = new SettingsPage(conv, grid, register, () => refreshing, () => applyChanged(), () => changedLater(),
-                                     setTip, () => readLists, spinners, () => { commitNumbers(); flushChanged() })
+                                     setTip, () => readLists, spinners, () => { commitNumbers(); flushChanged() },
+                                     f => withRefreshing(f))
         pages += ((added, scroll))
         added
     }

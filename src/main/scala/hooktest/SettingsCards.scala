@@ -562,6 +562,15 @@ private[hooktest] final class StackLayout extends LayoutManager2 {
     }
 }
 
+// Rows of a page that are together (e.g. the settings of the item selected in a list): one row of the
+// page, laid out as a page
+private[hooktest] final class RowsPanel(rows: StackLayout) extends JPanel(rows) with HeightForWidth {
+    def this() = this(new StackLayout)
+    setOpaque(false)
+
+    def heightFor(width: Int): Int = rows.heightFor(this, width)
+}
+
 // A page in its scroll pane: as wide as the pane (the texts wrap), as high as its rows (it scrolls)
 // or the pane
 private[hooktest] final class PagePanel extends JPanel(new StackLayout) with Scrollable {

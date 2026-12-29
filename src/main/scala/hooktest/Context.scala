@@ -119,50 +119,51 @@ object Context {
     def setPaused(b: Boolean) = Pause.mode = b
     def togglePaused(): Unit = Pause.toggleMode
 
+    // What programs have in a list (e.g. their settings), looked up by their paths and by their AUMIDs,
+    // without case (as the file system and Windows compare them). entries: each program once
+    // (ProgramList.distinct). Never changed: replaced as a whole by its list, the hooks read it as it is
+    // when they read it.
+    final class ProgramLookup[A](entries: Seq[(String, A)]) {
+        import ProgramList.keyOf
+
+        private val apps: Map[String, A] = entries.flatMap { case (e, a) => Apps.appIdOfEntry(e).map(id => keyOf(id) -> a) }.toMap
+        private val paths: Map[String, A] = entries.collect { case (e, a) if Apps.appIdOfEntry(e).isEmpty => keyOf(e) -> a }.toMap
+
+        // None (e.g. no program excluded, the default): nothing is looked up
+        def hasAny: Boolean = hasPaths || hasApps
+
+        // No path (only apps): the paths of the windows are not looked up
+        def hasPaths: Boolean = paths.nonEmpty
+
+        def ofPath(path: String): Option[A] = paths.get(keyOf(path))
+
+        // No app: the AUMIDs of the windows are not looked up (only the paths)
+        def hasApps: Boolean = apps.nonEmpty
+
+        def ofApp(appId: String): Option[A] = apps.get(keyOf(appId))
+    }
+
     // A list of programs (e.g. those in whose windows the triggers do nothing), each in a file of
     // its own (see ProgramListFile): their entries (Apps: the full paths of their .exe, and the apps
-    // by their AUMID) in the order they were added (as the settings dialog shows them), and the
-    // paths and the AUMIDs looked up without case (as the file system and Windows compare them).
-    // All replaced as a whole, never changed: the hooks read the lookup as it is when they read it.
-    // Set on the hook thread, which looks them up (onHook).
+    // by their AUMID) in the order they were added (as the settings dialog shows them). Replaced as a
+    // whole. Set on the hook thread, which looks them up (onHook).
     final class ProgramList(name: String) {
-        import ProgramList._
-
         @volatile private var __programs = Vector.empty[String]
-        @volatile private var __lookup = Lookup(Set.empty, Set.empty)
+        @volatile private var __lookup = new ProgramLookup[Unit](Nil)
 
         def programs: Vector[String] = __programs
 
         private[Context] def setPrograms(entries: Seq[String]): Unit = {
             logger.debug(s"set $name: $entries")
-            val keys = scala.collection.mutable.LinkedHashMap.empty[String, String]
-            entries.map(normalize).filter(_.nonEmpty).foreach(e => keys.getOrElseUpdate(keyOf(e), e))
-            val programs = keys.values.toVector
+            val programs = ProgramList.distinct(entries)
             __programs = programs
-            __lookup = Lookup(programs.filter(Apps.appIdOfEntry(_).isEmpty).map(keyOf).toSet,
-                              programs.flatMap(Apps.appIdOfEntry).map(keyOf).toSet)
+            __lookup = new ProgramLookup(programs.map(_ -> ()))
         }
 
-        // None (e.g. no program excluded, the default): nothing is looked up
-        def hasAny: Boolean = {
-            val l = __lookup
-            l.paths.nonEmpty || l.apps.nonEmpty
-        }
-
-        // No path (only apps): the paths of the windows are not looked up
-        def hasPaths: Boolean = __lookup.paths.nonEmpty
-
-        def containsPath(path: String): Boolean = __lookup.paths.contains(keyOf(path))
-
-        // No app: the AUMIDs of the windows are not looked up (only the paths)
-        def hasApps: Boolean = __lookup.apps.nonEmpty
-
-        def containsApp(appId: String): Boolean = __lookup.apps.contains(keyOf(appId))
+        def lookup: ProgramLookup[Unit] = __lookup
     }
 
     object ProgramList {
-        private final case class Lookup(paths: Set[String], apps: Set[String])
-
         // The upper case of the chars as Windows gives it (RtlUpcaseUnicodeChar), asked once for
         // each char not ASCII (0: not asked yet). Read and written by the hook thread and the
         // Swing thread: a char is written whole, and always the same.
@@ -187,23 +188,9 @@ object Context {
         // "ſ", "µ"), nor toUpperCase, which can change the length (e.g. "ß" to "SS")
         def keyOf(path: String): String = path.map(upcaseOf)
 
-        // A full path is written as Windows gives the path of a process (e.g. "/" as "\", ".."):
-        // a relative one (e.g. written in the file by hand) is kept as it is, it would be taken from
-        // the current folder. The quotes around a path are dropped (e.g. pasted from Copy as path
-        // of Explorer): no path can have one. An app's entry is kept as Apps writes it. The empty
-        // ones and those already in are dropped.
-        private def normalize(entry: String): String = {
-            val p = entry.strip.dropWhile(_ == '"').reverse.dropWhile(_ == '"').reverse.strip
-            Apps.normalizeAppEntry(p).getOrElse {
-                try {
-                    val fp = java.nio.file.Paths.get(p)
-                    if (fp.isAbsolute) fp.normalize.toString else p
-                }
-                catch {
-                    case _: java.nio.file.InvalidPathException => p
-                }
-            }
-        }
+        // The entries as Apps.normalizeEntry writes them, the empty ones and those already in dropped
+        def distinct(entries: Seq[String]): Vector[String] =
+            entries.map(Apps.normalizeEntry).filter(_.nonEmpty).distinctBy(keyOf).toVector
     }
 
     // The programs in whose windows the triggers do nothing
@@ -216,6 +203,25 @@ object Context {
     val hScrollPrograms = new ProgramList("hscroll")
 
     def getHScrollPrograms: Vector[String] = hScrollPrograms.programs
+
+    // The programs with settings of their own (ProgramSettings), in the order they were added, looked
+    // up when scroll mode starts (Windows.initScroll). Replaced as a whole, as ProgramList.
+    final class ProgramSettingsList {
+        @volatile private var __programs: ProgramSettings.Programs = Vector.empty
+        @volatile private var __lookup = new ProgramLookup[ProgramSettings.Overrides](Nil)
+
+        def programs: ProgramSettings.Programs = __programs
+
+        private[Context] def setPrograms(programs: ProgramSettings.Programs): Unit = {
+            logger.debug(s"set programs: $programs")
+            __programs = programs
+            __lookup = new ProgramLookup(programs)
+        }
+
+        def lookup: ProgramLookup[ProgramSettings.Overrides] = __lookup
+    }
+
+    val programSettings = new ProgramSettingsList
 
     // Two entries of the same program, as the lists compare them (the settings dialog)
     private def isSameProgram(a: String, b: String): Boolean = ProgramList.keyOf(a) == ProgramList.keyOf(b)
@@ -274,10 +280,17 @@ object Context {
         @volatile var switchingThreshold = 50 // default
     }
 
-    def isVhAdjusterMode = {
-        isHorizontalScroll && VHAdjuster.mode
-    }
-    
+    // Whether a scroll with these settings uses VH Adjuster: with the horizontal scroll only. For the
+    // scroll in progress: Windows.isVhAdjusting.
+    def usesVhAdjuster(settings: ProgramSettings.ScrollSettings): Boolean =
+        settings.horizontal && VHAdjuster.mode
+
+    // The settings of the scroll of all the programs, those that a program can have of its own
+    def commonScrollSettings: ProgramSettings.ScrollSettings =
+        ProgramSettings.ScrollSettings(horizontal = isHorizontalScroll, verticalSpeed = getVerticalScrollSpeed,
+                                       horizontalSpeed = getHorizontalScrollSpeed, inertial = Inertia.isEnabled,
+                                       realWheel = isRealWheelMode)
+
     def isVhAdjusterSwitching = VHAdjuster.method == Switching
     def isFirstPreferVertical = VHAdjuster.firstPreferVertical
     def getFirstMinThreshold = VHAdjuster.firstMinThreshold
@@ -1127,66 +1140,67 @@ object Context {
     // switch. From the settings dialog (owner), on the Swing thread (the files written there, see
     // onHook).
     private def addProperties(owner: java.awt.Window): Unit = {
-        val res = Dialog.askText(owner, convLang("Add Properties"), convLang("Properties Name"), whyInvalidPropertiesName)
+        Dialog.askText(owner, convLang("Add Properties"), convLang("Properties Name"), whyInvalidPropertiesName)
+            .foreach(addPropertiesOf(owner, _))
+    }
 
-        res.foreach(name => {
-            if (!isValidPropertiesName(name))
-                Dialog.errorMessage(s"${convLang("Invalid Name")}: $name", "Name Error")
-            else {
-                val err: Option[Throwable] = {
-                    try {
-                        storeProperties
-                        // A copy of the file (its comments, its other keys) with the settings
-                        // running, those shown: also those not stored (e.g. a read-only file,
-                        // properties not loaded), or edited in the file and not reloaded (the file's
-                        // would be copied); all the settings if the selected properties have no file
-                        // (e.g. Default not stored yet). Complete before the new file is made, which
-                        // is held until the Add is done (see Properties.NewFile): made by another
-                        // program since the name was checked, it is not replaced, and the Add fails
-                        // as for a name that exists.
-                        val lines = Properties.newLines(getSelectedPropertiesPath, currentSettings)
-                        val newFile =
-                            try Properties.NewFile.create(Properties.getPath(name), lines)
-                            catch {
-                                case _: java.nio.file.FileAlreadyExistsException =>
-                                    throw new java.io.IOException(s"${convLang("Properties of this name already exist")}: $name")
-                            }
-                        val lists = programListFiles.map(_.list.programs.toArray)
-                        try {
-                            // The lists of programs running too (the defaults: the file of earlier
-                            // properties of this name, deleted outside W10Wheel, is deleted)
-                            programListFiles.zip(lists).foreach { case (f, l) =>
-                                Properties.writeList(f.path(name), f.defaults.toArray, l)
-                            }
-                        }
+    private def addPropertiesOf(owner: java.awt.Window, name: String): Unit = {
+        if (!isValidPropertiesName(name))
+            Dialog.errorMessage(s"${convLang("Invalid Name")}: $name", "Name Error")
+        else {
+            val err: Option[Throwable] = {
+                try {
+                    storeProperties
+                    // A copy of the file (its comments, its other keys) with the settings
+                    // running, those shown: also those not stored (e.g. a read-only file,
+                    // properties not loaded), or edited in the file and not reloaded (the file's
+                    // would be copied); all the settings if the selected properties have no file
+                    // (e.g. Default not stored yet). Complete before the new file is made, which
+                    // is held until the Add is done (see Properties.NewFile): made by another
+                    // program since the name was checked, it is not replaced, and the Add fails
+                    // as for a name that exists.
+                    val lines = Properties.newLines(getSelectedPropertiesPath, currentSettings)
+                    val newFile =
+                        try Properties.NewFile.create(Properties.getPath(name), lines)
                         catch {
-                            case e: Exception =>
-                                // Not left half made (e.g. a list could not be written): the
-                                // properties file made by this Add is deleted (that file, held
-                                // since: nothing else can be at its path), they can be added again.
-                                // A list written is left: it is replaced if properties of this name
-                                // are added again.
-                                newFile.discard()
-                                throw e
+                            case _: java.nio.file.FileAlreadyExistsException =>
+                                throw new java.io.IOException(s"${convLang("Properties of this name already exist")}: $name")
                         }
-                        newFile.close()
-
-                        // Loaded from what was written, not read again from the files (released
-                        // now: another program could have them open meanwhile, e.g. scanning the
-                        // exclusions file), as by a switch: the same settings, and the other keys of
-                        // the file (e.g. the custom table) applied
-                        val p = new Properties.SProperties
-                        p.loadLines(lines)
-                        onHook(selectProperties(name, p, lists.map(Right(_))))
-                        None
+                    val lists = programListFiles.map(_.lines.toArray)
+                    try {
+                        // The lists of programs running too (the defaults: the file of earlier
+                        // properties of this name, deleted outside W10Wheel, is deleted)
+                        programListFiles.zip(lists).foreach { case (f, l) =>
+                            Properties.writeList(f.path(name), f.defaults.toArray, l)
+                        }
                     }
                     catch {
-                        case e: Exception => Some(e)
+                        case e: Exception =>
+                            // Not left half made (e.g. a list could not be written): the
+                            // properties file made by this Add is deleted (that file, held
+                            // since: nothing else can be at its path), they can be added again.
+                            // A list written is left: it is replaced if properties of this name
+                            // are added again.
+                            newFile.discard()
+                            throw e
                     }
+                    newFile.close()
+
+                    // Loaded from what was written, not read again from the files (released
+                    // now: another program could have them open meanwhile, e.g. scanning the
+                    // exclusions file), as by a switch: the same settings, and the other keys of
+                    // the file (e.g. the custom table) applied
+                    val p = new Properties.SProperties
+                    p.loadLines(lines)
+                    onHook(selectProperties(name, p, lists.map(Right(_))))
+                    None
                 }
-                err.foreach(e => Dialog.showError(owner, convLang("Add Properties"), e))
+                catch {
+                    case e: Exception => Some(e)
+                }
             }
-        })
+            err.foreach(e => Dialog.showError(owner, convLang("Add Properties"), e))
+        }
     }
 
     // The selected properties (not Default) deleted, then Default selected. Default is read first:
@@ -1257,7 +1271,7 @@ object Context {
         // The lists of programs back to their defaults (no program excluded): their files deleted,
         // also if a list was as its defaults (the file may have been made since it was read)
         programListFiles.foreach { f =>
-            f.list.setPrograms(f.defaults)
+            f.setLines(f.defaults)
             f.rewrite = true
         }
     }
@@ -1874,42 +1888,64 @@ object Context {
             message.map(msg => (NoteKind.Warning, convLang(msg)))
         }, inCard = false)
 
+        // Whether a setting has a use (Windows.initScroll): in the scroll of all the programs, or in that of
+        // one with settings of its own (e.g. the numbers of Real Wheel Mode, turned on for a program only).
+        // f: whether a scroll with these settings uses it. Several conditions in one f: in the same scroll.
+        // own: a setting that a program can have of its own, that of all is not used in its scroll then.
+        def scrolls = {
+            val common = commonScrollSettings
+            (ProgramSettings.NoOverrides, common) +:
+            programSettings.programs.map { case (_, own) => (own, common.withOverrides(own)) }
+        }
+        def usedIn(f: ProgramSettings.ScrollSettings => Boolean): () => Boolean =
+            () => scrolls.exists { case (_, settings) => f(settings) }
+        def commonUsedIn(own: ProgramSettings.Overrides => Option[Any])
+                        (f: ProgramSettings.ScrollSettings => Boolean): () => Boolean =
+            () => scrolls.exists { case (overrides, settings) => own(overrides).isEmpty && f(settings) }
+
         val scroll = dialog.addPage("Scroll")
         addBool(scroll, "Cursor Change", DataID.cursorChange, "Changes the cursor in scroll mode")
         addBool(scroll, "Horizontal Scroll", DataID.horizontalScroll, "Scrolls horizontally too\nDisable it if you do not use it")
         addBool(scroll, "Reverse Vertical Scroll", DataID.reverseScroll, "Reverses the direction of the vertical scroll")
-        addBoolIf(scroll, "Reverse Horizontal Scroll", DataID.reverseHorizontalScroll, () => isHorizontalScroll,
+        addBoolIf(scroll, "Reverse Horizontal Scroll", DataID.reverseHorizontalScroll, usedIn(_.horizontal),
                   "Reverses the direction of the horizontal scroll")
         addBool(scroll, "Swap Scroll (V.H)", DataID.swapScroll, "Swaps the vertical and the horizontal scroll")
         scroll.addGap()
         // Not with Real Wheel Mode (Windows.initScroll): a setting of another page, told by the note
-        val directUsed = () => !isRealWheelMode
-        def addSpeed(id: String, shownIf: () => Boolean, tip: String): Unit =
-            scroll.addSlider(numberLabel(id), 10, 200, () => getNumberOfName(id), n => onHook(setNumberOfName(id, n)),
-                             step = 10, unit = "%", enabled = Some(directUsed), shownIf = Some(shownIf),
+        def addSpeed(id: String, shownIf: () => Boolean, enabled: () => Boolean, tip: String): Unit =
+            scroll.addSlider(numberLabel(id), ProgramSettings.SPEED_LOW, ProgramSettings.SPEED_UP,
+                             () => getNumberOfName(id), n => onHook(setNumberOfName(id, n)),
+                             step = 10, unit = "%", enabled = Some(enabled), shownIf = Some(shownIf),
                              tip = Some(tip), key = Some(id))
-        addSpeed(DataID.verticalScrollSpeed, always, "Changes the speed of the vertical scroll")
-        addSpeed(DataID.horizontalScrollSpeed, () => isHorizontalScroll, "Changes the speed of the horizontal scroll")
+        addSpeed(DataID.verticalScrollSpeed, always, commonUsedIn(_.verticalScrollSpeed)(!_.realWheel),
+                 "Changes the speed of the vertical scroll")
+        addSpeed(DataID.horizontalScrollSpeed, commonUsedIn(_.horizontalScrollSpeed)(_.horizontal),
+                 commonUsedIn(_.horizontalScrollSpeed)(s => s.horizontal && !s.realWheel),
+                 "Changes the speed of the horizontal scroll")
         scroll.addCheckSlider("Inertial Scroll", getBool(DataID.inertialScroll), setBool(DataID.inertialScroll),
                               "Strength", 1, 10, () => getNumberOfName(DataID.inertialScrollStrength),
                               n => onHook(setNumberOfName(DataID.inertialScrollStrength, n)),
-                              enabled = Some(directUsed),
+                              // The strength also for a program with the inertia of its own
+                              choiceShown = Some(usedIn(_.inertial)),
+                              choiceEnabled = Some(usedIn(s => s.inertial && !s.realWheel)),
+                              enabled = Some(commonUsedIn(_.inertialScroll)(!_.realWheel)),
                               tip = Some("Keeps scrolling after a flick of the ball"),
                               key = Some(s"${DataID.inertialScroll}, ${DataID.inertialScrollStrength}"))
         // Of the speeds and the inertial scroll: the search shows it with them only
         scroll.addNote("The scroll speed and Inertial Scroll are not used while Real Wheel Mode is enabled", settings = 3)
         scroll.addGap()
         // The thresholds of the standard scroll: not with VH Adjuster (Windows.initStdMode)
-        addNumberIf(scroll, DataID.verticalThreshold, 0, 500, always, () => !isVhAdjusterMode,
+        addNumberIf(scroll, DataID.verticalThreshold, 0, 500, always, usedIn(!usesVhAdjuster(_)),
                     "A vertical move up to this does not scroll")
-        addNumberIf(scroll, DataID.horizontalThreshold, 0, 500, () => isHorizontalScroll, () => !isVhAdjusterMode,
+        addNumberIf(scroll, DataID.horizontalThreshold, 0, 500, usedIn(_.horizontal),
+                    usedIn(s => s.horizontal && !usesVhAdjuster(s)),
                     "A horizontal move up to this does not scroll\nToo small, the vertical scroll becomes hard to use")
         // Of the thresholds: as the note above
         scroll.addNote("The thresholds are not used while VH Adjuster is enabled", settings = 2)
 
         // Not with Real Wheel Mode: its wheel events are not accelerated (Windows.sendRealVWheel)
         val accel = dialog.addPage("Accel Table")
-        val accelUsed = () => !isRealWheelMode
+        val accelUsed = usedIn(!_.realWheel)
         val customUsed = () => !Accel.customDisabled && Accel.customTable
         val accelOn = () => accelUsed() && Accel.table
         accel.addCheck("Enabled", getBool(DataID.accelTable), setBool(DataID.accelTable), enabled = Some(accelUsed),
@@ -1958,18 +1994,19 @@ object Context {
         val realWheel = dialog.addPage("Real Wheel Mode")
         addBool(realWheel, "Enabled", DataID.realWheelMode,
                 "Scrolls as a real wheel does, a notch at a time\nThe accel table, the scroll speed and Inertial Scroll are not used")
+        val realWheelUsed = usedIn(_.realWheel)
         realWheel.addGap()
-        addNumberIf(realWheel, DataID.wheelDelta, 10, 500, () => isRealWheelMode, always,
+        addNumberIf(realWheel, DataID.wheelDelta, 10, 500, realWheelUsed, always,
                     "The wheel value of a notch (a usual mouse sends 120)")
-        addNumberIf(realWheel, DataID.vWheelMove, 10, 500, () => isRealWheelMode, always,
+        addNumberIf(realWheel, DataID.vWheelMove, 10, 500, realWheelUsed, always,
                     "The vertical move made into a notch")
         // With Horizontal Scroll only (Windows.sendRealHWheel)
-        addNumberIf(realWheel, DataID.hWheelMove, 10, 500, () => isRealWheelMode, () => isHorizontalScroll,
+        addNumberIf(realWheel, DataID.hWheelMove, 10, 500, realWheelUsed, usedIn(s => s.realWheel && s.horizontal),
                     "The horizontal move made into a notch\nUsed when Horizontal Scroll is enabled")
         realWheel.addGap()
-        addBoolIf(realWheel, "Quick first response", DataID.quickFirst, () => isRealWheelMode,
+        addBoolIf(realWheel, "Quick first response", DataID.quickFirst, realWheelUsed,
                   "Sends the first notch whatever the move (else after half of the move)")
-        addBoolIf(realWheel, "Quick turn response", DataID.quickTurn, () => isRealWheelMode,
+        addBoolIf(realWheel, "Quick turn response", DataID.quickTurn, realWheelUsed,
                   "Sends a notch at once when the move turns back, whatever the move")
         realWheel.addGap()
         // The vertical wheel only (Windows.sendRealVWheel). Checking it, choosing a sound or changing
@@ -1985,53 +2022,66 @@ object Context {
                                        onHook(setNotchSoundType(id))
                                        NotchSound.preview()
                                    },
-                                   shownIf = Some(() => isRealWheelMode),
+                                   shownIf = Some(realWheelUsed),
                                    tip = Some("Plays a click for each notch of the vertical wheel"),
                                    key = Some(s"${DataID.notchSound}, ${DataID.notchSoundType}"))
         realWheel.addSlider(numberLabel(DataID.notchSoundVolume), 1, 100, () => getNumberOfName(DataID.notchSoundVolume),
                             n => onHook(setNumberOfName(DataID.notchSoundVolume, n)),
                             chosen = () => NotchSound.preview(),
-                            shownIf = Some(() => isRealWheelMode && NotchSound.isEnabled),
+                            shownIf = Some(() => realWheelUsed() && NotchSound.isEnabled),
                             tip = Some("The volume of the notch sound (the volume mixer of Windows also sets it)"),
                             key = Some(DataID.notchSoundVolume))
 
-        // Used with Horizontal Scroll only (isVhAdjusterMode)
+        // Used with Horizontal Scroll only (usesVhAdjuster)
+        val vhAdjusterUsed = usedIn(usesVhAdjuster)
         val vhAdjuster = dialog.addPage("VH Adjuster")
         vhAdjuster.addCheck("Enabled", getBool(DataID.vhAdjusterMode), setBool(DataID.vhAdjusterMode),
-                            enabled = Some(() => isHorizontalScroll),
+                            enabled = Some(usedIn(_.horizontal)),
                             tip = Some("Scrolls in one direction at a time, vertical or horizontal"),
                             key = Some(DataID.vhAdjusterMode))
         vhAdjuster.addRadioButtons(Seq(DataID.Fixed -> "Fixed", DataID.Switching -> "Switching"),
                                    id => getVhAdjusterMethod(id) == VHAdjuster.method, id => onHook(setVhAdjusterMethod(id)),
-                                   shownIf = Some(() => isVhAdjusterMode),
+                                   shownIf = Some(vhAdjusterUsed),
                                    tip = Some("Fixed: the direction of the larger first move\nSwitching: also switched by a move above the switching threshold"),
                                    key = Some(DataID.vhAdjusterMethod))
         vhAdjuster.addGap()
-        addBoolIf(vhAdjuster, "Prefer vertical first", DataID.firstPreferVertical, () => isVhAdjusterMode,
+        addBoolIf(vhAdjuster, "Prefer vertical first", DataID.firstPreferVertical, vhAdjusterUsed,
                   "The first direction prefers vertical")
-        addNumberIf(vhAdjuster, DataID.firstMinThreshold, 1, 10, () => isVhAdjusterMode, always,
+        addNumberIf(vhAdjuster, DataID.firstMinThreshold, 1, 10, vhAdjusterUsed, always,
                     "The first direction is decided by a move above this (smaller moves are ignored)")
         // For Switching only (Windows.switchVHD)
-        addNumberIf(vhAdjuster, DataID.switchingThreshold, 10, 500, () => isVhAdjusterMode && isVhAdjusterSwitching, always,
+        addNumberIf(vhAdjuster, DataID.switchingThreshold, 10, 500, () => vhAdjusterUsed() && isVhAdjusterSwitching, always,
                     "A move above this switches the direction (Switching)")
         vhAdjuster.addNote("Used when Horizontal Scroll is enabled")
 
         // A page of a list of programs, the same for each list with its texts: a heading (what the
         // list is for, to tell the pages apart at a glance), the list with Add from Window and
         // Browse (their dialogs titled windowsTitle and programsTitle) and Remove, tip on the
-        // heading and the list
-        def addProgramListPage(title: String, heading: String, list: ProgramList, windowsTitle: String,
-                               programsTitle: String, tip: String): Unit = {
+        // heading and the list. details: the settings of a program, under the list.
+        def addListPage(title: String, heading: String, get: () => Seq[String], set: Seq[String] => Unit,
+                        windowsTitle: String, programsTitle: String, tip: String,
+                        details: Option[ListDetails] = None): Unit = {
             val page = dialog.addPage(title)
             page.addHeading(heading, tip = Some(tip))
-            page.addList(() => list.programs, items => onHook(list.setPrograms(items)),
+            page.addList(get, items => onHook(set(items)),
                          Seq("Add from Window..." -> (() => askWindows(windowsTitle, owner)),
                              "Browse..." -> (() => askPrograms(programsTitle, owner))),
                          "Remove", isSameProgram, item => Apps.withCom(Apps.describeEntry(item)),
                          tip = Some(tip),
-                         missingNote = Some("A warning icon: not found (e.g. uninstalled, or updated to another folder)"))
+                         missingNote = Some("A warning icon: not found (e.g. uninstalled, or updated to another folder)"),
+                         details = details)
         }
+        def addProgramListPage(title: String, heading: String, list: ProgramList, windowsTitle: String,
+                               programsTitle: String, tip: String): Unit =
+            addListPage(title, heading, () => list.programs, list.setPrograms, windowsTitle, programsTitle, tip)
 
+        addListPage("Program Settings", "Settings by Program", () => programSettings.programs.map(_._1),
+                    entries => programSettings.setPrograms(ProgramSettings.withEntries(entries, programSettings.programs)),
+                    "Select windows to add", "Select programs to add", PROGRAM_SETTINGS_TIP,
+                    Some(new ListDetails(
+                        (entry, described) => java.text.MessageFormat.format(convLang("Settings of {0}"),
+                                                                             Apps.shortName(entry, described)),
+                        "Select one program to change its settings", addProgramSettings)))
         addProgramListPage("Excluded Programs", "Scrolling Disabled", exclusions,
                            "Select windows to exclude", "Select programs to exclude", EXCLUDED_PROGRAMS_TIP)
         addProgramListPage("H-Scroll Compatibility", "Horizontal Scroll by Scroll Bar", hScrollPrograms,
@@ -2056,6 +2106,66 @@ object Context {
                                        "FlatLaf" -> (() => "Apache-2.0")))
 
         dialog
+    }
+
+    // The settings of the program selected in the list (ProgramSettings): each as for all the programs (its
+    // value told, e.g. On) or its own. Grayed and shown as on the page Scroll, by the settings that the
+    // program has with those of all.
+    private def addProgramSettings(page: SettingsPage, selected: () => Option[String]): Unit = {
+        import ProgramSettings.{ Overrides, ScrollSettings }
+
+        def own: Overrides =
+            selected().map(ProgramSettings.find(_, programSettings.programs)).getOrElse(ProgramSettings.NoOverrides)
+        def used: ScrollSettings = commonScrollSettings.withOverrides(own)
+        def change(f: Overrides => Overrides): Unit =
+            selected().foreach(entry => onHook {
+                programSettings.setPrograms(ProgramSettings.update(entry, f, programSettings.programs))
+            })
+        val COMMON = "common"
+        val OWN = "own"
+        def commonText(value: String) = java.text.MessageFormat.format(convLang("Global setting ({0})"), value)
+        def onOff(b: Boolean) = convLang(if (b) "On" else "Off")
+        val notRealWheel = Some(() => !used.realWheel)
+
+        def addSwitch(engText: String, id: String, common: ScrollSettings => Boolean, get: Overrides => Option[Boolean],
+                      set: (Overrides, Option[Boolean]) => Overrides, enabled: Option[() => Boolean] = None): Unit = {
+            val values = Seq(COMMON -> None, "on" -> Some(true), "off" -> Some(false))
+            page.addChoice(engText,
+                           values.map { case (choice, value) =>
+                               choice -> (() => value.map(onOff).getOrElse(commonText(onOff(common(commonScrollSettings)))))
+                           },
+                           () => Seq(true, false).map(b => commonText(onOff(b))),
+                           choice => values.contains(choice -> get(own)),
+                           choice => values.find(_._1 == choice).foreach { case (_, value) => change(set(_, value)) },
+                           enabled = enabled, key = Some(id))
+        }
+        def addSpeed(id: String, common: ScrollSettings => Int, get: Overrides => Option[Int],
+                     set: (Overrides, Option[Int]) => Overrides, shownIf: Option[() => Boolean] = None): Unit = {
+            def commonSpeed = common(commonScrollSettings)
+            def text(n: Int) = commonText(s"$n%")
+            page.addChoiceSlider(numberLabel(id),
+                                 Seq(COMMON -> (() => text(commonSpeed)), OWN -> (() => convLang("Custom"))),
+                                 () => Seq(text(ProgramSettings.SPEED_UP)),
+                                 choice => choice == (if (get(own).isDefined) OWN else COMMON),
+                                 // Its own from that of all
+                                 choice => change(set(_, Option.when(choice == OWN)(commonSpeed))),
+                                 "Speed", ProgramSettings.SPEED_LOW, ProgramSettings.SPEED_UP, 10, "%",
+                                 () => get(own).getOrElse(commonSpeed), n => change(set(_, Some(n))),
+                                 () => get(own).isDefined, enabled = notRealWheel, shownIf = shownIf, key = Some(id))
+        }
+
+        addSwitch("Horizontal Scroll", DataID.horizontalScroll, _.horizontal, _.horizontalScroll,
+                  (o, v) => o.copy(horizontalScroll = v))
+        addSpeed(DataID.verticalScrollSpeed, _.verticalSpeed, _.verticalScrollSpeed,
+                 (o, v) => o.copy(verticalScrollSpeed = v))
+        addSpeed(DataID.horizontalScrollSpeed, _.horizontalSpeed, _.horizontalScrollSpeed,
+                 (o, v) => o.copy(horizontalScrollSpeed = v), shownIf = Some(() => used.horizontal))
+        addSwitch("Inertial Scroll", DataID.inertialScroll, _.inertial, _.inertialScroll,
+                  (o, v) => o.copy(inertialScroll = v), enabled = notRealWheel)
+        page.addNote("The scroll speed and Inertial Scroll are not used while Real Wheel Mode is enabled", settings = 3)
+        page.addGap()
+        addSwitch("Real Wheel Mode", DataID.realWheelMode, _.realWheel, _.realWheelMode,
+                  (o, v) => o.copy(realWheelMode = v))
     }
 
     private val AboutPage = "About"
@@ -2090,6 +2200,9 @@ object Context {
             .filter(f => f.isFile && f.getName.toLowerCase(java.util.Locale.ROOT).endsWith(".exe"))
             .map(_.toPath.toAbsolutePath.normalize.toString)
     }
+
+    private val PROGRAM_SETTINGS_TIP =
+        "The programs that scroll with settings of their own\nJudged by the window under the cursor when the scroll starts"
 
     private val EXCLUDED_PROGRAMS_TIP =
         "The programs whose windows have scrolling disabled\nJudged by the window under the cursor when a trigger is pressed"
@@ -2509,13 +2622,15 @@ object Context {
             None
     }
 
-    // A list of programs of the properties (ProgramList), in a file of its own (Properties.getListPath
-    // with ext), as it was read from it, or last stored: written when they differ (storeList). Its
+    // A list of programs of the properties (ProgramList, or ProgramSettingsList), in a file of its own
+    // (Properties.getListPath with ext): getLines, the lines of the file for the list as it runs, and
+    // setLines, the list set from lines. As it was read from it, or last stored: written when they differ (storeList). Its
     // file not found: the defaults. If the file could not be read (not loaded, e.g. locked by
     // another program): none (kept at a Reload, see applyList), and its changes are not stored
     // (they would replace the file), which the settings dialog tells (notRead, notSaved). Under the
     // lock of the stores (storeLock), as the settings.
-    private final class ProgramListFile(val list: ProgramList, val ext: String, val defaults: Vector[String],
+    private final class ProgramListFile(getLines: () => Vector[String], val setLines: Seq[String] => Unit,
+                                        val ext: String, val defaults: Vector[String],
                                         val notRead: String, val notSaved: String) {
         val file = new FileState
         @volatile var stored = Vector.empty[String]
@@ -2528,13 +2643,15 @@ object Context {
 
         def path(name: String): java.nio.file.Path = Properties.getListPath(ext, name)
 
+        def lines: Vector[String] = getLines()
+
         // Its changes are not stored yet (or could not be)
-        def unstored: Boolean = rewrite || list.programs != stored
+        def unstored: Boolean = rewrite || lines != stored
     }
 
     // The excluded programs: none by default
     private val exclusionsFile =
-        new ProgramListFile(exclusions, Properties.EXCLUSIONS_EXT, Vector.empty,
+        new ProgramListFile(() => exclusions.programs, exclusions.setPrograms, Properties.EXCLUSIONS_EXT, Vector.empty,
                             "The exclusions file could not be read: changes are not saved",
                             "The changes could not be saved to the exclusions file")
 
@@ -2552,13 +2669,23 @@ object Context {
     // removed. Set as it is: the window scrolled is found when scroll mode starts
     // (Windows.initHScroll).
     private val hScrollFile =
-        new ProgramListFile(hScrollPrograms, Properties.HSCROLL_EXT,
+        new ProgramListFile(() => hScrollPrograms.programs, hScrollPrograms.setPrograms, Properties.HSCROLL_EXT,
                             Vector(java.nio.file.Paths.get(windowsFolder, "explorer.exe").toString),
                             "The H-Scroll Compatibility file could not be read: changes are not saved",
                             "The changes could not be saved to the H-Scroll Compatibility file")
 
+    // The settings of the programs: none by default. No scroll goes on with those of the list replaced:
+    // set by a load, or by Reset to defaults, in the same step on the hook thread as the settings
+    // (applySelected, setDefaults), which leave scroll mode (applyProperties).
+    private val programSettingsFile =
+        new ProgramListFile(() => ProgramSettings.toLines(programSettings.programs),
+                            lines => programSettings.setPrograms(ProgramSettings.parse(lines)),
+                            Properties.PROGRAMS_EXT, Vector.empty,
+                            "The program settings file could not be read: changes are not saved",
+                            "The changes could not be saved to the program settings file")
+
     // The lists of the properties, in this order (e.g. the lists read by readLists)
-    private val programListFiles = Seq(exclusionsFile, hScrollFile)
+    private val programListFiles = Seq(exclusionsFile, hScrollFile, programSettingsFile)
 
     // The lists of programs of the properties name read (on the thread that reads their properties
     // file, see onHook), in the order of programListFiles: why if one cannot be
@@ -2583,21 +2710,21 @@ object Context {
     // other properties).
     private def applyList(f: ProgramListFile, name: String, read: Either[Throwable, Array[String]]): Unit = {
         read match {
-            case Right(paths) =>
+            case Right(lines) =>
                 f.file.storeError = None
                 f.rewrite = false
-                f.list.setPrograms(paths.toSeq)
+                f.setLines(lines.toSeq)
                 f.file.loaded = true
                 f.file.loadError = None
-                // As they run (setPrograms drops the duplicates): not written again until changed
-                f.stored = f.list.programs
+                // As they run (e.g. the duplicates dropped): not written again until changed
+                f.stored = f.lines
             case Left(e) =>
                 f.file.loaded = false
                 f.file.loadError = Some(e)
                 if (!f.name.contains(name)) {
                     f.file.storeError = None
                     f.rewrite = false
-                    f.list.setPrograms(Seq.empty)
+                    f.setLines(Seq.empty)
                     f.stored = Vector.empty
                 }
         }
@@ -2615,7 +2742,7 @@ object Context {
     // With the settings (storeProperties), for the properties of name: only if its file has been read
     // (whether the settings have been or not) and it has changed. The whole file written, or deleted if the list is the defaults.
     private def storeList(f: ProgramListFile, name: String): Unit = {
-        val current = f.list.programs
+        val current = f.lines
         if (f.file.loaded && f.unstored) {
             try {
                 Properties.writeList(f.path(name), f.defaults.toArray, current.toArray)
@@ -2805,8 +2932,8 @@ object Context {
         setNum(DataID.scrollLocktime, 150, 500)
         setNum(DataID.verticalThreshold , 0, 500)
         setNum(DataID.horizontalThreshold, 0, 500)
-        setNum(DataID.verticalScrollSpeed, 10, 200)
-        setNum(DataID.horizontalScrollSpeed, 10, 200)
+        setNum(DataID.verticalScrollSpeed, ProgramSettings.SPEED_LOW, ProgramSettings.SPEED_UP)
+        setNum(DataID.horizontalScrollSpeed, ProgramSettings.SPEED_LOW, ProgramSettings.SPEED_UP)
 
         setNum(DataID.wheelDelta, 10, 500)
         setNum(DataID.vWheelMove, 10, 500)
@@ -3105,6 +3232,11 @@ object Context {
         def needsKeyboardHook(on: Boolean): Boolean = Context.needsKeyboardHook(on)
         def setExcludedPrograms(entries: Seq[String]): Unit = exclusions.setPrograms(entries)
         def setHScrollPrograms(entries: Seq[String]): Unit = hScrollPrograms.setPrograms(entries)
+        def setProgramSettings(programs: (String, ProgramSettings.Overrides)*): Unit =
+            programSettings.setPrograms(programs.toVector)
+        // Add with a name, and Delete of the selected properties (its confirmation: Dialog.showPane)
+        def addProperties(name: String): Unit = addPropertiesOf(null, name)
+        def deleteProperties(): Unit = Context.deleteProperties(null)
         // Reset to defaults, without its confirmation (on the test's thread: no hook thread runs)
         def resetToDefaults(): Unit = {
             setDefaults()
@@ -3136,7 +3268,7 @@ object Context {
         def forgetLoaded(): Unit = storeLock.synchronized {
             propertiesFile.loaded = false
             programListFiles.foreach { f =>
-                f.list.setPrograms(Seq.empty)
+                f.setLines(Seq.empty)
                 f.file.loaded = false
                 f.name = None
             }

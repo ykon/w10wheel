@@ -547,13 +547,14 @@ object Properties {
         Files.delete(getPath(name))
     }
 
-    // The lists of programs of the properties of name (the excluded programs, and those sent the
-    // horizontal scroll as WM_HSCROLL) are in files of their own, beside theirs (as W10Wheel.NET
-    // keeps them), one of each extension: .W10Wheel.<ext> (Default), .W10Wheel.<name>.<ext>. Not
+    // The lists of programs of the properties of name (the excluded programs, those sent the horizontal
+    // scroll as WM_HSCROLL, and those with settings of their own) are in files of their own, beside
+    // theirs (as W10Wheel.NET keeps them), one of each extension: .W10Wheel.<ext> (Default), .W10Wheel.<name>.<ext>. Not
     // keys of the properties: a path can have "#", which starts a comment there. Not .txt files,
     // which could be edited by mistake.
     val EXCLUSIONS_EXT = "exclusions"
     val HSCROLL_EXT = "hscroll"
+    val PROGRAMS_EXT = "programs"
 
     def getListPath(ext: String, name: String): Path = {
         if (name == DEFAULT_DEF)
@@ -568,8 +569,8 @@ object Properties {
     private def isDefaultList(defaults: Array[String], entries: Array[String]): Boolean =
         entries.map(Context.ProgramList.keyOf).sameElements(defaults.map(Context.ProgramList.keyOf))
 
-    // A path on each line (no comments), the spaces at the ends and the empty lines ignored. Not
-    // found: the defaults of the list (an empty file: none). Another error (e.g. locked) is thrown.
+    // A path on each line (no comments; the settings of the programs: see ProgramSettings.parse), the
+    // spaces at the ends and the empty lines ignored. Not found: the defaults of the list (an empty file: none). Another error (e.g. locked) is thrown.
     def readList(path: Path, defaults: Array[String]): Array[String] = {
         try {
             TextFile.read(path).map(_.strip).filter(_.nonEmpty).toArray

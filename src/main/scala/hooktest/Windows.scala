@@ -25,6 +25,8 @@ import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 
 import java.util.Random
 
+import ProgramSettings.ScrollSettings
+
 object Windows {
     private val ctx = Context
     private val logger = Logger.getLogger()
@@ -1017,17 +1019,22 @@ object Windows {
     private var fixedVHD: VHDirection = NonDirection
     private var latestVHD: VHDirection = NonDirection
 
-    private def initFuncs: Unit = {
+    // Whether VH Adjuster is used in the scroll in progress (initScroll): the program scrolled may have
+    // its own Horizontal Scroll
+    private var vhAdjusting = false
+    def isVhAdjusting: Boolean = vhAdjusting
+
+    private def initFuncs(settings: ScrollSettings): Unit = {
         addAccelIf = if (ctx.isAccelTable) addAccel else passInt
         swapIf = if (ctx.isSwapScroll) swapIfOn else swapIfOff
 
         reverseIfV = if (ctx.isReverseVerticalScroll) passInt else reverseIfFlip
         reverseIfH = if (ctx.isReverseHorizontalScroll) reverseIfFlip else passInt
 
-        sendVWheel = if (ctx.isRealWheelMode) sendRealVWheel else sendDirectVWheel
-        sendHWheel = if (ctx.isRealWheelMode) sendRealHWheel else sendDirectHWheel
+        sendVWheel = if (settings.realWheel) sendRealVWheel else sendDirectVWheel
+        sendHWheel = if (settings.realWheel) sendRealHWheel else sendDirectHWheel
 
-        sendWheelIf = if (ctx.isHorizontalScroll && ctx.isVhAdjusterMode) sendWheelVHA else sendWheelStd
+        sendWheelIf = if (vhAdjusting) sendWheelVHA else sendWheelStd
     }
 
     private def initAccelTable: Unit = {
@@ -1035,9 +1042,9 @@ object Windows {
         accelMultiplier = ctx.getAccelMultiplier
     }
 
-    private def initSpeed: Unit = {
-        vSpeed = ctx.getVerticalScrollSpeed
-        hSpeed = ctx.getHorizontalScrollSpeed
+    private def initSpeed(settings: ScrollSettings): Unit = {
+        vSpeed = settings.verticalSpeed
+        hSpeed = settings.horizontalSpeed
         vSpeedRest = 0
         hSpeedRest = 0
     }
@@ -1059,31 +1066,44 @@ object Windows {
         switchVHDif = if (ctx.isVhAdjusterSwitching) switchVHD else switchVHDifNone
     }
 
-    private def initStdMode: Unit = {
+    private def initStdMode(settings: ScrollSettings): Unit = {
         verticalThreshold = ctx.getVerticalThreshold
         horizontalThreshold = ctx.getHorizontalThreshold
-        sendWheelStdIfHorizontal = if (ctx.isHorizontalScroll) sendWheelStdHorizontal else sendWheelStdNone
+        sendWheelStdIfHorizontal = if (settings.horizontal) sendWheelStdHorizontal else sendWheelStdNone
     }
 
-    // hasPoint: false if the start point is not known (the keyboard trigger's, the cursor position
-    // could not be read): no window is looked up at it
+    // The settings of the scroll: those of all the programs, with those of the program of the window at
+    // its start point, if it has some of its own (Context.programSettings). Decided here for the whole
+    // scroll: nothing after it reads them again (Context), also if the cursor is over another program
+    // then. hasPoint: false if the start point is not known (the keyboard trigger's, the cursor position
+    // could not be read): no window then.
     def initScroll(hasPoint: Boolean = true): Unit = {
         scrollStartPoint = ctx.getScrollStartPoint
-        initFuncs
+        // Found once, if it is needed: the program with settings and the one of H-Scroll Compatibility
+        // are those of the window scrolled (found again, it could be another meanwhile, e.g. a popup)
+        lazy val window: HWND =
+            if (hasPoint) Host.windowFromPoint(new POINT(scrollStartPoint._1, scrollStartPoint._2)) else null
+        val settings = {
+            val common = ctx.commonScrollSettings
+            val programs = ctx.programSettings.lookup
+            if (programs.hasAny) findWindow(programs, window).fold(common)(common.withOverrides) else common
+        }
+        vhAdjusting = ctx.usesVhAdjuster(settings)
+        initFuncs(settings)
 
         if (ctx.isAccelTable)
             initAccelTable
-        initSpeed
-        if (ctx.isRealWheelMode)
+        initSpeed(settings)
+        if (settings.realWheel)
             initRealWheelMode
 
-        if (ctx.isVhAdjusterMode)
+        if (vhAdjusting)
             initVhAdjusterMode
         else
-            initStdMode
+            initStdMode(settings)
 
-        initHScroll(hasPoint)
-        Inertia.begin(available = !ctx.isRealWheelMode)
+        initHScroll(settings, window)
+        Inertia.begin(on = settings.inertial && !settings.realWheel)
     }
 
     // A wheel delta of the inertial scroll, sent where scroll mode started as those of the moves
@@ -1475,54 +1495,52 @@ object Windows {
         res
     }
 
-    // The program of a process in a list (Context.ProgramList): by its path, or by its app (a
-    // packaged program, or the CoreWindow of a UWP app), each looked up only if one of its kind is
+    // What the program of a process has in a list (Context.ProgramLookup): by its path, or by its app
+    // (a packaged program, or the CoreWindow of a UWP app), each looked up only if one of its kind is
     // in the list
-    private def isListedProcess(list: Context.ProgramList, processId: Int): Boolean =
-        (list.hasPaths && Host.fullPathOfProcess(processId).exists(list.containsPath)) ||
-        (list.hasApps && Host.appIdOfProcess(processId).exists(list.containsApp))
+    private def findProcess[A](list: Context.ProgramLookup[A], processId: Int): Option[A] = {
+        def byPath = if (list.hasPaths) Host.fullPathOfProcess(processId).flatMap(list.ofPath) else None
+        def byApp = if (list.hasApps) Host.appIdOfProcess(processId).flatMap(list.ofApp) else None
+        byPath.orElse(byApp)
+    }
 
-    // A frame of a UWP app (of ApplicationFrameHost.exe) whose app is in a list
-    private def isListedFrame(list: Context.ProgramList, hWnd: HWND): Boolean =
-        list.hasApps && Host.appIdOfFrame(hWnd).exists(list.containsApp)
+    // What the app of a frame of a UWP app (of ApplicationFrameHost.exe) has in a list
+    private def findFrame[A](list: Context.ProgramLookup[A], hWnd: HWND): Option[A] =
+        if (list.hasApps) Host.appIdOfFrame(hWnd).flatMap(list.ofApp) else None
 
-    // Whether the window at pt (of the hook: physical coordinates, as WindowFromPoint takes them,
-    // the JVM being per-monitor DPI aware) is of a program in a list (e.g. Context.exclusions), the
-    // one the input goes to. The program of its top-level window too, if it is another: a child
-    // window can be of another process, e.g. the content of WebView2 (msedgewebview2.exe) in the
-    // window of an app. A UWP app: the window found is often of ApplicationFrameHost.exe (its frame,
-    // the top-level window), not of the app: the app of the frame (Host.appIdOfFrame) is looked up
-    // then. It runs in the hook (e.g. at a down of a trigger only): with an empty list (e.g. no
-    // program excluded, the default), nothing is looked up; with no app in it, only the paths.
-    private def isListedWindowAt(list: Context.ProgramList, pt: POINT): Boolean =
-        list.hasAny && isListedWindow(list, Host.windowFromPoint(pt))
-
-    // The same for a window found at a point (WindowFromPoint: null if none), e.g. the one whose
-    // scroll bar is looked for then (initHScroll): not found again, it could be another meanwhile
-    private def isListedWindow(list: Context.ProgramList, hWnd: HWND): Boolean = {
-        if (hWnd == null)
-            false
+    // What the program of a window has in a list (e.g. Context.exclusions), None if it is not in it.
+    // The window: one found at a point (WindowFromPoint, null if none; the point of the hook: physical
+    // coordinates, as WindowFromPoint takes them, the JVM being per-monitor DPI aware), the one the
+    // input goes to. The program of its top-level window next, if it is another: a child window can be
+    // of another process, e.g. the content of WebView2 (msedgewebview2.exe) in the window of an app. A
+    // UWP app: the window found is often of ApplicationFrameHost.exe (its frame, the top-level window),
+    // not of the app: the app of the frame (Host.appIdOfFrame) is looked up then. It runs in the hook
+    // (e.g. at a down of a trigger only): with an empty list (e.g. no program excluded, the default),
+    // nothing is looked up; with no app in it, only the paths.
+    private def findWindow[A](list: Context.ProgramLookup[A], hWnd: HWND): Option[A] = {
+        if (hWnd == null || !list.hasAny)
+            None
         else {
+            def ofProcess(pid: Int) = if (pid != 0) findProcess(list, pid) else None
             val pid = Host.processIdOfWindow(hWnd)
-            if (pid != 0 && isListedProcess(list, pid))
-                true
-            else {
-                val found = Host.rootWindow(hWnd)
-                val root = if (found == null) hWnd else found
+            ofProcess(pid).orElse {
+                val root = Option(Host.rootWindow(hWnd)).getOrElse(hWnd)
                 val rootPid = if (root == hWnd) pid else Host.processIdOfWindow(root)
-                (rootPid != pid && rootPid != 0 && isListedProcess(list, rootPid)) || isListedFrame(list, root)
+                (if (rootPid != pid) ofProcess(rootPid) else None).orElse(findFrame(list, root))
             }
         }
     }
 
     // The window at pt is of an excluded program (Context.exclusions)
-    def isExcludedWindowAt(pt: POINT): Boolean =
-        isListedWindowAt(ctx.exclusions, pt)
+    def isExcludedWindowAt(pt: POINT): Boolean = {
+        val list = ctx.exclusions.lookup
+        list.hasAny && findWindow(list, Host.windowFromPoint(pt)).isDefined
+    }
 
     // For the keyboard trigger: the window under the cursor, where it scrolls (not excluded if the
     // cursor position cannot be read)
     def isExcludedWindowAtCursor: Boolean =
-        ctx.exclusions.hasAny && getCursorPos.exists(isExcludedWindowAt)
+        ctx.exclusions.lookup.hasAny && getCursorPos.exists(isExcludedWindowAt)
 
     // A horizontal ScrollBar control (not a size box or grip), enabled and shown, of some size (not
     // folded to none, shown still)
@@ -1588,20 +1606,16 @@ object Windows {
             onlyBarIn()
     }
 
-    // When scroll mode starts: the scroll bar of H-Scroll Compatibility at its start point if the
-    // horizontal scroll is used and the window there is of a program in its list (looked up only
-    // then: with an empty list, nothing), else None (WM_MOUSEHWHEEL)
-    private def initHScroll(hasPoint: Boolean): Unit = {
+    // When scroll mode starts: the scroll bar of H-Scroll Compatibility in the window at its start
+    // point (window, found when it is asked) if the horizontal scroll is used and the window is of a
+    // program in its list (looked up only then: with an empty list, nothing), else None
+    // (WM_MOUSEHWHEEL)
+    private def initHScroll(settings: ScrollSettings, window: => HWND): Unit = {
         hScrollRest = 0
+        val programs = ctx.hScrollPrograms.lookup
         hScrollTarget =
-            if (hasPoint && ctx.isHorizontalScroll && ctx.hScrollPrograms.hasAny) {
-                // The window found once: the one in the list is the one scrolled
-                val pt = new POINT(scrollStartPoint._1, scrollStartPoint._2)
-                val hWnd = Host.windowFromPoint(pt)
-                if (isListedWindow(ctx.hScrollPrograms, hWnd)) hScrollTargetOf(hWnd) else None
-            }
-            else
-                None
+            if (settings.horizontal && programs.hasAny && findWindow(programs, window).isDefined) hScrollTargetOf(window)
+            else None
         hScrollTarget.foreach { t =>
             val chars = Host.wheelScrollChars()
             hScrollPage = chars == WHEEL_PAGESCROLL

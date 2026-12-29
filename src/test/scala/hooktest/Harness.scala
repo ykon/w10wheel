@@ -562,6 +562,7 @@ object Harness {
         keyboardHookFails = false
         Context.ForTests.setExcludedPrograms(Nil)
         Context.ForTests.setHScrollPrograms(Nil)
+        Context.ForTests.setProgramSettings()
         posted.clear()
         notchesPlayed.clear()
         postsLeft = Int.MaxValue

@@ -40,7 +40,7 @@ class ListLookupSuite extends munit.FunSuite {
         onEdt {
             val page = new SettingsPage(identity, new JPanel(new java.awt.GridBagLayout), b => bindings += b,
                                         () => false, () => (), () => (), (_, _, _) => (), () => false,
-                                        ArrayBuffer.empty[JSpinner], () => ())
+                                        ArrayBuffer.empty[JSpinner], () => (), f => f())
             page.addList(() => items, items = _, Seq.empty, "Remove", _ == _, describe)
             bindings.foreach(_.refresh())
         }
