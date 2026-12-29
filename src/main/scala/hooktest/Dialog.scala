@@ -66,11 +66,11 @@ object Dialog {
     private def wrapped(msg: String): Any = {
         val font = UIManager.getFont("Label.font")
         val metrics = new JLabel().getFontMetrics(if (font != null) font else new java.awt.Font("Dialog", java.awt.Font.PLAIN, 12))
-        if (msg.linesIterator.forall(l => metrics.stringWidth(l) <= 480)) msg
+        if (msg.linesIterator.forall(l => metrics.stringWidth(l) <= 560)) msg
         else {
             val html = msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("  ", "&nbsp; ").replace("\n", "<br>")
-            s"<html><div style='width: 420px'>$html</div></html>"
+            s"<html><div style='width: 490px'>$html</div></html>"
         }
     }
 
@@ -141,6 +141,7 @@ object Dialog {
         val dialog = new JDialog(owner, title, java.awt.Dialog.ModalityType.APPLICATION_MODAL)
         val box = new JTextField(24)
         val error = new JLabel(" ")
+        Theme.setSmall(error)
         error.setForeground(Theme.color("Component.error.focusedBorderColor", java.awt.Color.RED))
         val ok = new JButton(convLang("OK"))
         val cancel = new JButton(convLang("Cancel"))
@@ -199,7 +200,7 @@ object Dialog {
         var res = (false, false)
         onUI(() => {
             val heading = new JLabel(s"<html><b>${convLang("W10Wheel is not running as administrator")}</b></html>")
-            val text = new JLabel(s"<html><div style='width: 320px'>${convLang(AdminMessage)}</div></html>")
+            val text = new JLabel(s"<html><div style='width: 374px'>${convLang(AdminMessage)}</div></html>")
             val dontAsk = new JCheckBox(convLang("Do not ask again"))
             val panel = new JPanel()
             panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS))
@@ -215,11 +216,8 @@ object Dialog {
             SettingsUI.shieldIcon(lineHeight).foreach(restart.setIcon)
             val continueWithout = new JButton(convLang("Continue anyway"))
             // Larger than the buttons of the other boxes: the choice of the startup, at a glance
-            Seq(restart, continueWithout).foreach(b => {
-                b.putClientProperty(FlatClientProperties.STYLE, "margin: 6,18,6,18")
-                b.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(150))
-                b.putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, Integer.valueOf(36))
-            })
+            Seq(restart, continueWithout).foreach(
+                _.putClientProperty(FlatClientProperties.STYLE, "margin: 9,18,9,18"))
 
             val pane = new JOptionPane(panel, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null,
                                        Array[AnyRef](restart, continueWithout), restart)

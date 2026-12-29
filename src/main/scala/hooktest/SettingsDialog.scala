@@ -75,6 +75,7 @@ private[hooktest] object SettingsUI {
     // wrap: the text wraps to the width given (WrapLabel: in a card, on a page), else on one line
     def noteRow(getNote: () => Option[(NoteKind, String)], indent: Int, wrap: Boolean = false): (JComponent, Binding) = {
         val label = if (wrap) new WrapLabel(secondary = false) else new JLabel()
+        Theme.setSmall(label)
         label.setText(" ")
         val icon = new NoteIcon(NoteKind.Plain, () => label.getFontMetrics(label.getFont).getHeight)
         label.setIcon(icon)
@@ -105,15 +106,19 @@ private[hooktest] object SettingsUI {
         else Some(new ImageIcon(new java.awt.image.BaseMultiResolutionImage(images*)))
     }
 
-    // A window moved into the working area of its display (as far as it fits)
-    def moveIntoWorkingArea(w: Window): Unit = {
+    // The working area of the display of a window (without the taskbar)
+    def workingArea(w: Window): Rectangle = {
         val gc = w.getGraphicsConfiguration
         val b = gc.getBounds
         val in = Toolkit.getDefaultToolkit.getScreenInsets(gc)
-        val (l, t) = (b.x + in.left, b.y + in.top)
-        val (r, btm) = (b.x + b.width - in.right, b.y + b.height - in.bottom)
-        val x = math.max(l, math.min(w.getX, r - w.getWidth))
-        val y = math.max(t, math.min(w.getY, btm - w.getHeight))
+        new Rectangle(b.x + in.left, b.y + in.top, b.width - in.left - in.right, b.height - in.top - in.bottom)
+    }
+
+    // A window moved into the working area of its display (as far as it fits)
+    def moveIntoWorkingArea(w: Window): Unit = {
+        val a = workingArea(w)
+        val x = math.max(a.x, math.min(w.getX, a.x + a.width - w.getWidth))
+        val y = math.max(a.y, math.min(w.getY, a.y + a.height - w.getHeight))
         if (x != w.getX || y != w.getY) w.setLocation(x, y)
     }
 
@@ -124,6 +129,22 @@ private[hooktest] object SettingsUI {
             w.pack()
             if (w.isVisible) moveIntoWorkingArea(w)
         }
+    }
+
+    // A window of a fixed size (packed) fitted to its contents, its list (scroll) as high as height,
+    // or lower if the window would be higher than available (the height of the working area, e.g. at
+    // 175% on a display of 1080 lines): the buttons under the list are not off the screen
+    def fitList(w: Window, scroll: JScrollPane, height: Int, available: Int): Unit = {
+        val d = scroll.getPreferredSize
+        val others = w.getPreferredSize.height - d.height
+        val h = math.max(UIScale.scale(100), math.min(height, available - others))
+        if (h != d.height) {
+            scroll.setPreferredSize(new Dimension(d.width, h))
+            scroll.invalidate()
+        }
+        fit(w)
+        // Not packed if its size is the same (e.g. the list lower for a text higher): laid out again
+        w.validate()
     }
 
     // A window at the center of the display of the cursor
@@ -375,7 +396,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     // A card added to the page: its name (none: the explanation alone, e.g. of a button), its
-    // explanation in gray under it. heading: the name larger and bold (what a list is for);
+    // explanation in gray under it, smaller. heading: the name larger and bold (what a list is for);
     // titleIcon: the icon of a note before the name (e.g. a warning that the button answers);
     // beside: controls after the name, on its line (the explanation as wide as the card).
     private def addCard(title: Option[String], tip: Option[String], key: Option[String], indent: Boolean,
@@ -385,7 +406,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val t = title.map(engText => {
             // Wrapped as the explanation: a long name (e.g. a warning before a button) is not cut
             val l = if (beside.isEmpty) new WrapLabel(secondary = false) else new JLabel()
-            if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 120%")
+            if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 140%")
             titleIcon.foreach(kind => {
                 l.setIcon(new NoteIcon(kind, () => l.getFontMetrics(l.getFont).getHeight))
                 l.setIconTextGap(UIScale.scale(4))
@@ -396,6 +417,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         })
         val d = tip.map(engText => {
             val l = new WrapLabel(secondary = true)
+            Theme.setSmall(l)
             register(Binding(ignore, () => l.setText(conv(engText))))
             card.addText(l)
             l
@@ -801,9 +823,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         // Esc is the dialog's, which sets the number being typed (SettingsDialog.escape): the box would
         // drop it, and take the key ("none": no action)
         field.getInputMap.put(KeyStroke.getKeyStroke("ESCAPE"), "none")
-        // Larger than the boxes of the forms: the number is the setting
+        // Wider than the boxes of the forms: the number is the setting
         sp.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, Integer.valueOf(120))
-        sp.putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, Integer.valueOf(32))
         spinners += sp
 
         sp.addChangeListener(_ => {
@@ -833,7 +854,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             case None => s"$low - $up"
         }
         val range = new JLabel(rangeText, SwingConstants.CENTER)
-        range.putClientProperty(FlatClientProperties.STYLE, "font: -1; foreground: $Label.disabledForeground")
+        Theme.setSmall(range)
+        range.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground")
         val box = new JPanel(new BorderLayout(0, UIScale.scale(3)))
         box.setOpaque(false)
         box.add(sp, BorderLayout.CENTER)
@@ -1201,7 +1223,9 @@ final class SettingsDialog(conv: String => String) {
             super.removeNotify()
         }
     }
-    private val top = new JPanel(new FlowLayout(FlowLayout.LEADING, UIScale.scale(6), 0))
+    // The properties on the left of the bar (addTop): the box of their names is narrower if there is
+    // not the width for all (a long name in a narrow dialog), the others keep theirs
+    private val top = new JPanel()
     // The buttons of the properties on the right of the bar (Open Dir, Reload)
     private val topRight = new JPanel(new FlowLayout(FlowLayout.TRAILING, UIScale.scale(6), 0))
     private val navModel = new DefaultListModel[String]()
@@ -1426,7 +1450,9 @@ final class SettingsDialog(conv: String => String) {
         bottom.setBorder(new SideLine(true, false, false, false, new Insets(10, 14, 10, 14)))
 
         val topBar = new JPanel(new BorderLayout())
-        topBar.add(top, BorderLayout.WEST)
+        top.setLayout(new BoxLayout(top, BoxLayout.X_AXIS))
+        top.setBorder(new ScaledEmptyBorder(0, 6, 0, 6))
+        topBar.add(top, BorderLayout.CENTER)
         topBar.add(topRight, BorderLayout.EAST)
         topBar.setBorder(new SideLine(false, false, true, false, new Insets(10, 8, 10, 8)))
 
@@ -1530,7 +1556,7 @@ final class SettingsDialog(conv: String => String) {
 
         // The name of the page above it, the cards under it (they scroll)
         val header = new JLabel()
-        header.putClientProperty(FlatClientProperties.STYLE, "font: 150%")
+        header.putClientProperty(FlatClientProperties.STYLE, "font: 175%")
         header.setBorder(new ScaledEmptyBorder(16, 24, 12, 24))
         register(Binding(ignore, () => header.setText(conv(engText))))
         val grid = new PagePanel()
@@ -1564,10 +1590,15 @@ final class SettingsDialog(conv: String => String) {
         added
     }
 
+    private def addTop(c: JComponent): Unit = {
+        if (top.getComponentCount > 0) top.add(Box.createHorizontalStrut(UIScale.scale(6)))
+        top.add(c)
+    }
+
     def addPropertiesLabel(engText: String): Unit = {
         val l = new JLabel()
         register(Binding(ignore, () => l.setText(conv(engText))))
-        top.add(l)
+        addTop(l)
     }
 
     // getItems: the names of the properties and their texts, read again when the list opens (the
@@ -1589,7 +1620,11 @@ final class SettingsDialog(conv: String => String) {
             // The names are the user's: a long one would widen the dialog without a limit
             cb.setPreferredSize(null)
             val pref = cb.getPreferredSize
-            cb.setPreferredSize(new Dimension(math.min(pref.width, UIScale.scale(240)), pref.height))
+            val size = new Dimension(math.min(pref.width, UIScale.scale(240)), pref.height)
+            cb.setPreferredSize(size)
+            cb.setMaximumSize(size)
+            cb.setMinimumSize(new Dimension(math.min(size.width, UIScale.scale(80)), size.height))
+            cb.revalidate()
             selectCurrent()
         }
 
@@ -1616,7 +1651,7 @@ final class SettingsDialog(conv: String => String) {
             // only for a name not in the list.
             () => if (readLists || !ids.exists(isCurrent)) reload() else selectCurrent(),
             () => reload()))
-        top.add(cb)
+        addTop(cb)
     }
 
     // dropPending: the change waiting to be stored is not stored (Reload: storing would write the
@@ -1641,7 +1676,7 @@ final class SettingsDialog(conv: String => String) {
             try onClick() finally dropped = false
         })
         register(Binding(() => enabled.foreach(f => b.setEnabled(f())), () => b.setText(conv(engText))))
-        if (right) topRight.add(b) else top.add(b)
+        if (right) topRight.add(b) else addTop(b)
     }
 
     // A button at the bottom left, for the whole dialog (e.g. Reset to defaults)
@@ -1754,11 +1789,8 @@ final class SettingsDialog(conv: String => String) {
             retext()
             if (first) {
                 // Large enough for the explanations of the settings, within the working area
-                val gc = frame.getGraphicsConfiguration
-                val b = gc.getBounds
-                val in = Toolkit.getDefaultToolkit.getScreenInsets(gc)
-                frame.setSize(math.min(UIScale.scale(940), b.width - in.left - in.right),
-                              math.min(UIScale.scale(700), b.height - in.top - in.bottom))
+                val a = workingArea(frame)
+                frame.setSize(math.min(UIScale.scale(940), a.width), math.min(UIScale.scale(700), a.height))
                 centerOnCursorDisplay(frame)
             }
             moveIntoWorkingArea(frame)

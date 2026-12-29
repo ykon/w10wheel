@@ -263,6 +263,7 @@ final class RemapDialog(conv: String => String, convTarget: String => String, is
             val lineHeight = () => adminNote.getFontMetrics(adminNote.getFont).getHeight
             adminNote.setIcon(new NoteIcon(NoteKind.Warning, lineHeight))
             adminNote.setIconTextGap(UIScale.scale(4))
+            Theme.setSmall(adminNote)
             addRow(adminNote, 0)
             restartButton.addActionListener(_ => restartAsAdmin(frame))
             addRow(restartButton, UIScale.scale(6))

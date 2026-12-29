@@ -9,7 +9,7 @@ package hooktest
 // (SettingsDialogTests.fs). The dialog is built and laid out, not shown: the text of its search box
 // set in code, on the event dispatch thread.
 
-import java.awt.{ Component, Container, Dimension, Window }
+import java.awt.{ Component, Container, Dimension, Rectangle, Window }
 import java.awt.event.{ ActionEvent, FocusEvent, InputEvent, InputMethodEvent, KeyEvent, MouseEvent, MouseWheelEvent }
 import java.awt.font.TextHitInfo
 import java.nio.file.Files
@@ -17,7 +17,8 @@ import java.text.AttributedString
 import javax.swing._
 import javax.swing.event.{ ListDataEvent, ListDataListener }
 
-import com.formdev.flatlaf.{ FlatClientProperties, FlatLightLaf }
+import com.formdev.flatlaf.{ FlatClientProperties, FlatLaf, FlatLightLaf }
+import com.formdev.flatlaf.util.UIScale
 
 class SettingsDialogSuite extends munit.FunSuite {
     private var before: LookAndFeel = null
@@ -1046,5 +1047,91 @@ class SettingsDialogSuite extends munit.FunSuite {
             load(language)
             Files.deleteIfExists(path)
         }
+    }
+
+    private def setLaf(sizes: java.util.Map[String, String], laf: FlatLaf): Unit = onEdt {
+        FlatLaf.setGlobalExtraDefaults(sizes)
+        FlatLaf.setup(laf)
+    }
+
+    test("the buttons at the top do not overlap in a narrow dialog with a long name of properties") {
+        val name = "A long name of the properties of the user, wider than its box"
+        try {
+            setLaf(Theme.sizes, new FlatLightLaf)
+            for (conv <- Seq[String => String](identity, s => Locale.convLang(DataID.Japanese, s))) {
+                withDialog(conv) { d =>
+                    d.addPage("Page")
+                    d.addPropertiesLabel("Properties")
+                    d.addPropertiesComboBox(() => Seq((name, name)), _ => true, _ => ())
+                    for (text <- Seq("Add", "Delete")) d.addPropertiesButton(text, () => ())
+                    for (text <- Seq("Open Dir", "Reload")) d.addPropertiesButton(text, () => (), right = true)
+                } { t =>
+                    // The box, then the buttons: from left to right in the bar
+                    def bounds(): Seq[Rectangle] = onEdt {
+                        val content = t.d.frame.getContentPane
+                        val shown = t.components.collect {
+                            case b: JButton if Seq("Add", "Delete", "Open Dir", "Reload").map(conv).contains(b.getText) => b
+                            case c: JComboBox[?] => c
+                        }
+                        shown.map(c => SwingUtilities.convertRectangle(c.getParent, c.getBounds, content)).sortBy(_.x)
+                    }
+                    def setWidth(width: Int): Unit = onEdt {
+                        t.d.frame.setSize(width, 480)
+                        t.d.frame.validate()
+                        assertEquals(t.d.frame.getWidth, width)
+                    }
+                    val wide = bounds()
+                    assertEquals(wide.length, 5)
+                    assertEquals(wide.head.width, UIScale.scale(240))
+
+                    // Narrower than its minimum too (as with larger texts): the box alone is narrower.
+                    // Without its minimum: setSize would not go under it.
+                    val minimum = onEdt(t.d.frame.getMinimumSize.width)
+                    onEdt(t.d.frame.setMinimumSize(null))
+                    for (width <- Seq(minimum, minimum - 60)) {
+                        setWidth(width)
+                        val narrow = bounds()
+                        for ((a, b) <- narrow.zip(narrow.tail)) assert(a.x + a.width <= b.x, s"$width: $narrow")
+                        assertEquals(narrow.tail.map(_.width), wide.tail.map(_.width))
+                    }
+                    setWidth(940)
+                    assertEquals(bounds(), wide)
+                }
+            }
+        }
+        finally setLaf(null, new FlatLightLaf)
+    }
+
+    // As in the settings of Windows: 14 and 12 (Theme.sizes), in both themes
+    test("the names and the controls are larger than the font of Windows, the explanations are not") {
+        try {
+            for (laf <- Seq[() => FlatLaf](() => new FlatLightLaf, () => Theme.darkLaf)) {
+                setLaf(Theme.sizes, laf())
+                // Not scaled by the larger font (the margins)
+                assertEquals(UIScale.scale(100), Math.round(100 * UIScale.computeFontScaleFactor(UIManager.getFont("defaultFont"))))
+                val normal = onEdt(UIManager.getFont("defaultFont").getSize)
+                val larger = Math.round(normal * 1.17f)
+                withDialog(identity) { d =>
+                    val page = d.addPage("Page")
+                    page.addHeading("Heading", tip = Some("Heading tip"))
+                    page.addCheck("Name", () => true, _ => (), tip = Some("Explanation"))
+                    page.addNumber("Number", 0, 500, () => 3, _ => ())
+                    page.addButton("Button", () => ())
+                    page.addNote("Note")
+                } { t =>
+                    def sizeOf(text: String): Int = onEdt(t.components.collectFirst {
+                        case l: JLabel if l.getText == text => l.getFont.getSize
+                        case b: JButton if b.getText == text => b.getFont.getSize
+                    }.getOrElse(fail(text)))
+                    for (text <- Seq("Name", "Number", "Button", "Close")) assertEquals(sizeOf(text), larger, text)
+                    assertEquals(onEdt(t.nav.getFont.getSize), larger)
+                    assertEquals(onEdt(t.box.getFont.getSize), larger)
+                    assertEquals(onEdt(t.spinner.getEditor.asInstanceOf[JSpinner.DefaultEditor].getTextField.getFont.getSize), larger)
+                    for (text <- Seq("Heading tip", "Explanation", "0 - 500", "Note")) assertEquals(sizeOf(text), normal, text)
+                    assert(sizeOf("Heading") > sizeOf("Name"))
+                }
+            }
+        }
+        finally setLaf(null, new FlatLightLaf)
     }
 }

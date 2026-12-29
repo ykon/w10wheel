@@ -9,7 +9,7 @@ package hooktest
 // (CustomTableDialogTests.fs). The dialog is built, not shown: its cells set and its buttons clicked
 // in code, on the event dispatch thread.
 
-import javax.swing.{ LookAndFeel, SwingUtilities, UIManager }
+import javax.swing.{ JScrollPane, LookAndFeel, SwingUtilities, UIManager }
 
 import com.formdev.flatlaf.FlatLightLaf
 
@@ -161,6 +161,38 @@ class CustomTableDialogSuite extends munit.FunSuite {
             }
         }
         finally onEdt(UIManager.setLookAndFeel(original))
+    }
+
+    test("the grid is lower only if the dialog would be higher than the working area") {
+        // A reason of a few lines: more than the two kept for it
+        val reason = "a long reason " * 15
+        def built(available: Int): CustomTableDialog.Parts = onEdt(CustomTableDialog.build(null, identity, "Test",
+            (Array("1", "2"), Array("1.0", "2.0")), Seq(M5), (t, _) => Option.when(t(0) != 1)(reason), _ => available))
+        // Once the dialog has been fitted (later, on the event dispatch thread): its height, that of the grid
+        def heights(d: CustomTableDialog.Parts): (Int, Int) = {
+            onEdt(())
+            onEdt((d.dialog.getHeight,
+                   SwingUtilities.getAncestorOfClass(classOf[JScrollPane], d.grid).getHeight))
+        }
+
+        val high = built(10000)
+        val (full, grid) = try heights(high) finally onEdt(high.dialog.dispose())
+        // As high as it needs exactly: not lower
+        val same = built(full)
+        try assertEquals(heights(same), (full, grid)) finally onEdt(same.dialog.dispose())
+
+        val low = built(full - 50)
+        try {
+            assertEquals(heights(low), (full - 50, grid - 50))
+            onEdt(setCell(low, 0, 0, "0"))
+            val (h, g) = heights(low)
+            assertEquals(h, full - 50, s"the grid: $g")
+            assert(g < grid - 50, s"$g")
+            // The reason gone: as before
+            onEdt(setCell(low, 0, 0, "1"))
+            assertEquals(heights(low), (full - 50, grid - 50))
+        }
+        finally onEdt(low.dialog.dispose())
     }
 
     test("a multiplier is written with its decimal point, read back as the same number") {
