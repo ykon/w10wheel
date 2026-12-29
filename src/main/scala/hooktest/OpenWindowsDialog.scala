@@ -154,6 +154,7 @@ object OpenWindowsDialog {
         table.setRowHeight(math.max(table.getFontMetrics(table.getFont).getHeight, iconSize) + UIScale.scale(6))
 
         val scroll = new JScrollPane(table)
+        hideToolTipByScroll(scroll)
         val listHeight = UIScale.scale(300)
         scroll.setPreferredSize(new Dimension(UIScale.scale(560), listHeight))
 
@@ -202,7 +203,8 @@ object OpenWindowsDialog {
             entry.setText(if (row >= 0 && row < rows) windowAt(row).entry else "")
         }
 
-        // The windows kept by the filter shown (as the table keeps the selection through it)
+        // The windows kept by the filter shown (as the table keeps the selection through it). The
+        // tooltip was that of a window maybe not under the mouse now (also in fill).
         def filterChanged(): Unit = {
             // Read once (not for each window)
             val text = filter.getText
@@ -212,6 +214,7 @@ object OpenWindowsDialog {
             })
             fitColumns()
             updateChoice()
+            hideToolTip()
         }
 
         // Other windows found: none selected
@@ -223,6 +226,7 @@ object OpenWindowsDialog {
             model.fireTableDataChanged()
             fitColumns()
             updateChoice()
+            hideToolTip()
         }
 
         // The last listing started: an earlier one is dropped

@@ -132,6 +132,7 @@ object CustomTableDialog {
         })
 
         val scroll = new JScrollPane(grid)
+        hideToolTipByScroll(scroll)
         val gridHeight = UIScale.scale(360)
         scroll.setPreferredSize(new Dimension(UIScale.scale(300), gridHeight))
         def fitDialog(): Unit = SettingsUI.fitList(dialog, scroll, gridHeight, workingHeight(dialog))

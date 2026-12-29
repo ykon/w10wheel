@@ -585,6 +585,42 @@ class SettingsDialogSuite extends munit.FunSuite {
         }
     }
 
+    private def withToolTips(test: Dialog => Unit): Unit =
+        withDialog(identity)(d => {
+            val page = d.addPage("Page")
+            // Higher than the dialog
+            for (i <- 1 to 30) page.addCheck(s"Setting $i", () => false, _ => (), key = Some(s"setting$i"))
+            d.addPage("Other")
+        })(test)
+
+    private def withToolTip(d: Dialog): JComponent =
+        d.components.collectFirst { case s: ToggleSwitch => s }.get
+
+    // By the keyboard: the mouse does not leave the setting
+    test("the tooltip of a setting ends when another page is chosen by a key") {
+        withToolTips { d =>
+            ToolTips.assertEnds(d.d.frame, withToolTip(d)) {
+                d.nav.getActionMap.get("selectNextRow").actionPerformed(new ActionEvent(d.nav, ActionEvent.ACTION_PERFORMED, ""))
+                assertEquals(d.nav.getSelectedIndex, 1)
+            }
+        }
+    }
+
+    test("the tooltip of a setting ends when another page is selected (About from the tray menu)") {
+        withToolTips { d => ToolTips.assertEnds(d.d.frame, withToolTip(d))(d.d.selectPage("Other")) }
+    }
+
+    // Also by the wheel, the mouse not moved
+    test("the tooltip of a setting ends when its page scrolls") {
+        withToolTips { d =>
+            ToolTips.assertEnds(d.d.frame, withToolTip(d)) {
+                val scroll = SwingUtilities.getAncestorOfClass(classOf[JScrollPane], withToolTip(d)).asInstanceOf[JScrollPane]
+                scroll.getActionMap.get("scrollDown").actionPerformed(new ActionEvent(scroll, ActionEvent.ACTION_PERFORMED, ""))
+                assert(scroll.getVerticalScrollBar.getValue > 0)
+            }
+        }
+    }
+
     // Refreshed with its texts once (not in the language before first), then stored
     test("a change of the language is shown once, then stored, also when closed before") {
         var ja = false

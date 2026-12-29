@@ -298,14 +298,19 @@ private[hooktest] object SettingsSearch {
             .map(c => if (c >= '\u30a1' && c <= '\u30f6') (c - 0x60).toChar else c)
 }
 
-// The tooltip of a setting now hidden would stay (hidden by setEnabled)
-private def hideToolTip(): Unit = {
+// The tooltip shown ends (by setEnabled). Swing ends it as the mouse leaves what it is of, not when that
+// is hidden or moved under the mouse (e.g. by a key): it would stay over something else.
+private[hooktest] def hideToolTip(): Unit = {
     val tips = ToolTipManager.sharedInstance
     if (tips.isEnabled) {
         tips.setEnabled(false)
         tips.setEnabled(true)
     }
 }
+
+// The tooltip ends when what is in scroll moves (by a key, the wheel...)
+private[hooktest] def hideToolTipByScroll(scroll: JScrollPane): Unit =
+    scroll.getViewport.addChangeListener(_ => hideToolTip())
 
 // The settings of the item selected in a list (SettingsPage.addList), under it. title: that of an item
 // (from the item and its text in the list), already converted; hint: the text while none or several are
@@ -1506,6 +1511,7 @@ final class SettingsDialog(conv: String => String) {
     private def showPage(page: Option[Int]): Unit = {
         shownPage = page
         cards.show(content, page.map(_.toString).getOrElse(NOTHING_FOUND))
+        hideToolTip()
     }
 
     // The page selected in the list by the user
@@ -1530,7 +1536,6 @@ final class SettingsDialog(conv: String => String) {
             pages(i)._1.search(query, pageFound = query.matches(conv(pageNames(i)))))
         found.foreach(i => pages(i)._2.getViewport.setViewPosition(new Point(0, 0)))
         listPages(found, if (found.contains(chosenPage)) Some(chosenPage) else found.headOption)
-        hideToolTip()
     }
 
     // All the settings shown again (nothing if there is no search)
@@ -1740,6 +1745,7 @@ final class SettingsDialog(conv: String => String) {
         scroll.setBorder(BorderFactory.createEmptyBorder())
         scroll.setOpaque(false)
         scroll.getViewport.setOpaque(false)
+        hideToolTipByScroll(scroll)
         // The height of the page depends on its width (the texts wrap), which the scroll pane
         // gives only after deciding on its scroll bar (from the height at the width it had, e.g. 0
         // when first shown, or that of the maximized window): laid out again at the new width

@@ -189,6 +189,20 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
         }
     }
 
+    // The mouse not moved: another window under it
+    test("the tooltip of a window ends when the list scrolls by a key, or changes by the filter") {
+        withDialog((1 to 100).map(i => window(s"window $i"))) { d =>
+            // To be shown without waiting for its end
+            onEdt(d.dialog.setModalityType(java.awt.Dialog.ModalityType.MODELESS))
+            ToolTips.assertEnds(d.dialog, d.table) {
+                val name = d.table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(KeyStroke.getKeyStroke("ctrl END"))
+                d.table.getActionMap.get(name).actionPerformed(new ActionEvent(d.table, ActionEvent.ACTION_PERFORMED, ""))
+                assert(d.table.getVisibleRect.y > 0)
+            }
+            ToolTips.assertEnds(d.dialog, d.table)(d.filter.setText("window 1"))
+        }
+    }
+
     test("the list is lower only if the dialog would be higher than the working area") {
         def heights(available: Int): (Int, Int) = onEdt {
             val d = OpenWindowsDialog.build(null, identity, "Test", () => Seq.empty, _ => None, _ => available)
