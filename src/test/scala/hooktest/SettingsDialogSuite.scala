@@ -9,7 +9,7 @@ package hooktest
 // (SettingsDialogTests.fs). The dialog is built and laid out, not shown: the text of its search box
 // set in code, on the event dispatch thread.
 
-import java.awt.{ Component, Container, Dimension, Window }
+import java.awt.{ Component, Container, Dimension, Rectangle, Window }
 import java.awt.event.{ ActionEvent, FocusEvent, InputEvent, InputMethodEvent, KeyEvent, MouseEvent, MouseWheelEvent }
 import java.awt.font.TextHitInfo
 import java.nio.file.Files
@@ -1049,12 +1049,57 @@ class SettingsDialogSuite extends munit.FunSuite {
         }
     }
 
+    private def setLaf(sizes: java.util.Map[String, String], laf: FlatLaf): Unit = onEdt {
+        FlatLaf.setGlobalExtraDefaults(sizes)
+        FlatLaf.setup(laf)
+    }
+
+    test("the buttons at the top do not overlap in a narrow dialog with a long name of properties") {
+        val name = "A long name of the properties of the user, wider than its box"
+        try {
+            setLaf(Theme.sizes, new FlatLightLaf)
+            for (conv <- Seq[String => String](identity, s => Locale.convLang(DataID.Japanese, s))) {
+                withDialog(conv) { d =>
+                    d.addPage("Page")
+                    d.addPropertiesLabel("Properties")
+                    d.addPropertiesComboBox(() => Seq((name, name)), _ => true, _ => ())
+                    for (text <- Seq("Add", "Delete")) d.addPropertiesButton(text, () => ())
+                    for (text <- Seq("Open Dir", "Reload")) d.addPropertiesButton(text, () => (), right = true)
+                } { t =>
+                    // The box, then the buttons: from left to right in the bar
+                    def bounds(): Seq[Rectangle] = onEdt {
+                        val content = t.d.frame.getContentPane
+                        val shown = t.components.collect {
+                            case b: JButton if Seq("Add", "Delete", "Open Dir", "Reload").map(conv).contains(b.getText) => b
+                            case c: JComboBox[?] => c
+                        }
+                        shown.map(c => SwingUtilities.convertRectangle(c.getParent, c.getBounds, content)).sortBy(_.x)
+                    }
+                    def setWidth(width: Int): Unit = onEdt {
+                        t.d.frame.setSize(width, 480)
+                        t.d.frame.validate()
+                    }
+                    val wide = bounds()
+                    assertEquals(wide.length, 5)
+                    assertEquals(wide.head.width, UIScale.scale(240))
+
+                    // Narrower than its minimum too (a larger text): the box alone is narrower
+                    for (width <- Seq(t.d.frame.getMinimumSize.width, t.d.frame.getMinimumSize.width - 60)) {
+                        setWidth(width)
+                        val narrow = bounds()
+                        for ((a, b) <- narrow.zip(narrow.tail)) assert(a.x + a.width <= b.x, s"$width: $narrow")
+                        assertEquals(narrow.tail.map(_.width), wide.tail.map(_.width))
+                    }
+                    setWidth(940)
+                    assertEquals(bounds(), wide)
+                }
+            }
+        }
+        finally setLaf(null, new FlatLightLaf)
+    }
+
     // As in the settings of Windows: 14 and 12 (Theme.sizes), in both themes
     test("the names and the controls are larger than the font of Windows, the explanations are not") {
-        def setLaf(sizes: java.util.Map[String, String], laf: FlatLaf): Unit = onEdt {
-            FlatLaf.setGlobalExtraDefaults(sizes)
-            FlatLaf.setup(laf)
-        }
         try {
             for (laf <- Seq[() => FlatLaf](() => new FlatLightLaf, () => Theme.darkLaf)) {
                 setLaf(Theme.sizes, laf())

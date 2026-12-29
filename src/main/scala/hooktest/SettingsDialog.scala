@@ -1180,7 +1180,9 @@ final class SettingsDialog(conv: String => String) {
             super.removeNotify()
         }
     }
-    private val top = new JPanel(new FlowLayout(FlowLayout.LEADING, UIScale.scale(6), 0))
+    // The properties on the left of the bar (addTop): the box of their names is narrower if there is
+    // not the width for all (a long name in a narrow dialog), the others keep theirs
+    private val top = new JPanel()
     // The buttons of the properties on the right of the bar (Open Dir, Reload)
     private val topRight = new JPanel(new FlowLayout(FlowLayout.TRAILING, UIScale.scale(6), 0))
     private val navModel = new DefaultListModel[String]()
@@ -1404,7 +1406,9 @@ final class SettingsDialog(conv: String => String) {
         bottom.setBorder(new SideLine(true, false, false, false, new Insets(10, 14, 10, 14)))
 
         val topBar = new JPanel(new BorderLayout())
-        topBar.add(top, BorderLayout.WEST)
+        top.setLayout(new BoxLayout(top, BoxLayout.X_AXIS))
+        top.setBorder(new ScaledEmptyBorder(0, 6, 0, 6))
+        topBar.add(top, BorderLayout.CENTER)
         topBar.add(topRight, BorderLayout.EAST)
         topBar.setBorder(new SideLine(false, false, true, false, new Insets(10, 8, 10, 8)))
 
@@ -1542,10 +1546,15 @@ final class SettingsDialog(conv: String => String) {
         added
     }
 
+    private def addTop(c: JComponent): Unit = {
+        if (top.getComponentCount > 0) top.add(Box.createHorizontalStrut(UIScale.scale(6)))
+        top.add(c)
+    }
+
     def addPropertiesLabel(engText: String): Unit = {
         val l = new JLabel()
         register(Binding(ignore, () => l.setText(conv(engText))))
-        top.add(l)
+        addTop(l)
     }
 
     // getItems: the names of the properties and their texts, read again when the list opens (the
@@ -1567,7 +1576,11 @@ final class SettingsDialog(conv: String => String) {
             // The names are the user's: a long one would widen the dialog without a limit
             cb.setPreferredSize(null)
             val pref = cb.getPreferredSize
-            cb.setPreferredSize(new Dimension(math.min(pref.width, UIScale.scale(240)), pref.height))
+            val size = new Dimension(math.min(pref.width, UIScale.scale(240)), pref.height)
+            cb.setPreferredSize(size)
+            cb.setMaximumSize(size)
+            cb.setMinimumSize(new Dimension(math.min(size.width, UIScale.scale(80)), size.height))
+            cb.revalidate()
             selectCurrent()
         }
 
@@ -1594,7 +1607,7 @@ final class SettingsDialog(conv: String => String) {
             // only for a name not in the list.
             () => if (readLists || !ids.exists(isCurrent)) reload() else selectCurrent(),
             () => reload()))
-        top.add(cb)
+        addTop(cb)
     }
 
     // dropPending: the change waiting to be stored is not stored (Reload: storing would write the
@@ -1619,7 +1632,7 @@ final class SettingsDialog(conv: String => String) {
             try onClick() finally dropped = false
         })
         register(Binding(() => enabled.foreach(f => b.setEnabled(f())), () => b.setText(conv(engText))))
-        if (right) topRight.add(b) else top.add(b)
+        if (right) topRight.add(b) else addTop(b)
     }
 
     // A button at the bottom left, for the whole dialog (e.g. Reset to defaults)
