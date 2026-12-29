@@ -6,10 +6,10 @@ package hooktest
  */
 
 // The items of a list of the settings dialog (SettingsPage.addList) looked up (describe) by a few
-// threads: those removed while they wait are not looked up
+// threads: those removed while they wait are not looked up, the title of one selected follows
 
 import java.util.concurrent.{ ConcurrentLinkedQueue, CountDownLatch, TimeUnit }
-import javax.swing.{ JPanel, JSpinner, SwingUtilities }
+import javax.swing.{ JLabel, JPanel, JSpinner, SwingUtilities }
 
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
@@ -64,5 +64,42 @@ class ListLookupSuite extends munit.FunSuite {
             released.countDown()
             never.countDown()
         }
+    }
+
+    test("the title of the settings of an item has its name once it is looked up") {
+        val released = new CountDownLatch(1)
+        def describe(item: String): (String, Boolean) = {
+            released.await(10, TimeUnit.SECONDS)
+            (s"Name of $item", true)
+        }
+        val panel = new JPanel(new java.awt.GridBagLayout)
+        val bindings = ArrayBuffer.empty[Binding]
+        def all(c: java.awt.Component): Seq[java.awt.Component] = c match {
+            case parent: java.awt.Container => c +: parent.getComponents.toSeq.flatMap(all)
+            case _ => Seq(c)
+        }
+        def list = all(panel).collectFirst { case l: SearchedList => l }.get
+        def titles = onEdt(all(panel).collect { case l: JLabel if Option(l.getText).exists(_.startsWith("Settings: ")) => l.getText })
+        onEdt {
+            val page = new SettingsPage(identity, panel, b => bindings += b,
+                                        () => false, () => (), () => (), (_, _, _) => (), () => false,
+                                        ArrayBuffer.empty[JSpinner], () => (), f => f())
+            page.addList(() => Seq("a", "b"), _ => (), Seq.empty, "Remove", _ == _, describe,
+                         details = Some(new ListDetails((_, text) => s"Settings: $text", "Select one", (_, _) => ())))
+            bindings.foreach(_.refresh())
+            list.setSelectedIndex(1)
+        }
+        try {
+            // What the selection has left for later
+            onEdt(())
+            assertEquals(titles, Seq("Settings: b"))
+            released.countDown()
+            val until = System.nanoTime() + 10_000_000_000L
+            while (titles != Seq("Settings: Name of b") && System.nanoTime() < until)
+                Thread.sleep(10)
+            assertEquals(titles, Seq("Settings: Name of b"))
+            assertEquals(onEdt(list.getSelectedIndex), 1)
+        }
+        finally released.countDown()
     }
 }

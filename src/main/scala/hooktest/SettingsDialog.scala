@@ -298,6 +298,15 @@ private[hooktest] object SettingsSearch {
             .map(c => if (c >= '\u30a1' && c <= '\u30f6') (c - 0x60).toChar else c)
 }
 
+// The tooltip of a setting now hidden would stay (hidden by setEnabled)
+private def hideToolTip(): Unit = {
+    val tips = ToolTipManager.sharedInstance
+    if (tips.isEnabled) {
+        tips.setEnabled(false)
+        tips.setEnabled(true)
+    }
+}
+
 // The settings of the item selected in a list (SettingsPage.addList), under it. title: that of an item
 // (from the item and its text in the list), already converted; hint: the text while none or several are
 // selected (English); add: adds the settings to the page, those of the item it is given (None while they
@@ -612,7 +621,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         lastCard = None
         (() => {
             withRefreshing(() => bindings.foreach(_.refresh()))
-            page.showUsed()
+            if (page.showUsed()) hideToolTip()
         }, showTitle)
     }
 
@@ -1464,15 +1473,6 @@ final class SettingsDialog(conv: String => String) {
     // twice (but if the lists are to be read again)
     private def refresh(): Unit =
         if (readLists || !retextWaiting) withRefreshing(() => refreshControls())
-
-    // The tooltip of a setting now hidden would stay (hidden by setEnabled)
-    private def hideToolTip(): Unit = {
-        val tips = ToolTipManager.sharedInstance
-        if (tips.isEnabled) {
-            tips.setEnabled(false)
-            tips.setEnabled(true)
-        }
-    }
 
     private[hooktest] def retext(): Unit = {
         withRefreshing(() => {
