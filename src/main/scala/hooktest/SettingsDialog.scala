@@ -6,7 +6,7 @@ package hooktest
  */
 
 import java.awt._
-import java.awt.event.{ InputMethodEvent, InputMethodListener, WindowAdapter, WindowEvent }
+import java.awt.event.{ InputMethodEvent, InputMethodListener, MouseEvent, WindowAdapter, WindowEvent }
 import java.util.concurrent.{ LinkedBlockingQueue, ThreadPoolExecutor, TimeUnit }
 import javax.swing._
 import javax.swing.event.{ DocumentEvent, DocumentListener, PopupMenuEvent, PopupMenuListener }
@@ -298,14 +298,14 @@ private[hooktest] object SettingsSearch {
             .map(c => if (c >= '\u30a1' && c <= '\u30f6') (c - 0x60).toChar else c)
 }
 
-// The tooltip shown ends (by setEnabled). Swing ends it as the mouse leaves what it is of, not when that
-// is hidden or moved under the mouse (e.g. by a key): it would stay over something else.
+// The tooltip shown ends, and one about to be shown is not (until the mouse moves again): as by a press
+// of a mouse button (setEnabled leaves the latter, which would be of where the mouse was). Swing ends it
+// as the mouse leaves what it is of, not when that is hidden or moved under the mouse (e.g. by a key):
+// it would stay over something else.
 private[hooktest] def hideToolTip(): Unit = {
-    val tips = ToolTipManager.sharedInstance
-    if (tips.isEnabled) {
-        tips.setEnabled(false)
-        tips.setEnabled(true)
-    }
+    // Of no component of W10Wheel: ToolTipManager does not look at the event
+    val press = new MouseEvent(new JPanel, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, 1, false)
+    ToolTipManager.sharedInstance.mousePressed(press)
 }
 
 // The tooltip ends when what is in scroll moves (by a key, the wheel...)

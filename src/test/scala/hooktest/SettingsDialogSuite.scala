@@ -613,11 +613,15 @@ class SettingsDialogSuite extends munit.FunSuite {
     // Also by the wheel, the mouse not moved
     test("the tooltip of a setting ends when its page scrolls") {
         withToolTips { d =>
-            ToolTips.assertEnds(d.d.frame, withToolTip(d)) {
+            def scrolls(name: String): Unit = {
                 val scroll = SwingUtilities.getAncestorOfClass(classOf[JScrollPane], withToolTip(d)).asInstanceOf[JScrollPane]
-                scroll.getActionMap.get("scrollDown").actionPerformed(new ActionEvent(scroll, ActionEvent.ACTION_PERFORMED, ""))
-                assert(scroll.getVerticalScrollBar.getValue > 0)
+                val before = scroll.getVerticalScrollBar.getValue
+                scroll.getActionMap.get(name).actionPerformed(new ActionEvent(scroll, ActionEvent.ACTION_PERFORMED, ""))
+                assertNotEquals(scroll.getVerticalScrollBar.getValue, before)
             }
+            ToolTips.assertEnds(d.d.frame, withToolTip(d))(scrolls("scrollDown"))
+            // Not shown yet
+            ToolTips.assertNotShownAfter(d.d.frame, withToolTip(d))(scrolls("scrollUp"))
         }
     }
 

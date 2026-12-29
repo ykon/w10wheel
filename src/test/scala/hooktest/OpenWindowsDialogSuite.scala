@@ -194,12 +194,20 @@ class OpenWindowsDialogSuite extends munit.FunSuite {
         withDialog((1 to 100).map(i => window(s"window $i"))) { d =>
             // To be shown without waiting for its end
             onEdt(d.dialog.setModalityType(java.awt.Dialog.ModalityType.MODELESS))
-            ToolTips.assertEnds(d.dialog, d.table) {
-                val name = d.table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(KeyStroke.getKeyStroke("ctrl END"))
-                d.table.getActionMap.get(name).actionPerformed(new ActionEvent(d.table, ActionEvent.ACTION_PERFORMED, ""))
-                assert(d.table.getVisibleRect.y > 0)
+            def key(name: String): Unit = {
+                val action = d.table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(KeyStroke.getKeyStroke(name))
+                d.table.getActionMap.get(action).actionPerformed(new ActionEvent(d.table, ActionEvent.ACTION_PERFORMED, ""))
             }
+            def scrolls(name: String): Unit = {
+                val before = d.table.getVisibleRect.y
+                key(name)
+                assertNotEquals(d.table.getVisibleRect.y, before)
+            }
+            ToolTips.assertEnds(d.dialog, d.table)(scrolls("ctrl END"))
+            // Not shown yet: it would be that of the window that was under the mouse
+            ToolTips.assertNotShownAfter(d.dialog, d.table)(scrolls("ctrl HOME"))
             ToolTips.assertEnds(d.dialog, d.table)(d.filter.setText("window 1"))
+            ToolTips.assertNotShownAfter(d.dialog, d.table)(d.filter.setText("window 2"))
         }
     }
 
