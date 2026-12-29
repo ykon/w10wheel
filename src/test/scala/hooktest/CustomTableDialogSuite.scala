@@ -116,6 +116,27 @@ class CustomTableDialogSuite extends munit.FunSuite {
         }
     }
 
+    // By the keyboard, the mouse not moved from the cell
+    test("the tooltip of a cell, why it is not a number, ends when the cells change") {
+        val d = onEdt(CustomTableDialog.build(null, identity, "Test", (Array("x"), Array("1.0")), Seq(M5), validate))
+        try {
+            // To be shown without waiting for its end
+            onEdt(d.dialog.setModalityType(java.awt.Dialog.ModalityType.MODELESS))
+            // Another row under the mouse
+            ToolTips.assertEnds(d.dialog, d.grid) {
+                d.grid.changeSelection(0, 0, false, false)
+                d.insert.doClick()
+                assertEquals(d.cellError(0, 0), "")
+            }
+            onEdt(setCell(d, 0, 0, "y"))
+            ToolTips.assertEnds(d.dialog, d.grid) {
+                setCell(d, 0, 0, "1")
+                assertEquals(d.cellError(0, 0), "")
+            }
+        }
+        finally onEdt(d.dialog.dispose())
+    }
+
     test("OK closes the dialog only with a table that can be used") {
         withDialog((Array("1", "2"), Array("1.0", "x"))) { d =>
             d.ok.doClick()

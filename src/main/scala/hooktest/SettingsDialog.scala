@@ -302,11 +302,12 @@ private[hooktest] object SettingsSearch {
 // of a mouse button (setEnabled leaves the latter, which would be of where the mouse was). Swing ends it
 // as the mouse leaves what it is of, not when that is hidden or moved under the mouse (e.g. by a key):
 // it would stay over something else.
-private[hooktest] def hideToolTip(): Unit = {
-    // Of no component of W10Wheel: ToolTipManager does not look at the event
-    val press = new MouseEvent(new JPanel, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, 1, false)
-    ToolTipManager.sharedInstance.mousePressed(press)
-}
+private[hooktest] def hideToolTip(): Unit =
+    ToolTipManager.sharedInstance.mousePressed(toolTipPress)
+
+// The press given by hideToolTip, of no component of W10Wheel: ToolTipManager does not look at it. Made
+// once (hideToolTip is called for each move of a scroll).
+private lazy val toolTipPress = new MouseEvent(new JPanel, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, 1, false)
 
 // The tooltip ends when what is in scroll moves (by a key, the wheel...)
 private[hooktest] def hideToolTipByScroll(scroll: JScrollPane): Unit =

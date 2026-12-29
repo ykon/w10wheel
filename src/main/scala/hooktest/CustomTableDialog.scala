@@ -219,6 +219,8 @@ object CustomTableDialog {
         def check(): Unit = {
             why = read().left.toOption
             showWhy()
+            // Of a cell that may be a number now, or not be under the mouse
+            hideToolTip()
             // A reason of more lines: the dialog fitted to it, after the change of the grid
             SwingUtilities.invokeLater(() => if (dialog.isDisplayable) fitDialog())
         }
