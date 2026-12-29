@@ -1078,13 +1078,17 @@ class SettingsDialogSuite extends munit.FunSuite {
                     def setWidth(width: Int): Unit = onEdt {
                         t.d.frame.setSize(width, 480)
                         t.d.frame.validate()
+                        assertEquals(t.d.frame.getWidth, width)
                     }
                     val wide = bounds()
                     assertEquals(wide.length, 5)
                     assertEquals(wide.head.width, UIScale.scale(240))
 
-                    // Narrower than its minimum too (a larger text): the box alone is narrower
-                    for (width <- Seq(t.d.frame.getMinimumSize.width, t.d.frame.getMinimumSize.width - 60)) {
+                    // Narrower than its minimum too (as with larger texts): the box alone is narrower.
+                    // Without its minimum: setSize would not go under it.
+                    val minimum = onEdt(t.d.frame.getMinimumSize.width)
+                    onEdt(t.d.frame.setMinimumSize(null))
+                    for (width <- Seq(minimum, minimum - 60)) {
                         setWidth(width)
                         val narrow = bounds()
                         for ((a, b) <- narrow.zip(narrow.tail)) assert(a.x + a.width <= b.x, s"$width: $narrow")
