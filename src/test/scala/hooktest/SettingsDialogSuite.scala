@@ -17,7 +17,8 @@ import java.text.AttributedString
 import javax.swing._
 import javax.swing.event.{ ListDataEvent, ListDataListener }
 
-import com.formdev.flatlaf.{ FlatClientProperties, FlatLightLaf }
+import com.formdev.flatlaf.{ FlatClientProperties, FlatLaf, FlatLightLaf }
+import com.formdev.flatlaf.util.UIScale
 
 class SettingsDialogSuite extends munit.FunSuite {
     private var before: LookAndFeel = null
@@ -1046,5 +1047,42 @@ class SettingsDialogSuite extends munit.FunSuite {
             load(language)
             Files.deleteIfExists(path)
         }
+    }
+
+    // As in the settings of Windows: 14 and 12 (Theme.sizes), in both themes
+    test("the names and the controls are larger than the font of Windows, the explanations are not") {
+        def setLaf(sizes: java.util.Map[String, String], laf: FlatLaf): Unit = onEdt {
+            FlatLaf.setGlobalExtraDefaults(sizes)
+            FlatLaf.setup(laf)
+        }
+        try {
+            for (laf <- Seq[() => FlatLaf](() => new FlatLightLaf, () => Theme.darkLaf)) {
+                setLaf(Theme.sizes, laf())
+                // Not scaled by the larger font (the margins)
+                assertEquals(UIScale.scale(100), Math.round(100 * UIScale.computeFontScaleFactor(UIManager.getFont("defaultFont"))))
+                val normal = onEdt(UIManager.getFont("defaultFont").getSize)
+                val larger = Math.round(normal * 1.17f)
+                withDialog(identity) { d =>
+                    val page = d.addPage("Page")
+                    page.addHeading("Heading", tip = Some("Heading tip"))
+                    page.addCheck("Name", () => true, _ => (), tip = Some("Explanation"))
+                    page.addNumber("Number", 0, 500, () => 3, _ => ())
+                    page.addButton("Button", () => ())
+                    page.addNote("Note")
+                } { t =>
+                    def sizeOf(text: String): Int = onEdt(t.components.collectFirst {
+                        case l: JLabel if l.getText == text => l.getFont.getSize
+                        case b: JButton if b.getText == text => b.getFont.getSize
+                    }.getOrElse(fail(text)))
+                    for (text <- Seq("Name", "Number", "Button", "Close")) assertEquals(sizeOf(text), larger, text)
+                    assertEquals(onEdt(t.nav.getFont.getSize), larger)
+                    assertEquals(onEdt(t.box.getFont.getSize), larger)
+                    assertEquals(onEdt(t.spinner.getEditor.asInstanceOf[JSpinner.DefaultEditor].getTextField.getFont.getSize), larger)
+                    for (text <- Seq("Heading tip", "Explanation", "0 - 500", "Note")) assertEquals(sizeOf(text), normal, text)
+                    assert(sizeOf("Heading") > sizeOf("Name"))
+                }
+            }
+        }
+        finally setLaf(null, new FlatLightLaf)
     }
 }

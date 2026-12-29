@@ -97,6 +97,7 @@ object CustomTableDialog {
         // columns seen
         grid.setShowGrid(true)
         grid.setIntercellSpacing(new Dimension(1, 1))
+        grid.setRowHeight(grid.getFontMetrics(grid.getFont).getHeight + UIScale.scale(6))
         // A number being entered is set when another control is clicked (e.g. OK)
         grid.putClientProperty("terminateEditOnFocusLost", true)
 
@@ -129,7 +130,7 @@ object CustomTableDialog {
         })
 
         val scroll = new JScrollPane(grid)
-        val gridHeight = UIScale.scale(320)
+        val gridHeight = UIScale.scale(360)
         scroll.setPreferredSize(new Dimension(UIScale.scale(300), gridHeight))
         def fitDialog(): Unit = SettingsUI.fitList(dialog, scroll, gridHeight, workingHeight(dialog))
 
@@ -144,6 +145,7 @@ object CustomTableDialog {
 
         // How a move is accelerated (Windows.getNearestIndex), above the grid
         val hint = new JLabel()
+        Theme.setSmall(hint)
         def showHint(): Unit =
             hint.setText(html(conv("A move is multiplied by the multiplier of the nearest threshold"), textWidth))
         hint.setForeground(Theme.color("Label.disabledForeground", Color.GRAY))
@@ -167,6 +169,7 @@ object CustomTableDialog {
                 new Dimension(d.width, math.max(d.height, getFontMetrics(getFont).getHeight * 2))
             }
         }
+        Theme.setSmall(note)
         val noteIcon = new NoteIcon(NoteKind.Plain, () => note.getFontMetrics(note.getFont).getHeight)
         note.setIcon(noteIcon)
         note.setIconTextGap(UIScale.scale(4))

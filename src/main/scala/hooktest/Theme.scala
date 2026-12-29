@@ -5,9 +5,11 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import javax.swing.{ SwingUtilities, ToolTipManager, UIManager }
+import javax.swing.{ JComponent, SwingUtilities, ToolTipManager, UIManager }
 
-import com.formdev.flatlaf.{ FlatDarkLaf, FlatLaf, FlatLightLaf }
+import scala.jdk.CollectionConverters._
+
+import com.formdev.flatlaf.{ FlatClientProperties, FlatDarkLaf, FlatLaf, FlatLightLaf }
 import com.sun.jna.platform.win32.{ Advapi32, Advapi32Util, Kernel32, WinBase, WinError, WinNT, WinReg }
 
 // The look and feel of the UI (FlatLaf): light or dark as the apps of Windows are (Settings >
@@ -62,13 +64,29 @@ object Theme {
         laf
     }
 
-    // The buttons and the boxes higher than those of FlatLaf (22), easier to click: 34 and 30, about
-    // as those of W10Wheel.NET. In both themes; the font is that of Windows, not larger.
-    private val controlSizes: java.util.Map[String, String] = java.util.Map.of(
-        "Button.margin", "8,14,8,14",
-        "ComboBox.padding", "6,6,6,6",
-        "Spinner.padding", "6,6,6,6",
-        "TextField.margin", "6,6,6,6")
+    // The style class of the texts as large as the font of Windows (setSmall)
+    private val SMALL = "w10wheelSmall"
+
+    // The sizes of the texts and of the controls, in both themes.
+    // The texts as large as in the settings of Windows: the names, the controls and the lists larger
+    // than the font of Windows (14, not 12), the explanations and the notes (setSmall) as large as it,
+    // and the menu and the tool tips too. Not defaultFont made larger: FlatLaf takes its scale from it,
+    // and all the margins would be larger (1.25).
+    // The buttons and the boxes higher than those of FlatLaf (22), easier to click: 34 and 30.
+    private[hooktest] val sizes: java.util.Map[String, String] = {
+        val larger = Seq("Button", "CheckBox", "ComboBox", "FormattedTextField", "Label", "List", "RadioButton",
+                         "Spinner", "Table", "TableHeader", "TextField").map(c => s"$c.font" -> "117%")
+        (larger ++ Seq(
+            s"[style].$SMALL" -> "font: $defaultFont",
+            "Button.margin" -> "6,14,6,14",
+            "ComboBox.padding" -> "4,6,4,6",
+            "Spinner.padding" -> "4,6,4,6",
+            "TextField.margin" -> "4,6,4,6")).toMap.asJava
+    }
+
+    // An explanation or a note: smaller than the names and the controls (see sizes)
+    def setSmall(c: JComponent): Unit =
+        c.putClientProperty(FlatClientProperties.STYLE_CLASS, SMALL)
 
     private def install(d: Boolean): Unit = {
         dark = d
@@ -83,7 +101,7 @@ object Theme {
             val d = isWindowsDark
             val run: Runnable = () => {
                 try {
-                    FlatLaf.setGlobalExtraDefaults(controlSizes)
+                    FlatLaf.setGlobalExtraDefaults(sizes)
                     install(d)
                 }
                 catch {

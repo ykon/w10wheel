@@ -157,7 +157,9 @@ object OpenWindowsDialog {
         val filter = new JTextField()
         filterLabel.setLabelFor(filter)
         val entry = new PathLabel
+        Theme.setSmall(entry)
         val note = new JLabel(conv("A program not listed: open its window, then Refresh"))
+        Theme.setSmall(note)
         note.setForeground(Theme.color("Label.disabledForeground", Color.GRAY))
         val refresh = new JButton(conv("Refresh"))
         val ok = new JButton(conv("OK"))

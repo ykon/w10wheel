@@ -75,6 +75,7 @@ private[hooktest] object SettingsUI {
     // wrap: the text wraps to the width given (WrapLabel: in a card, on a page), else on one line
     def noteRow(getNote: () => Option[(NoteKind, String)], indent: Int, wrap: Boolean = false): (JComponent, Binding) = {
         val label = if (wrap) new WrapLabel(secondary = false) else new JLabel()
+        Theme.setSmall(label)
         label.setText(" ")
         val icon = new NoteIcon(NoteKind.Plain, () => label.getFontMetrics(label.getFont).getHeight)
         label.setIcon(icon)
@@ -395,7 +396,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 
     // A card added to the page: its name (none: the explanation alone, e.g. of a button), its
-    // explanation in gray under it. heading: the name larger and bold (what a list is for);
+    // explanation in gray under it, smaller. heading: the name larger and bold (what a list is for);
     // titleIcon: the icon of a note before the name (e.g. a warning that the button answers);
     // beside: controls after the name, on its line (the explanation as wide as the card).
     private def addCard(title: Option[String], tip: Option[String], key: Option[String], indent: Boolean,
@@ -405,7 +406,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val t = title.map(engText => {
             // Wrapped as the explanation: a long name (e.g. a warning before a button) is not cut
             val l = if (beside.isEmpty) new WrapLabel(secondary = false) else new JLabel()
-            if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 120%")
+            if (heading) l.putClientProperty(FlatClientProperties.STYLE, "font: bold 140%")
             titleIcon.foreach(kind => {
                 l.setIcon(new NoteIcon(kind, () => l.getFontMetrics(l.getFont).getHeight))
                 l.setIconTextGap(UIScale.scale(4))
@@ -416,6 +417,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         })
         val d = tip.map(engText => {
             val l = new WrapLabel(secondary = true)
+            Theme.setSmall(l)
             register(Binding(ignore, () => l.setText(conv(engText))))
             card.addText(l)
             l
@@ -812,7 +814,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
             case None => s"$low - $up"
         }
         val range = new JLabel(rangeText, SwingConstants.CENTER)
-        range.putClientProperty(FlatClientProperties.STYLE, "font: -1; foreground: $Label.disabledForeground")
+        Theme.setSmall(range)
+        range.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground")
         val box = new JPanel(new BorderLayout(0, UIScale.scale(3)))
         box.setOpaque(false)
         box.add(sp, BorderLayout.CENTER)
@@ -1505,7 +1508,7 @@ final class SettingsDialog(conv: String => String) {
 
         // The name of the page above it, the cards under it (they scroll)
         val header = new JLabel()
-        header.putClientProperty(FlatClientProperties.STYLE, "font: 150%")
+        header.putClientProperty(FlatClientProperties.STYLE, "font: 175%")
         header.setBorder(new ScaledEmptyBorder(16, 24, 12, 24))
         register(Binding(ignore, () => header.setText(conv(engText))))
         val grid = new PagePanel()
