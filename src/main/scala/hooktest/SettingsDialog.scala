@@ -503,9 +503,8 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         val cb = new JComboBox[String]()
         cb.addActionListener(_ => {
             val i = cb.getSelectedIndex
-            // Told also when the current choice is chosen again: no change (e.g. a speed of its own
-            // would be set to its first value again)
-            if (i >= 0 && !isRefreshing() && !isCurrent(ids(i))) onChange(() => set(ids(i)))
+            // Also when the current choice is chosen again (e.g. to hear the notch sound again)
+            if (i >= 0) onChange(() => set(ids(i)))
         })
         def texts = items.map(_._2())
         def fill(): Unit = {

@@ -2147,8 +2147,8 @@ object Context {
                                  Seq(COMMON -> (() => text(commonSpeed)), OWN -> (() => convLang("Custom"))),
                                  () => Seq(text(ProgramSettings.SPEED_UP)),
                                  choice => choice == (if (get(own).isDefined) OWN else COMMON),
-                                 // Its own from that of all
-                                 choice => change(set(_, Option.when(choice == OWN)(commonSpeed))),
+                                 // Its own first from that of all, kept if chosen again
+                                 choice => change(o => set(o, Option.when(choice == OWN)(get(o).getOrElse(commonSpeed)))),
                                  "Speed", ProgramSettings.SPEED_LOW, ProgramSettings.SPEED_UP, 10, "%",
                                  () => get(own).getOrElse(commonSpeed), n => change(set(_, Some(n))),
                                  () => get(own).isDefined, enabled = notRealWheel, shownIf = shownIf, key = Some(id))
