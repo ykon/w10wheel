@@ -7,11 +7,11 @@ package hooktest
 
 import scala.util.Using
 
-import com.sun.jna.{ Native, Pointer }
-import com.sun.jna.platform.win32.{ BaseTSD, Guid, Kernel32, Kernel32Util, User32, Win32Exception, WinNT, WinUser }
+import com.sun.jna.{ Native, Pointer, WString }
+import com.sun.jna.platform.win32.{ BaseTSD, Guid, Kernel32, Kernel32Util, User32, Win32Exception, WinBase, WinNT, WinUser }
 import com.sun.jna.platform.win32.COM.Unknown
 import com.sun.jna.platform.win32.WinDef._
-import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT, LowLevelKeyboardProc, WINDOWINFO }
+import com.sun.jna.platform.win32.WinUser.{ HHOOK, INPUT, LowLevelKeyboardProc, MSG, WINDOWINFO }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 import com.sun.jna.ptr.{ IntByReference, PointerByReference }
@@ -57,6 +57,181 @@ object Host {
     // RegisterRawInputDevices
     @volatile var registerRawInputDevices: Array[RAWINPUTDEVICE] => Boolean =
         rid => u32ex.RegisterRawInputDevices(rid, rid.length, rid(0).size)
+
+    // A mouse input of WM_INPUT: its device (hDevice; 0: of other software, or a touchpad), whether its
+    // move is a position (absolute), its buttons (RI_MOUSE_BUTTON_1_DOWN...), and its move
+    final case class RawMouse(device: Long, absolute: Boolean, buttons: Int, x: Int, y: Int)
+
+    // The buffer of readRawInput (the hook thread only) and the input in it, kept: made larger if an
+    // input needs it. The memory left is freed by the GC (Cleaner).
+    private lazy val rawInputSize = new RAWINPUT().size()
+    private lazy val rawHeaderSize = new RAWINPUTHEADER().size()
+    private var rawBuffer: com.sun.jna.Memory = null
+    private var rawInput: RAWINPUT = null
+
+    private def growRawBuffer(size: Int): Unit = {
+        rawBuffer = new com.sun.jna.Memory(size)
+        rawInput = new RAWINPUT(rawBuffer)
+    }
+
+    // The mouse input of a WM_INPUT (its lParam): None if it cannot be read, or is not of a mouse
+    @volatile var readRawInput: Long => Option[RawMouse] = hRawInput => {
+        if (rawBuffer == null)
+            growRawBuffer(256)
+        val size = new IntByReference
+        // -1 if it failed, size the one needed if the buffer is too small
+        def read(): Int = {
+            size.setValue(rawBuffer.size.toInt)
+            u32ex.GetRawInputData(new Pointer(hRawInput), User32Ex.RID_INPUT, rawBuffer, size, rawHeaderSize)
+        }
+        var n = read()
+        if (n < 0 && size.getValue > rawBuffer.size) {
+            growRawBuffer(size.getValue)
+            n = read()
+        }
+        // Not smaller than RAWINPUT: it is read whole from the buffer
+        if (n < rawInputSize)
+            None
+        else {
+            rawInput.read()
+            val header = rawInput.header
+            val mouse = rawInput.mouse
+            if (header.dwType != WinUser.RIM_TYPEMOUSE)
+                None
+            else
+                // usFlags can have other bits with a relative move (e.g. MOUSE_MOVE_NOCOALESCE)
+                Some(RawMouse(device = if (header.hDevice == null) 0L else Pointer.nativeValue(header.hDevice.getPointer),
+                              absolute = (mouse.usFlags & User32Ex.MOUSE_MOVE_ABSOLUTE) != 0,
+                              buttons = mouse.usButtonFlags & 0xFFFF,
+                              x = mouse.lLastX, y = mouse.lLastY))
+        }
+    }
+
+    // The next WM_INPUT of a window taken from the queue, None if there is none. Only this message: no
+    // timer nor other message is handled. PeekMessage can give WM_QUIT whatever the message asked:
+    // posted again (it ends the loop of the hook thread: HookThread.quit).
+    @volatile var takeRawInput: HWND => Option[MSG] = hWnd => {
+        val msg = new MSG
+        if (!u32.PeekMessage(msg, hWnd, User32Ex.WM_INPUT, User32Ex.WM_INPUT, User32Ex.PM_REMOVE_RAWINPUT))
+            None
+        else if (msg.message == User32Ex.WM_INPUT)
+            Some(msg)
+        else {
+            if (msg.message == WinUser.WM_QUIT)
+                u32.PostQuitMessage(msg.wParam.intValue)
+            None
+        }
+    }
+
+    // Once a WM_INPUT taken has been read: Windows frees it (DefWindowProc)
+    @volatile var releaseRawInput: MSG => Unit =
+        msg => u32.DefWindowProc(msg.hWnd, msg.message, msg.wParam, msg.lParam)
+
+    // Whether the left and the right button are exchanged in Windows
+    @volatile var areButtonsSwapped: () => Boolean =
+        () => u32.GetSystemMetrics(WinUser.SM_SWAPBUTTON) != 0
+
+    // The mice connected (their hDevice): None if the list cannot be read
+    @volatile var rawMice: () => Option[Seq[Long]] = () => {
+        // RAWINPUTDEVICELIST: hDevice (a pointer), dwType, padded
+        val itemSize = 16
+        // Again if one has been connected between the two calls
+        @scala.annotation.tailrec
+        def read(tries: Int): Option[Seq[Long]] = {
+            val count = new IntByReference
+            if (u32ex.GetRawInputDeviceList(null, count, itemSize) < 0)
+                None
+            else if (count.getValue == 0)
+                Some(Seq.empty)
+            else {
+                val list = new com.sun.jna.Memory(count.getValue.toLong * itemSize)
+                val n = u32ex.GetRawInputDeviceList(list, count, itemSize)
+                if (n >= 0)
+                    Some((0 until n).map(_.toLong * itemSize)
+                        .filter(at => list.getInt(at + 8) == WinUser.RIM_TYPEMOUSE).map(list.getLong))
+                else if (tries > 1) read(tries - 1)
+                else None
+            }
+        }
+        read(3)
+    }
+
+    // The path of a device (its interface), None if it cannot be read (e.g. removed)
+    @volatile var devicePath: Long => Option[String] = hDevice => {
+        val buffer = new Array[Char](1024)
+        val n = u32ex.GetRawInputDeviceInfoW(new Pointer(hDevice), User32Ex.RIDI_DEVICENAME, buffer,
+                                             new IntByReference(buffer.length))
+        Option.when(n > 0)(Native.toString(buffer)).filter(_.nonEmpty)
+    }
+
+    // A DEVPROPKEY: a GUID and a number
+    private def devPropKey(guid: String, pid: Int): Pointer = {
+        val m = new com.sun.jna.Memory(20)
+        m.write(0, guidBytes(guid), 0, 16)
+        m.setInt(16, pid)
+        m
+    }
+    private lazy val DEVPKEY_Device_InstanceId = devPropKey("{78C34FC8-104A-4ACA-9EA4-524D52996E57}", 256)
+    private lazy val DEVPKEY_Device_HardwareIds = devPropKey("{A45C254E-DF1C-4EFD-8020-67D146A850E0}", 3)
+
+    // The first hardware ID of a device, from its path. About 1 ms, more for some: not on the hook
+    // thread.
+    @volatile var hardwareId: String => Option[String] = path => {
+        val cm = CfgMgr32Ex.INSTANCE
+        val BUFFER_SIZE = 4096
+        Using.resource(new com.sun.jna.Memory(BUFFER_SIZE + 2)) { buffer =>
+            val kind = new IntByReference
+            val size = new IntByReference
+            // The first text read by f (the hardware IDs are a list of them), size its bytes. An empty
+            // ID would be that of the root of all the devices.
+            def textBy(f: => Int): Option[String] = {
+                size.setValue(BUFFER_SIZE)
+                if (f != 0) None
+                else {
+                    buffer.setShort(size.getValue, 0)
+                    Some(buffer.getWideString(0)).filter(_.nonEmpty)
+                }
+            }
+            textBy(cm.CM_Get_Device_Interface_PropertyW(new WString(path), DEVPKEY_Device_InstanceId, kind, buffer, size, 0))
+                .flatMap(instanceId => {
+                    val node = new IntByReference
+                    if (cm.CM_Locate_DevNodeW(node, new WString(instanceId), 0) != 0) None
+                    else textBy(cm.CM_Get_DevNode_PropertyW(node.getValue, DEVPKEY_Device_HardwareIds, kind, buffer, size, 0))
+                })
+        }
+    }
+
+    // The name of the product of a device, as the device tells it (often that of its receiver), from
+    // its path. None if it has none (e.g. PS/2). Opened with no access: a mouse cannot be opened for
+    // reading.
+    @volatile var productName: String => Option[String] = path => {
+        val handle = k32.CreateFile(path, 0, WinNT.FILE_SHARE_READ | WinNT.FILE_SHARE_WRITE, null, WinNT.OPEN_EXISTING, 0, null)
+        if (handle == null || handle == WinBase.INVALID_HANDLE_VALUE)
+            None
+        else {
+            try {
+                val SIZE = 254
+                Using.resource(new com.sun.jna.Memory(SIZE + 2)) { buffer =>
+                    buffer.clear()
+                    if (HidEx.INSTANCE.HidD_GetProductString(handle, buffer, SIZE) == 0) None
+                    else Some(buffer.getWideString(0).strip).filter(_.nonEmpty)
+                }
+            }
+            finally {
+                k32.CloseHandle(handle)
+            }
+        }
+    }
+
+    // Run on another thread, not waited for
+    @volatile var runApart: (() => Unit) => Unit = f => {
+        val t = new Thread(() => {
+            try f()
+            catch { case e: Exception => logger.warn(s"runApart: $e") }
+        }, "W10Wheel lookup")
+        t.setDaemon(true)
+        t.start()
+    }
 
     // CallNextHookEx of the mouse and keyboard hooks
     @volatile var callNextMouseHook: (HHOOK, Int, WPARAM, HookInfo) => LRESULT =

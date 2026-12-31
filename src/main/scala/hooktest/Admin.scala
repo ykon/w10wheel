@@ -26,8 +26,8 @@ object Admin {
     val RESTART_ADMIN_ARG = "--restartAdmin"
     // After RESTART_ADMIN_ARG: the settings dialog is opened again (restarted from it)
     val OPEN_SETTINGS_ARG = "--openSettings"
-    // After RESTART_ADMIN_ARG: the remap settings dialog is opened again (restarted from it)
-    val OPEN_REMAP_ARG = "--openRemapSettings"
+    // After RESTART_ADMIN_ARG: the remapping in the dialog of the devices is opened again (restarted from it)
+    val OPEN_REMAPPING_ARG = "--openRemapping"
 
     enum AdminStart {
         case Started
@@ -57,7 +57,7 @@ object Admin {
 
     // Starts W10Wheel as administrator (UAC) with the properties name (a name has no quotes: see
     // Context.isValidPropertiesName), and openArg after RESTART_ADMIN_ARG (the dialog to open again:
-    // OPEN_SETTINGS_ARG, OPEN_REMAP_ARG). Waits for the answer to UAC (not on the hook thread: the
+    // OPEN_SETTINGS_ARG, OPEN_REMAPPING_ARG). Waits for the answer to UAC (not on the hook thread: the
     // hooks would wait, and time out).
     def startAsAdmin(propertiesName: String, openArg: Option[String]): AdminStart = {
         appPath match {

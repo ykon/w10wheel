@@ -854,7 +854,7 @@ class SwitchSuite extends munit.FunSuite {
                 opens()
                 assert(sub.isVisible && sub.isEnabled)
                 assertEquals(itemsOf(menu).map(_.getText),
-                             Seq("Settings...", "Remap Settings...", "Properties", "Pause", "About", "Exit"))
+                             Seq("Settings...", "Device Settings...", "Properties", "Pause", "About", "Exit"))
                 assertEquals(shownIn(menu),
                              Seq(DEFAULT -> true, "a & b" -> false, GAME -> false, "Pause" -> false, TEST -> false))
                 // The names never taken for HTML (PlainText)

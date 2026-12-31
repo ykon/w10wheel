@@ -85,7 +85,7 @@ object InputSender {
 
     private val MAX_PRESSES = 16
 
-    // The physical presses of the buttons (the IDs given by the hook, see Windows.pressIdOf), by
+    // The physical presses of the buttons (the IDs given by the hook, see Windows.pressOf), by
     // physical button (0..4): a down resent alone or remapped and its up are matched by them. These
     // are the downs sent alone and not released yet. Several: a press whose up was missed (e.g. the
     // double trigger's down resent as another button) is still released by the up queued for it

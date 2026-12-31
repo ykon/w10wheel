@@ -17,17 +17,16 @@ object EventHandler {
     private var secondTriggerUp = false
     private var dragged = false
 
-    // The press of the drag trigger that has not been a drag yet (dragStart): its moves are added
-    // up (dragMoveX, dragMoveY: see dragStart). Reset when it is a drag, or its scroll has ended.
-    private def dragDefault(info: HookInfo): Unit = {}
-    private var drag: HookInfo => Unit = dragDefault
+    // The press of the drag trigger that has not been a drag yet (dragPending): its moves are added
+    // up (dragMoveX, dragMoveY: see addDragMove). Reset when it is a drag, or its scroll has ended.
+    private var dragPending = false
     private var dragMoveX = 0
     private var dragMoveY = 0
     // The cursor has not been changed yet for the scroll of the drag trigger (changeDragCursor)
     private var dragCursorLeft = false
 
     private def resetDrag(): Unit = {
-        drag = dragDefault
+        dragPending = false
         dragCursorLeft = false
         dragMoveX = 0
         dragMoveY = 0
@@ -450,7 +449,7 @@ object EventHandler {
             triggerStarted = me
 
             resetDrag()
-            drag = dragStart
+            dragPending = true
             dragCursorLeft = true
             dragged = false
 
@@ -499,7 +498,7 @@ object EventHandler {
 
         if (!dragged) {
             debug("resend click", me)
-            Windows.resendClick(Mouse.clickOf(me))
+            Windows.resendClick(Windows.pressOf(me), Mouse.clickOf(me))
         }
 
         suppress
@@ -843,19 +842,28 @@ object EventHandler {
     private def isDragged: Boolean =
         dragged || ctx.isScrolled
 
-    // The distances (by axis) of the moves of the drag trigger added up: a drag once one is more
-    // than dragThreshold
-    private def dragStart(info: HookInfo): Unit = {
-        val (sx, sy) = ctx.getScrollStartPoint
-        if (!Windows.isInjectedEvent(Move(info)) && (info.pt.x != sx || info.pt.y != sy)) {
-            dragMoveX += math.abs(info.pt.x - sx)
-            dragMoveY += math.abs(info.pt.y - sy)
+    // The distances of a move from the start point, by axis: 0 for a move of other software
+    private def dragDistance(info: HookInfo): (Int, Int) =
+        if (Windows.isInjectedEvent(Move(info)))
+            (0, 0)
+        else {
+            val (sx, sy) = ctx.getScrollStartPoint
+            (math.abs(info.pt.x - sx), math.abs(info.pt.y - sy))
+        }
+
+    // The distances of the moves of the drag trigger added up: a drag once one is more than
+    // dragThreshold. Only for the drag trigger's own scroll, pressed or locked after it (draggedLock):
+    // the keyboard trigger's is not its drag.
+    private def addDragMove(x: Int, y: Int): Unit = {
+        if (dragPending && !ctx.isKeyboardScrollMode && (x != 0 || y != 0)) {
+            dragMoveX += x
+            dragMoveY += y
             val threshold = ctx.getDragThreshold
             if (dragMoveX > threshold || dragMoveY > threshold) {
                 ctx.releaseScrollHeld()
                 changeDragCursor()
 
-                drag = dragDefault
+                dragPending = false
                 dragged = true
             }
         }
@@ -881,10 +889,10 @@ object EventHandler {
 
     def move(info: HookInfo): LRESULT = {
         if (ctx.isScrollMode) {
-            // Only for the drag trigger's own scroll, pressed or locked after it (draggedLock): the
-            // keyboard trigger's is not its drag
-            if (!ctx.isKeyboardScrollMode)
-                drag(info)
+            if (dragPending) {
+                val (x, y) = dragDistance(info)
+                addDragMove(x, y)
+            }
             //Windows.sendWheel(info.pt)
             //Windows.sendWheel(info.pt.x, info.pt.y)
             suppress.get
@@ -901,6 +909,69 @@ object EventHandler {
         }
         else
             callNextHook.get
+    }
+
+    // While the devices are told apart (Devices.isFiltering), the moves of scroll mode and of the double
+    // trigger's wait are held back in the hook (holdMove), suppressed: whose they are is known only at
+    // the WM_INPUT of the next move, which comes after the hook. Decided then, all at once
+    // (judgeHeldMoves): those of a device used for scrolling do what move does, the others nothing. Not
+    // one by one: several moves can come as one WM_INPUT. Kept: whether there are some, their distances
+    // from the start point (addDragMove), and the scroll mode or the wait they were in: they are dropped
+    // once it has ended.
+    private var isMoveHeld = false
+    private var heldX = 0
+    private var heldY = 0
+    private var heldIn = (0, 0)
+
+    def discardHeldMoves(): Unit = {
+        isMoveHeld = false
+        heldX = 0
+        heldY = 0
+    }
+
+    private def currentScrollAndWait: (Int, Int) = (ctx.getScrollId, EventWaiter.waitId)
+
+    def holdMove(info: HookInfo): Unit = {
+        val now = currentScrollAndWait
+        if (heldIn != now) {
+            discardHeldMoves()
+            heldIn = now
+        }
+        isMoveHeld = true
+        if (ctx.isScrollMode) {
+            val (x, y) = dragDistance(info)
+            heldX += x
+            heldY += y
+        }
+    }
+
+    // scrolls: they are of a device used for scrolling
+    def judgeHeldMoves(scrolls: Boolean): Unit = {
+        if (isMoveHeld) {
+            val (x, y) = (heldX, heldY)
+            discardHeldMoves()
+            if (scrolls && heldIn == currentScrollAndWait) {
+                if (ctx.isScrollMode) addDragMove(x, y) else EventWaiter.endNow()
+            }
+        }
+    }
+
+    // The device that pressed a button has been removed: its up does not come. What the button did is
+    // forgotten (its scroll mode has been left, see DeviceFilter). Not the last event: a button of
+    // another device can still be pressed, whose up would be taken for the first one (skipFirstUp), its
+    // scroll mode going on. Left a down, it changes nothing for the next down of the button
+    // (checkSameLastEvent).
+    def forgetButton(button: Int): Unit = {
+        if (triggerStarted.isDown && Mouse.buttonOf(triggerStarted) == button)
+            triggerStarted = NonEvent(null)
+        canceledDowns(button) = false
+        resentDowns(button) = false
+        ctx.LastFlags.resetButton(button)
+        if (!ctx.isScrollMode) {
+            resetDrag()
+            dragged = false
+            secondTriggerUp = false
+        }
     }
 
     // changed: the trigger has changed (not on every properties load)

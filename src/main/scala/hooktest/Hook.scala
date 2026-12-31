@@ -49,7 +49,7 @@ object Hook {
             callNextHook()
         else {
             wParam.intValue match {
-                case WM_MOUSEMOVE => eh.move(info)
+                case WM_MOUSEMOVE => DeviceFilter.move(info)
                 case WM_LBUTTONDOWN => eh.leftDown(info)
                 case WM_LBUTTONUP => eh.leftUp(info)
                 case WM_RBUTTONDOWN => eh.rightDown(info)
@@ -95,6 +95,12 @@ object Hook {
             val outer = EventHandler.getCallNextHook
             EventHandler.setCallNextHook(callNextHook)
             try {
+                // Whose button it is, first: the moves before it are handled
+                val device = buttonEvent match {
+                    case Some((button, isDown)) => DeviceFilter.deviceOfButton(button, isDown, info)
+                    case None => 0L
+                }
+
                 // A button later than the double trigger's timeout (its timer may not have ticked
                 // yet): the timeout is handled first, before this event resets the flags of its
                 // press (EventHandler.procDown) and the handlers look at the wait (not the pair,
@@ -109,11 +115,25 @@ object Hook {
                 // handles them, in the order the application gets them
                 buttonEvent match {
                     case Some((button, isDown)) if Windows.dropResent(button, isDown, info) => new LRESULT(1)
-                    case _ =>
-                        buttonEvent.foreach { case (button, isDown) => Windows.handlingButton(button, isDown, info) }
-                        val res = procMouseEvent(wParam, info, callNextHook)
-                        buttonEvent.foreach { case (button, isDown) => Windows.handledButton(button, isDown, info, passed) }
-                        res
+                    case Some((button, isDown)) =>
+                        DeviceFilter.actionOfButton(button, isDown, info, device) match {
+                            // Not recorded as a press (Windows.handlingButton): the button may be pressed
+                            // on a device used for scrolling
+                            case DeviceFilter.Action.Drop => new LRESULT(1)
+                            case action =>
+                                Windows.handlingButton(button, isDown, info, device)
+                                val res =
+                                    if (action == DeviceFilter.Action.Pass)
+                                        callNextHook()
+                                    else {
+                                        val handled = procMouseEvent(wParam, info, callNextHook)
+                                        DeviceFilter.handledButton(device)
+                                        handled
+                                    }
+                                Windows.handledButton(button, isDown, info, passed)
+                                res
+                        }
+                    case None => procMouseEvent(wParam, info, callNextHook)
                 }
             }
             finally {

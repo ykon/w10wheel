@@ -126,7 +126,7 @@ object Dialog {
         pane.getValue == actionText
     }
 
-    // A choice of actions, modal to owner (e.g. the remap settings dialog closed with changes): the
+    // A choice of actions, modal to owner (e.g. the dialog of the devices closed with changes): the
     // buttons say what they do (actionTexts, converted); default: the button of Enter. The index of
     // the button clicked, None if closed (Esc). text: under the heading, None for none. On the Swing
     // thread.

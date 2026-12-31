@@ -10,8 +10,6 @@ import java.util.concurrent._
 
 import com.sun.jna.Pointer
 import com.sun.jna.WString
-import com.sun.jna.Memory;
-import com.sun.jna.ptr.IntByReference
 import com.sun.jna.platform.win32._
 import com.sun.jna.platform.win32.BaseTSD.ULONG_PTR
 import com.sun.jna.platform.win32.WinDef._
@@ -35,57 +33,22 @@ object Windows {
     private val k32 = Kernel32.INSTANCE
     //private val shcore = Shcore.INSTANCE
 
-
-    private val rawInputSize = new RAWINPUT().size()
-
-    private def procRawInput(lParam: LPARAM): Boolean = {
-        val pcbSize = new IntByReference
-        val cbSizeHeader = new RAWINPUTHEADER().size()
-
-        def getRawInputData(data: Pointer) =
-            u32ex.GetRawInputData(lParam.toPointer(), RID_INPUT, data, pcbSize, cbSizeHeader)
-
-        // usFlags can have other bits with a relative move (e.g. MOUSE_MOVE_NOCOALESCE)
-        def isMouseMoveRelative(ri: RAWINPUT) =
-            ri.header.dwType == RIM_TYPEMOUSE && (ri.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0
-
-        // Not smaller than RAWINPUT (a mouse input, the only device registered): it is read whole
-        // from the buffer, which would be read past otherwise
-        if (getRawInputData(null) == 0 && pcbSize.getValue >= rawInputSize) {
-            // Freed after each WM_INPUT (as W10Wheel.NET does), not left to the GC (Cleaner):
-            // there is one for each mouse report while scrolling
-            val buf = new Memory(pcbSize.getValue)
-            try {
-                if (getRawInputData(buf) == pcbSize.getValue) {
-                    val ri = new RAWINPUT(buf)
-
-                    if (isMouseMoveRelative(ri)) {
-                        val rm = ri.mouse
-                        sendWheelRaw(u32ex.GetMessageTime(), rm.lLastX, rm.lLastY)
-                        return true
-                    }
-                }
-            }
-            finally {
-                buf.close()
-            }
-        }
-
-        false
-    }
-
-    // The window that receives RawInput (WM_INPUT while scrolling), the timers of the double
-    // trigger's wait and of the inertial scroll (WM_TIMER), the close by the Restart Manager, and the
-    // suspend and resume, the lock and unlock (SessionEvents). On the hook thread (as in the SWT version and W10Wheel.NET): WM_INPUT is handled between the hook
-    // procedures, never while one changes the state of scroll mode (e.g. the scroll ended: no wheel
-    // sent nor cursor changed after it). (The mode of the apps is watched in the registry: Theme.)
+    // The window that receives RawInput (RawInput: WM_INPUT, and the devices connected or removed),
+    // the timers of the double trigger's wait and of the inertial scroll (WM_TIMER), the close by the
+    // Restart Manager, and the suspend and resume, the lock and unlock (SessionEvents). On the hook
+    // thread (as in the SWT version and W10Wheel.NET): WM_INPUT is handled between the hook procedures,
+    // or by that of a button for its device (Devices), never while one changes the state of scroll mode
+    // (e.g. the scroll ended: no wheel sent nor cursor changed after it). (The mode of the apps is
+    // watched in the registry: Theme.)
     private val windowProc = new WindowProc {
         override def callback(hwnd: HWND, uMsg: Int, wParam: WPARAM, lParam: LPARAM): LRESULT = {
             uMsg match {
                 // Then DefWindowProc, also when handled: for RIM_INPUT (input in the foreground) the
                 // system needs it to clean up (see WM_INPUT)
                 case WM_INPUT =>
-                    procRawInput(lParam)
+                    RawInput.procInput(lParam.longValue, u32ex.GetMessageTime())
+                case WM_INPUT_DEVICE_CHANGE =>
+                    RawInput.procDeviceChange(wParam.intValue, lParam.longValue)
                 // W10Wheel alone asked to close, the session going on (WM_ENDSESSION with wParam TRUE
                 // and ENDSESSION_CLOSEAPP, sent by the Restart Manager, e.g. for an update of files
                 // it uses): it exits as by Exit (the message loop ends, and the exit is done after
@@ -275,8 +238,11 @@ object Windows {
     // (Context.LastFlags).
     private class Press {
         // The ID of the last physical down (see handlingButton); the waits and resends for it carry
-        // it (pressIdOf)
+        // it (pressOf)
         var id = NO_PRESS
+        // The device that pressed it (Devices), 0 if not known: its mapping is that of the press, also
+        // when its down or its click is resent later
+        var device = 0L
         // The physical up of that press has passed W10Wheel (e.g. while paused, or after initState
         // reset the flags)
         var upPassed = false
@@ -405,7 +371,8 @@ object Windows {
     // trigger's, remappedDownsPassed) with no up queued for it: its up was missed too, the other
     // button would stay pressed. One not passed yet is dropped when it comes (dropResent: not of
     // this press).
-    def handlingButton(button: Int, isDown: Boolean, info: HookInfo): Unit = {
+    // device: the one that pressed it (0 if not known).
+    def handlingButton(button: Int, isDown: Boolean, info: HookInfo, device: Long): Unit = {
         if (isDown && !isInjected(info)) {
             val p = presses(button)
             unpackDirect(remappedDirect.getAndSet(button, -1)).foreach { case (oldId, oldTarget) =>
@@ -421,6 +388,7 @@ object Windows {
             }
             lastPressId = lastPressId % (PRESS_ID_MASK - 1) + 1
             p.id = lastPressId
+            p.device = device
             p.upPassed = false
             p.downSuppressed = false
         }
@@ -545,9 +513,14 @@ object Windows {
     def dropLoneUpOf(up: MouseEvent): Boolean =
         up.isUp && dropLoneUp(Mouse.buttonOf(up), up.info)
 
-    // The ID of the current press of the button of an event (on the hook thread)
-    def pressIdOf(me: MouseEvent): Int =
-        presses(Mouse.buttonOf(me)).id
+    // A press: its ID, and the device that made it
+    final case class PressRef(id: Int, device: Long)
+
+    // The current press of the button of an event (on the hook thread)
+    def pressOf(me: MouseEvent): PressRef = {
+        val p = presses(Mouse.buttonOf(me))
+        PressRef(p.id, p.device)
+    }
 
     def setInput(msg: INPUT, pt: POINT, data: Int, flags: Int, time: Int, extra: Long): Unit = {
         msg.`type` = new DWORD(INPUT.INPUT_MOUSE)
@@ -600,20 +573,30 @@ object Windows {
     // a down resent as another button that has passed the hook, or one still queued (resendDown).
     // Their ups are queued (InputSender sends each only if its down was sent). At exit (before the
     // hooks are removed), and by forgetPresses and resetRemapState (on the hook thread).
-    def releaseRemappedDowns(): Unit = {
+    def releaseRemappedDowns(): Unit =
+        releaseDowns(0 until Remap.BUTTON_COUNT, false)
+
+    // The device that pressed a button has been removed: what W10Wheel sent for it is released, the up
+    // does not come (on the hook thread)
+    def releaseButton(button: Int): Unit =
+        releaseDowns(Seq(button), true)
+
+    // Of buttons (the physical ones). asItself: also a down resent as the button itself, released by the
+    // physical up otherwise.
+    private def releaseDowns(buttons: Seq[Int], asItself: Boolean): Unit = {
         // (The point of a button sent is not used: it goes where the cursor is)
         val pt = getCursorPos.getOrElse(new POINT(0, 0))
         // (source button, press, button sent, remapped directly)
         val toRelease = scala.collection.mutable.ArrayBuffer.empty[(Int, Int, Int, Boolean)]
 
-        for (i <- 0 until Remap.BUTTON_COUNT) {
+        for (i <- buttons) {
             unpackDirect(remappedDirect.getAndSet(i, -1)).foreach { case (id, target) =>
                 presses(i).queueRelease(id, true)
                 toRelease += ((i, id, target, true))
             }
         }
 
-        for (i <- 0 until Remap.BUTTON_COUNT) {
+        for (i <- buttons) {
             val p = presses(i)
             for ((id, target) <- p.remappedDownsPassed.toList if !p.releasesQueued.contains(id)) {
                 p.queueRelease(id, true)
@@ -623,8 +606,17 @@ object Windows {
 
         // Only those resent as another button: the others keep their target for their up (resendUp:
         // e.g. Disabled sends nothing), which would be taken for the button itself without it
-        for (i <- 0 until resentTargets.length) {
+        for (i <- buttons) {
             resentTargets.get(i) match {
+                // Of the press now: that of an earlier one may be left (e.g. its up passed after the
+                // state was initialized), whose button is released already
+                case (id, Remap.Target.NoChange) if asItself && id != NO_PRESS && id == presses(i).id =>
+                    markResentReleased(i, id)
+                    val p = presses(i)
+                    if (!p.isReleaseQueued(id)) {
+                        p.queueRelease(id, false)
+                        toRelease += ((i, id, i, false))
+                    }
                 case (id, Remap.Target.Button(dst)) if id != NO_PRESS && dst != i =>
                     markResentReleased(i, id)
                     val p = presses(i)
@@ -728,7 +720,7 @@ object Windows {
             // (A remapped down whose up was missed has been released by handlingButton)
             if (ctx.isPaused || !Remap.isActive)
                 passOriginal()
-            else Remap.getTarget(button) match {
+            else Devices.getTarget(presses(button).device, button) match {
                 case Remap.Target.NoChange => passOriginal()
                 case Remap.Target.Disabled => new LRESULT(1)
                 case Remap.Target.Button(target) =>
@@ -742,7 +734,7 @@ object Windows {
 
     // A wheel event of scroll mode (see InputSender.Wheel)
     def sendInput(pt: POINT, data: Int, flags: Int, time: Int, extra: Int): Unit = {
-        // It has scrolled: the press of the drag trigger is a drag (see EventHandler.dragStart)
+        // It has scrolled: the press of the drag trigger is a drag (see EventHandler.addDragMove)
         ctx.setScrolled()
         InputSender.enqueue(InputSender.Wheel, Array(createInput(pt, data, flags, time, extra)))
     }
@@ -1229,7 +1221,7 @@ object Windows {
         // started (the hooks are called before the queued messages): a move before its start is
         // dropped, it would be taken for a drag and the click of a drag trigger lost. The start
         // point is read after checking scroll mode (see above). Dropped while the scroll of a drag
-        // trigger is held (its move within dragThreshold, see EventHandler.dragStart).
+        // trigger is held (its move within dragThreshold, see EventHandler.addDragMove).
         if (ctx.isScrollMode && !ctx.isScrollHeld && !ctx.isBeforeScrollStart(time) && (x != 0 || y != 0)) {
             val (sx, sy) = scrollStartPoint
             val (dx, dy) = swapIf(cutMove(x), cutMove(y))
@@ -1252,20 +1244,22 @@ object Windows {
 
     // The button sent for a physical button resent (a click, or a down and up pair): its target
     // while a mapping is active, None if Disabled. Not while paused.
-    private def resolveResendButton(physButton: Int): Option[Int] = {
-        if (ctx.isPaused || !Remap.isActive)
-            Some(physButton)
-        else Remap.getTarget(physButton) match {
+    private def resolveResendButton(press: PressRef, physButton: Int): Option[Int] =
+        targetOfResend(press, physButton) match {
             case Remap.Target.NoChange => Some(physButton)
             case Remap.Target.Button(dst) => Some(dst)
             case Remap.Target.Disabled => None
         }
-    }
+
+    // By the mapping of the device as it is now, not as it was at the press: as for a press made now
+    private def targetOfResend(press: PressRef, physButton: Int): Remap.Target =
+        if (ctx.isPaused || !Remap.isActive) Remap.Target.NoChange
+        else Devices.getTarget(press.device, physButton)
 
     // The click of a physical button (e.g. a drag trigger released without dragging): its target
     // while a mapping is active
-    def resendClick(mc: MouseClick): Unit = {
-        resolveResendButton(buttonOfClick(mc)).foreach(dst =>
+    def resendClick(press: PressRef, mc: MouseClick): Unit = {
+        resolveResendButton(press, buttonOfClick(mc)).foreach(dst =>
             InputSender.enqueue(InputSender.Click, createClickFor(mc.info.pt, dst, resendClickTag.toLong)))
     }
 
@@ -1278,24 +1272,23 @@ object Windows {
 
     // A down resent alone: its up comes later (passed, or resent by resendUp: EventHandler.
     // endResentDown). As its target while a mapping is active (nothing if Disabled), kept for its
-    // up (resentTargets). press: the press of the physical down (pressIdOf, recorded when the
+    // up (resentTargets). press: that of the physical down (pressOf, recorded when the
     // double trigger's wait started: EventWaiter.start).
-    def resendDown(press: Int, me: MouseEvent): Unit = {
+    def resendDown(press: PressRef, me: MouseEvent): Unit = {
         if (!me.isDown)
             throw new IllegalArgumentException(s"Not a down: ${me.name}")
         val src = Mouse.buttonOf(me)
-        val target =
-            if (ctx.isPaused || !Remap.isActive) Remap.Target.NoChange
-            else Remap.getTarget(src)
-        resentTargets.set(src, (press, target))
+        val id = press.id
+        val target = targetOfResend(press, src)
+        resentTargets.set(src, (id, target))
         val dst = target match {
             case Remap.Target.Disabled => None
             case Remap.Target.NoChange => Some(src)
             case Remap.Target.Button(b) => Some(b)
         }
         dst.foreach(b =>
-            InputSender.enqueue(InputSender.Down(src, press),
-                Array(createButtonInput(me.info.pt, b, true, resendExtra(ResendKind.Down, src, press)))))
+            InputSender.enqueue(InputSender.Down(src, id),
+                Array(createButtonInput(me.info.pt, b, true, resendExtra(ResendKind.Down, src, id)))))
     }
 
     // The up of a down resent alone (resendDown) that has not reached the hook yet, or was sent as
@@ -1307,7 +1300,7 @@ object Windows {
         if (!me.isUp)
             throw new IllegalArgumentException(s"Not an up: ${me.name}")
         val src = Mouse.buttonOf(me)
-        val press = pressIdOf(me)
+        val press = pressOf(me).id
         val (recordedId, target) = resentTargets.get(src)
         val dst =
             if (recordedId == press) {
@@ -1330,13 +1323,13 @@ object Windows {
     // Resends a down and an up (at different points), as their target while a mapping is active.
     // The same button's down and up are sent as one batch, like resendClick: 10 ms apart, the up
     // with retries.
-    def resendDownUp(down: MouseEvent, up: MouseEvent): Unit = {
+    def resendDownUp(press: PressRef, down: MouseEvent, up: MouseEvent): Unit = {
         // Not of different buttons: the other button's up passes as it is (EventHandler.
         // offerEventWaiter). sameButton is also true for an up and a down: both checked.
         if (!(down.isDown && up.isUp && down.sameButton(up)))
             throw new IllegalArgumentException(s"Not a pair: ${down.name}, ${up.name}")
         val src = Mouse.buttonOf(down)
-        resolveResendButton(src).foreach(dst => {
+        resolveResendButton(press, src).foreach(dst => {
             val plain = resendExtra(ResendKind.Plain, src, NO_PRESS)
             InputSender.enqueue(InputSender.Click,
                 Array(createButtonInput(down.info.pt, dst, true, plain),
@@ -1456,20 +1449,6 @@ object Windows {
     def getCursorPos: Option[POINT] =
         Host.getCursorPos()
 
-    private def createRawInputDevice =
-        new RAWINPUTDEVICE().toArray(1).asInstanceOf[Array[RAWINPUTDEVICE]]
-
-    private def registerMouseRawInputDevice(dwFlags: Int, hwnd: HWND): Boolean = {
-        val rid = createRawInputDevice
-
-        rid(0).usUsagePage = HID_USAGE_PAGE_GENERIC
-        rid(0).usUsage = HID_USAGE_GENERIC_MOUSE
-        rid(0).dwFlags = dwFlags
-        rid(0).hwndTarget = hwnd
-
-        Host.registerRawInputDevices(rid)
-    }
-    
     // The error of the last native call on this thread, as JNA saved it right after the call
     // (GetLastError called through JNA could get the error of another call)
     def getLastErrorCode: Int =
@@ -1477,23 +1456,6 @@ object Windows {
 
     def getLastErrorMessage: String =
         Kernel32Util.formatMessage(getLastErrorCode)
-
-    // Called by Context.Scroll in the hook: no dialog, the hook would wait for it (no mouse input,
-    // the dialog could not be closed). Returns whether it succeeded: scroll mode does not start if
-    // it failed.
-    def registerRawInput: Boolean = {
-        val res = registerMouseRawInputDevice(RIDEV_INPUTSINK, messageHwnd)
-        if (!res)
-            logger.warn("Failed register RawInput: " + getLastErrorMessage)
-        res
-    }
-
-    def unregisterRawInput: Boolean = {
-        val res = registerMouseRawInputDevice(RIDEV_REMOVE, null)
-        if (!res)
-            logger.warn("Failed unregister RawInput: " + getLastErrorMessage)
-        res
-    }
 
     // What the program of a process has in a list (Context.ProgramLookup): by its path, or by its app
     // (a packaged program, or the CoreWindow of a UWP app), each looked up only if one of its kind is

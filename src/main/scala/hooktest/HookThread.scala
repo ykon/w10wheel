@@ -77,11 +77,14 @@ object HookThread {
             logger.debug("HookThread.post: dropped (the loop has ended)")
     }
 
+    // For the tests: no thread runs the tasks (ForTests.callAtOnce)
+    @volatile private var callsAtOnce = false
+
     // Runs f on this thread and returns its result (its exception thrown again). At once on this
     // thread, and after the loop and atEnd (on the calling thread: e.g. at exit, the Swing thread
     // storing a number being typed, while the main thread waits for it).
     def call[T](f: => T): T = {
-        if (isCurrent)
+        if (isCurrent || callsAtOnce)
             f
         else {
             val res = new CompletableFuture[T]()
@@ -197,6 +200,9 @@ object HookThread {
             javax.swing.SwingUtilities.invokeAndWait(() => thread = Thread.currentThread)
             try f finally thread = before
         }
+
+        // What is called (call) is run at once on the calling thread from now on
+        def callAtOnce(): Unit = callsAtOnce = true
 
         // The tasks posted run on the calling thread, or dropped
         def runPosted(): Unit = runTasks()

@@ -14,11 +14,12 @@ import java.io.File
 import java.nio.file.{ Files, Path }
 import java.util.concurrent.{ ConcurrentHashMap, ConcurrentLinkedQueue, CountDownLatch, TimeUnit }
 
+import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
 
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.BaseTSD.ULONG_PTR
-import com.sun.jna.platform.win32.WinDef.{ HWND, LRESULT, POINT, WPARAM }
+import com.sun.jna.platform.win32.WinDef.{ HWND, LPARAM, LRESULT, POINT, WPARAM }
 import com.sun.jna.platform.win32.WinUser
 import com.sun.jna.platform.win32.WinUser.{ INPUT, WM_KEYDOWN, WM_KEYUP }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
@@ -238,6 +239,27 @@ object Harness {
     // How fast it goes, to the clock of the inertial scroll (setTickRate)
     private var tickRate = 1.0
 
+    // The mice connected (their hDevice): their path and hardware ID (None: it cannot be read). The
+    // inputs of RawInput in the queue (with their time), taken by the hook of a button (Devices) or by
+    // the message loop (deliverRaw), known by their number (hRawInput).
+    private val mice = mutable.LinkedHashMap.empty[Long, (String, Option[String])]
+    private val rawQueue = mutable.Queue.empty[Int]
+    private val rawInputs = mutable.Map.empty[Int, (Host.RawMouse, Int)]
+    // How many times the queue has been looked in, and the flags of the last registration
+    @volatile var rawTaken = 0
+    @volatile var rawRegistered = 0
+    @volatile var buttonsSwapped = false
+    // What is run on another thread (Host.runApart), with what it posts to the hook thread: at once, or
+    // kept until runKept (keepApart)
+    @volatile var keepApart = false
+    private val kept = mutable.Queue.empty[() => Unit]
+    def runKept(): Unit =
+        while (kept.nonEmpty) {
+            kept.dequeue()()
+            HookThread.ForTests.runPosted()
+        }
+    private val productNames = mutable.Map.empty[String, String]
+
     private def installHost(): Unit = {
         Host.milliseconds = () => now
         Host.tickCount = () => clockTime
@@ -270,7 +292,34 @@ object Harness {
             true
         }
         // RIDEV_REMOVE (unregister) always succeeds
-        Host.registerRawInputDevices = rid => !rawInputFails || rid(0).dwFlags == RIDEV_REMOVE
+        Host.registerRawInputDevices = rid => {
+            val ok = !rawInputFails || rid(0).dwFlags == RIDEV_REMOVE
+            if (ok) rawRegistered = rid(0).dwFlags
+            ok
+        }
+        Host.takeRawInput = hWnd => {
+            rawTaken += 1
+            Option.when(rawQueue.nonEmpty) {
+                val n = rawQueue.dequeue()
+                val msg = new WinUser.MSG
+                msg.hWnd = hWnd
+                msg.message = WM_INPUT
+                msg.lParam = new LPARAM(n)
+                msg.time = rawInputs(n)._2
+                msg
+            }
+        }
+        Host.readRawInput = h => Some(rawInputs(h.toInt)._1)
+        Host.releaseRawInput = msg => rawInputs -= msg.lParam.intValue
+        Host.areButtonsSwapped = () => buttonsSwapped
+        Host.rawMice = () => Some(mice.keys.toVector)
+        Host.devicePath = h => mice.get(h).map(_._1)
+        Host.hardwareId = path => mice.values.collectFirst { case (`path`, id) => id }.flatten
+        Host.productName = productNames.get
+        Host.runApart = f => {
+            kept.enqueue(f)
+            if (!keepApart) runKept()
+        }
         Host.callNextMouseHook = (_, _, wParam, info) => {
             if ((info.flags & 1) == 0) appLog.add(scala.util.Left((wParam.intValue, info.mouseData)))
             new LRESULT(PASSED)
@@ -387,9 +436,38 @@ object Harness {
         // Before any test changes a setting: the defaults (Reset to defaults) are those of a start
         Context.ForTests.saveDefaults()
         installHost()
-        // No hook thread runs the tasks: Apply of the mapping on the test's thread
-        Remap.ForTests.applyOnCallingThread()
+        // No hook thread runs the tasks: e.g. Apply of the mapping on the test's thread
+        HookThread.ForTests.callAtOnce()
     }
+
+    // A mouse connected (hDevice, its hardware ID and the name of its product), or removed, as RawInput
+    // tells it (WM_INPUT_DEVICE_CHANGE) if it is registered for it
+    private def toldOfDevices: Boolean = (rawRegistered & RIDEV_DEVNOTIFY) != 0
+    def connectNamed(device: Long, id: Option[String], name: String): Unit = {
+        val path = s"\\\\?\\HID#$device"
+        mice(device) = (path, id)
+        if (name.nonEmpty) productNames(path) = name
+        if (toldOfDevices) Devices.arrived(device)
+    }
+    def connect(device: Long, id: String): Unit = connectNamed(device, Some(id), "")
+    def disconnect(device: Long): Unit = {
+        mice -= device
+        if (toldOfDevices) Devices.removed(device)
+    }
+    // Not told (e.g. asleep)
+    def disconnectSilently(device: Long): Unit = mice -= device
+
+    // An input of RawInput queued, and all those queued handled by the message loop
+    private var lastRaw = 0
+    def queueRaw(m: Host.RawMouse, time: Int): Unit =
+        // Not received while not registered
+        if (rawRegistered != 0 && rawRegistered != RIDEV_REMOVE) {
+            lastRaw += 1
+            rawInputs(lastRaw) = (m, time)
+            rawQueue.enqueue(lastRaw)
+        }
+    def deliverRaw(): Unit = while (RawInput.handleNext()) ()
+    def rawQueued: Int = rawQueue.length
 
     def setKeyDown(vk: Int, down: Boolean): Unit =
         if (down) keysDown.add(vk) else keysDown.remove(vk)
@@ -544,9 +622,21 @@ object Harness {
         glideTimerFails = false
         setPaused(false)
         Host.isAdmin = () => true
-        // No mapping, as at a start (inputLost then releases what an earlier test held)
+        // No mapping, nor a device set, as at a start (inputLost then releases what an earlier test
+        // held)
+        DeviceSettings.ForTests.setExcluded()
         Remap.ForTests.reset()
         Context.inputLost()
+        Devices.ForTests.reset()
+        DeviceNames.ForTests.reset()
+        mice.clear()
+        productNames.clear()
+        rawQueue.clear()
+        rawInputs.clear()
+        kept.clear()
+        keepApart = false
+        buttonsSwapped = false
+        rawTaken = 0
         takeSent(Int.MaxValue, 50)
         appLog.clear()
         keysDown.clear()
@@ -628,7 +718,7 @@ object Harness {
         info
     }
 
-    private def mouse(msg: Int, info: HookInfo): Decision =
+    def mouse(msg: Int, info: HookInfo): Decision =
         decisionOf(Hook.procMouse(0, new WPARAM(msg), info))
 
     enum Button {
@@ -737,6 +827,38 @@ object Harness {
 
     def keyDown(vk: Int, time: Int): Decision = decisionOf(Hook.procKeyboard(0, new WPARAM(WM_KEYDOWN), keyInfo(vk, time)))
     def keyUp(vk: Int, time: Int): Decision = decisionOf(Hook.procKeyboard(0, new WPARAM(WM_KEYUP), keyInfo(vk, time)))
+
+    // The events of a device, by its hDevice, as they were measured: the input of a button before its
+    // hook (in the queue then), that of a move after its hook
+    private def rawButton(b: Button, isDown: Boolean): Int = {
+        val down = b match {
+            case Left => 0x1
+            case Right => 0x4
+            case Middle => 0x10
+            case X1 => 0x40
+            case X2 => 0x100
+        }
+        if (isDown) down else down << 1
+    }
+    def rawOf(device: Long, buttons: Int, x: Int, y: Int): Host.RawMouse =
+        Host.RawMouse(device, false, buttons, x, y)
+    def queueButton(device: Long, b: Button, isDown: Boolean, time: Int): Unit =
+        queueRaw(rawOf(device, rawButton(b, isDown), 0, 0), time)
+    def downBy(device: Long, b: Button, x: Int, y: Int, time: Int): Decision = {
+        queueButton(device, b, true, time)
+        down(b, x, y, time)
+    }
+    def upBy(device: Long, b: Button, x: Int, y: Int, time: Int): Decision = {
+        queueButton(device, b, false, time)
+        up(b, x, y, time)
+    }
+    // A move of the cursor to a point, with the counts of RawInput
+    def moveBy(device: Long, to: (Int, Int), counts: (Int, Int), time: Int): Decision = {
+        val res = move(to._1, to._2, time)
+        queueRaw(rawOf(device, 0, counts._1, counts._2), time)
+        deliverRaw()
+        res
+    }
 
     val VK_PAUSE = 0x13
     val VK_LMENU = 0xA4
