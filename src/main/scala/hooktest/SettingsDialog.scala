@@ -515,7 +515,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     private def comboBoxOf(items: Seq[(String, () => String)], widest: Option[() => Seq[String]],
                            isCurrent: String => Boolean, set: String => Unit) = {
         val ids = items.map(_._1)
-        val cb = new PlainComboBox
+        val cb = new PlainComboBox[String]
         cb.addActionListener(_ => {
             val i = cb.getSelectedIndex
             // Also when the current choice is chosen again (e.g. to hear the notch sound again)
@@ -1788,7 +1788,7 @@ final class SettingsDialog(conv: String => String) {
     // has been changed by the user.
     def addPropertiesComboBox(getItems: () => Seq[(String, String)], isCurrent: String => Boolean,
                               switchTo: String => Unit): Unit = {
-        val cb = new PlainComboBox
+        val cb = new PlainComboBox[String]
         var ids = Seq.empty[String]
 
         def selectCurrent(): Unit =

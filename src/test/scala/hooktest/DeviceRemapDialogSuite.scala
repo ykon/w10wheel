@@ -538,6 +538,44 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
         }
     }
 
+    test("each of the devices listed with the same shortened name can be selected and edited") {
+        withFiles(DataID.LR, ON, Nil) {
+            // Told apart by the middle of the ID only, which is left out
+            def idOf(n: Int) = """HID\VID_0003&PID_000""" + n + "&REV_0100" + "&MI_01&Col01" * 5
+            val ids = Seq(idOf(1), idOf(2))
+            for ((device, id) <- Seq(BALL, MOUSE).zip(ids)) {
+                disconnect(device)
+                connectNamed(device, Some(id), "2.4G Wireless Receiver with a Long Name")
+            }
+            withDialog() { d =>
+                val shown = d.devices
+                assertEquals(shown.length, 3)
+                assert(shown(1).contains("…"), shown)
+                assertEquals(shown(1), shown(2))
+                // From the common mapping, and from one to the other
+                for (id <- ids.reverse ++ ids.reverse) {
+                    d.select(id)
+                    assertEquals(d.selected, Some(id))
+                    assert(d.deviceTip.exists(_.contains(id.replace("&", "&amp;"))), d.deviceTip)
+                }
+                d.select(ids(1))
+                d.choose(OWN)
+                d.set(x1, to(right))
+                // Shown again with the one selected
+                moveOf(d, BALL)
+                assertEquals(d.selected, Some(ids(1)))
+                assertEquals(d.rows, Seq("", "", "", "Right", ""))
+                d.select(ids(0))
+                assertEquals(d.choice, Some(Remap.Choice.Common))
+                assertEquals(d.rows, Seq("", "", "", "", ""))
+                d.select(ids(1))
+                assertEquals(d.choice, Some(OWN))
+                assert(d.apply())
+                assertEquals(devicesFile.filter(_.startsWith("[")), List(section(ids(1))))
+            }
+        }
+    }
+
     test("a mapping of the mouse of Remote Desktop in conflict with the trigger can be changed") {
         val RDP = """ROOT\RDP_MOU"""
         withFiles(DataID.Middle, List("enabled=false", "x1=Right"),

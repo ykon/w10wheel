@@ -63,12 +63,12 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     private val deviceCard = cardPanel()
     private val deviceLabel = new PlainLabel()
     private val mappingLabel = new PlainLabel()
-    private val deviceCombo = new PlainComboBox
-    private val mappingCombo = new PlainComboBox
+    private val deviceCombo = new PlainComboBox[ListedDevice]
+    private val mappingCombo = new PlainComboBox[String]
     private val lastUsedLabel = new ShortLabel(fills = true)
     private val card = cardPanel()
     private val buttonLabels = Vector.fill(BUTTON_COUNT)(new PlainLabel())
-    private val combos = Vector.fill(BUTTON_COUNT)(new PlainComboBox)
+    private val combos = Vector.fill(BUTTON_COUNT)(new PlainComboBox[String])
     private val clearButton = new JButton()
     private val applyButton = new JButton()
     // The status under the buttons (its kind and its text, converted), shown by updateState
@@ -103,7 +103,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     private var items: Vector[DeviceItem] = Vector(DeviceItem(None, ""))
     private var selected: Option[String] = None
     // What the list shows, to be made again only if it changes
-    private var listed: Vector[String] = Vector.empty
+    private var listed: Vector[ListedDevice] = Vector.empty
 
     private def appliedOf(id: String): Option[Remap.DeviceMap] =
         Remap.getDevices.find(d => DeviceSettings.sameId(d.id, id))
@@ -317,7 +317,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
 
     // The width of a box that is not for its text
     private def comboFrame(): Int = {
-        val sample = new PlainComboBox
+        val sample = new PlainComboBox[String]
         val text = "W" * 40
         sample.setPrototypeDisplayValue(text)
         sample.getPreferredSize.width - widthOf(sample, text)
@@ -326,17 +326,18 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     // The names in the width of the list, and the tooltip of the one selected
     private def showNames(): Unit = {
         val width = deviceCombo.getPreferredSize.width - comboFrame()
-        val names = items.map(d => ShortLabel.shortenMiddle(widthOf(deviceCombo, _), width, d.name))
+        val shown = items.map(d =>
+            ListedDevice(d.id, ShortLabel.shortenMiddle(widthOf(deviceCombo, _), width, d.name)))
         val index = math.max(0, items.indexWhere(_.id == selected))
         withRefreshing {
-            if (names != listed || deviceCombo.getItemCount != names.length) {
-                listed = names
+            if (shown != listed || deviceCombo.getItemCount != shown.length) {
+                listed = shown
                 deviceCombo.removeAllItems()
-                names.foreach(deviceCombo.addItem)
+                shown.foreach(deviceCombo.addItem)
             }
             if (deviceCombo.getSelectedIndex != index) deviceCombo.setSelectedIndex(index)
         }
-        setTip(deviceCombo, Option.when(names(index) != items(index).name)(items(index).name))
+        setTip(deviceCombo, Option.when(shown(index).text != items(index).name)(items(index).name))
     }
 
     private def showLastUsed(name: Option[String]): Unit = {
@@ -482,7 +483,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
             deviceLabel.setText(conv("Device"))
             mappingLabel.setText(conv("Remapping"))
             // The texts of a box again, the one selected kept
-            def setItems(cb: PlainComboBox, texts: Seq[String]): Unit = {
+            def setItems(cb: PlainComboBox[String], texts: Seq[String]): Unit = {
                 val sel = cb.getSelectedIndex
                 cb.removeAllItems()
                 texts.foreach(cb.addItem)
@@ -794,7 +795,8 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
         def selectedDevice: Option[String] = selected
         def shownChoice: Option[Remap.Choice] = Option.when(mappingCombo.isVisible)(DeviceDialog.this.shownChoice)
         def deviceNames: Seq[String] = items.map(_.name)
-        def deviceTexts: Seq[String] = (0 until deviceCombo.getItemCount).map(deviceCombo.getItemAt)
+        def deviceTexts: Seq[String] = (0 until deviceCombo.getItemCount).map(deviceCombo.getItemAt(_).text)
+        def deviceTip: Option[String] = Option(deviceCombo.getToolTipText)
         def selectedTab: Tab = Tab.fromOrdinal(tabs.getSelectedIndex)
         def selectTab(tab: Tab): Unit = tabs.setSelectedIndex(tab.ordinal)
         def deviceComboEnabled: Boolean = deviceCombo.isEnabled
@@ -830,6 +832,11 @@ object DeviceDialog {
 
     // An item of the list of the devices: the common mapping (None), or a device
     private final case class DeviceItem(id: Option[String], name: String)
+
+    // It as it is in the box, its name shortened: two devices may have the same text, told apart by the ID
+    private final case class ListedDevice(id: Option[String], text: String) {
+        override def toString: String = text
+    }
 
     private val mappingChoices = Vector(
         Remap.Choice.Common -> "Common mapping", Remap.Choice.Own -> "Own mapping", Remap.Choice.Off -> "No remapping")

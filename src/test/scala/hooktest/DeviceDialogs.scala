@@ -83,6 +83,7 @@ object DeviceDialogs {
         // The second tab
         def devices: Seq[String] = onEdt(t.deviceTexts)
         def rows: Seq[String] = onEdt(t.comboTexts.map(_.trim))
+        def deviceTip: Option[String] = onEdt(t.deviceTip)
         def selectCommon(): Unit = act(t.selectDevice(None))
         def select(id: String): Unit = act(t.selectDevice(Some(id)))
         def selected: Option[String] = onEdt(t.selectedDevice)
