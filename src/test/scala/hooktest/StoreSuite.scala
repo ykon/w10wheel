@@ -427,6 +427,58 @@ class StoreSuite extends munit.FunSuite {
         assertEquals(up(Right, 100, 100, 1150), Pass)
     }
 
+    test("a Reload applies the devices and the profile in one step: no press is handled with a part of them") {
+        // A device used for scrolling from now on, and no LR trigger any more: a left press in between
+        // would wait for the LR trigger, and be lost with it
+        import DeviceFiles._
+        import Harness.Button.Left
+        import Harness.Decision.Pass
+        start()
+        connect(BALL, BALL_ID)
+        writeProfile(DEFAULT, "firstTrigger=LRTrigger")
+        writeDevices(section(BALL_ID), "scroll=false")
+        assert(reload())
+        writeProfile(DEFAULT, "firstTrigger=RightDragTrigger")
+        writeDevices()
+        var pressed = List.empty[Harness.Decision]
+        HookThread.ForTests.afterCall = () =>
+            if (pressed.isEmpty) pressed = List(downBy(BALL, Left, 100, 100, 1000))
+        try assert(reload())
+        finally HookThread.ForTests.afterCall = () => ()
+        assertEquals(pressed, List(Pass))
+        assertEquals(upBy(BALL, Left, 100, 100, 1100), Pass)
+        assert(noneSent(50))
+    }
+
+    test("the spaces around a program are dropped as W10Wheel.NET does, one of only spaces is ignored") {
+        start()
+        val spaces = List(" ", "\t", "\u00a0", "\u3000", "\u0085", "\u2007")
+        for (s <- spaces) {
+            assertEquals(Apps.normalizeEntry(s), "")
+            assertEquals(Apps.normalizeEntry(s + "\"" + s + EXCLUDED_PROGRAM + s + "\"" + s), EXCLUDED_PROGRAM)
+            assertEquals(Apps.normalizeEntry(s"aumid:$s$UWP_APP$s"), Apps.entryOfApp(UWP_APP))
+            assertEquals(Apps.appIdOfEntry(s"aumid:$s"), None)
+        }
+        // Not a space there
+        assertEquals(Apps.normalizeEntry("\u001f"), "\u001f")
+        writeProfile(DEFAULT)
+        editSettings { root =>
+            val p = Settings.getProfile(root, DEFAULT).get
+            p.add("programs", JsonParser.parseString("""[{ "program": "\u00a0", "verticalScrollSpeed": 5 }]"""))
+            p.add("exclusions", JsonParser.parseString("""["\u00a0"]"""))
+        }
+        assert(reload())
+        assertEquals(Context.programSettings.programs, Vector.empty)
+        assertEquals(Context.getExcludedPrograms, Vector.empty)
+        // Ignored, but kept
+        setExcludedPrograms(EXCLUDED_PROGRAM)
+        store()
+        val list = JsonParser.parseString(fileText).getAsJsonObject.getAsJsonObject("profiles")
+            .getAsJsonObject(DEFAULT).getAsJsonArray("exclusions")
+        assertEquals(list.size, 2)
+        assertEquals(list.get(0).getAsString, "\u00a0")
+    }
+
     test("H-Scroll Compatibility has Explorer by default, keeps an empty list, and Reset sets it back") {
         val explorer = Vector(Paths.get(System.getenv("SystemRoot"), "explorer.exe").toString.toLowerCase)
         def programs: Vector[String] = Context.getHScrollPrograms.map(_.toLowerCase)

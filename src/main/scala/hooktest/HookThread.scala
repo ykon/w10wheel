@@ -84,8 +84,10 @@ object HookThread {
     // thread, and after the loop and atEnd (on the calling thread: e.g. at exit, the Swing thread
     // storing a number being typed, while the main thread waits for it).
     def call[T](f: => T): T = {
-        if (isCurrent || callsAtOnce)
+        if (isCurrent)
             f
+        else if (callsAtOnce)
+            ForTests.runHere(f)
         else {
             val res = new CompletableFuture[T]()
             val queued = enqueue(() => {
@@ -203,6 +205,18 @@ object HookThread {
 
         // What is called (call) is run at once on the calling thread from now on
         def callAtOnce(): Unit = callsAtOnce = true
+
+        // Run after each call from another thread (not one made during a call): when this thread could
+        // handle an input
+        @volatile var afterCall: () => Unit = () => ()
+        private val depth = ThreadLocal.withInitial[Int](() => 0)
+
+        private[HookThread] def runHere[T](f: => T): T = {
+            depth.set(depth.get + 1)
+            val res = try f finally depth.set(depth.get - 1)
+            if (depth.get == 0) afterCall()
+            res
+        }
 
         // The tasks posted run on the calling thread, or dropped
         def runPosted(): Unit = runTasks()

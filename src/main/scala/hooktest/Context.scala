@@ -992,10 +992,10 @@ object Context {
     private def tryReloadProperties(): Option[Settings.LoadError] =
         Settings.load(migrate) match {
             case Right(()) =>
-                applyDevices()
-                // Before the profile: a change of its language sets the texts of what is shown
+                val name = Settings.findProfile(Settings.getDocument, selectedProperties).getOrElse(DEFAULT_DEF)
+                loadProfile(name, devicesChange())
+                // The texts of another language are set after it (retextLater)
                 Option(deviceDialog).foreach(_.showLoaded())
-                loadProfile(Settings.findProfile(Settings.getDocument, selectedProperties).getOrElse(DEFAULT_DEF))
                 None
             case Left(e) =>
                 refreshSettingsLater()
@@ -1130,9 +1130,13 @@ object Context {
     }
 
     // The mappings of the buttons and the settings of the devices, common to all the profiles, as they are
-    // in the document (at startup, a Reload): always applied as changed
-    private def applyDevices(): Unit =
-        changeDevicesWith(Remap.load(Settings.getDocument))
+    // in the document (at startup, a Reload): read here, what is returned applies them, always as changed
+    private def devicesChange(): () => Unit = {
+        val change = Remap.load(Settings.getDocument)
+        () => changeDevicesWith(change)
+    }
+
+    private def applyDevices(): Unit = devicesChange()()
 
     // A change of the settings of the devices by their dialog
     private def changeDevices(devices: Vector[DeviceSettings.Device]): Unit = changeDevicesWith { () =>
@@ -2436,12 +2440,13 @@ object Context {
 
     // A profile of the document selected and applied, then shown in the settings dialog. The error of the
     // keyboard hook is shown at the end, once the dialog is refreshed: shown before, a number being typed in
-    // it would be set (its box loses the focus) and stored in this profile. On the Swing thread.
-    private def loadProfile(name: String): Unit = {
+    // it would be set (its box loses the focus) and stored in this profile. before: see applyProfile. On the
+    // Swing thread.
+    private def loadProfile(name: String, before: () => Unit = () => ()): Unit = {
         logger.debug(s"loadProfile: $name")
         selectedProperties = name
         updateProfileNames()
-        val hookError = applyProfile()
+        val hookError = applyProfile(before)
         // The tip of the tray icon has the name of the profile
         Tray.update()
         hookError match {
@@ -2452,8 +2457,10 @@ object Context {
 
     // The selected profile applied (a load, a switch, Reset to defaults): read here from the document, then
     // set as one step on the hook thread (nothing is handled with a part of it). The error of the keyboard
-    // hook if it could not be installed, not shown here (tryKeyboardHookOf).
-    private def applyProfile(): Option[String] = {
+    // hook if it could not be installed, not shown here (tryKeyboardHookOf). before is run first in the same
+    // step (a Reload: the devices): a press handled in between would start with the new devices and the old
+    // trigger, and be lost when the trigger changes.
+    private def applyProfile(before: () => Unit = () => ()): Option[String] = {
         val profile = selectedProfile
         val table = Settings.getCustomTable(profile)
         val values = Settings.items.map(item => item -> Settings.valueOf(machine, profile, item))
@@ -2461,6 +2468,7 @@ object Context {
         val hScroll = Settings.getEntries(machine, profile, Settings.HSCROLL)
         val programs = Settings.getPrograms(machine, profile)
         onHook {
+            before()
             applyCustomTable(table)
             values.foreach { case (item, value) =>
                 // One that fails does not keep the others from being applied: they would run as in the

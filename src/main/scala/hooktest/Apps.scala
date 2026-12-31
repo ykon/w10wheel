@@ -35,7 +35,7 @@ object Apps {
     // The AUMID of an entry of an app (its prefix in any case, the spaces after it ignored)
     def appIdOfEntry(entry: String): Option[String] = {
         if (entry.regionMatches(true, 0, APP_PREFIX, 0, APP_PREFIX.length)) {
-            val id = entry.substring(APP_PREFIX.length).strip
+            val id = Settings.strip(entry.substring(APP_PREFIX.length))
             if (id.isEmpty) None else Some(id)
         }
         else
@@ -51,7 +51,7 @@ object Apps {
     // hand) is kept as it is, it would be taken from the current folder. The quotes around a path are
     // dropped (e.g. pasted from Copy as path of Explorer): no path can have one.
     def normalizeEntry(entry: String): String = {
-        val p = entry.strip.dropWhile(_ == '"').reverse.dropWhile(_ == '"').reverse.strip
+        val p = Settings.strip(Settings.strip(entry).dropWhile(_ == '"').reverse.dropWhile(_ == '"').reverse)
         normalizeAppEntry(p).getOrElse {
             try {
                 val fp = java.nio.file.Paths.get(p)

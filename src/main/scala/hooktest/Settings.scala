@@ -95,9 +95,16 @@ object Settings {
             if (isRemoved(it.next())) it.remove()
     }
 
-    // Empty, or only spaces: those of W10Wheel.NET (String.isBlank does not have U+00A0)
-    private[hooktest] def isBlank(s: String): Boolean =
-        s.forall(c => Character.isSpaceChar(c) || (c >= 0x09 && c <= 0x0D) || c == 0x85)
+    // The spaces of W10Wheel.NET (String.isBlank and strip do not have U+00A0)
+    private def isSpace(c: Char): Boolean =
+        Character.isSpaceChar(c) || (c >= 0x09 && c <= 0x0D) || c == 0x85
+
+    // Empty, or only spaces
+    private[hooktest] def isBlank(s: String): Boolean = s.forall(isSpace)
+
+    // Without the spaces at its ends
+    private[hooktest] def strip(s: String): String =
+        s.dropWhile(isSpace).reverse.dropWhile(isSpace).reverse
 
     // The settings of a profile
 
