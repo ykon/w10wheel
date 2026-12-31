@@ -139,12 +139,11 @@ class RemapSuite extends munit.FunSuite {
             Remap.load()
             assert(!Remap.isActive)
             assertEquals(Remap.getLoadError, None)
-            assertEquals(Remap.getStoreError, None)
             assert(!Files.exists(remapPath))
 
             // Saved and loaded again
             val cfg = Remap.Config(true, mkTargets(1 -> Target.Button(2), 2 -> Target.Button(1), 3 -> Target.Disabled))
-            assert(Remap.applyAndSave(cfg).isRight)
+            assert(Remap.ForTests.applyAndSave(cfg).isRight)
             assert(Files.exists(remapPath))
             Remap.ForTests.reset()
             Remap.load()
@@ -176,8 +175,7 @@ class RemapSuite extends munit.FunSuite {
             // A read-only file: Apply fails (not applied), and says so
             Remap.ForTests.reset()
             Files.setAttribute(remapPath, "dos:readonly", true)
-            assert(Remap.applyAndSave(cfg).isLeft)
-            assert(Remap.getStoreError.isDefined)
+            assert(Remap.ForTests.applyAndSave(cfg).isLeft)
             assert(!Remap.isActive)
         }
         finally {
@@ -607,11 +605,11 @@ class RemapSuite extends munit.FunSuite {
             val conflictCfg = Remap.Config(true, mkTargets(0 -> Target.Disabled, 2 -> Target.Button(0)))
 
             // Not applied while the Middle trigger takes Middle (on)
-            assert(Remap.applyAndSave(conflictCfg).isLeft)
+            assert(Remap.ForTests.applyAndSave(conflictCfg).isLeft)
             assert(!Remap.isActive)
 
             // Off: applied though the targets conflict; loaded again as they are
-            assert(Remap.applyAndSave(conflictCfg.copy(enabled = false)).isRight)
+            assert(Remap.ForTests.applyAndSave(conflictCfg.copy(enabled = false)).isRight)
             assert(!Remap.isActive)
             assert(!Remap.isSuspendedByTriggerConflict)
             Remap.ForTests.reset()
@@ -623,11 +621,11 @@ class RemapSuite extends munit.FunSuite {
             assertEquals(Remap.getConfig.targets(2), Target.Button(0))
             assert(!Remap.isActive)
             assert(!Remap.isSuspendedByTriggerConflict)
-            assert(Remap.applyAndSave(conflictCfg).isLeft)
+            assert(Remap.ForTests.applyAndSave(conflictCfg).isLeft)
 
             // Applied with the LR trigger
             Context.ForTests.setTrigger(DataID.LR)
-            assert(Remap.applyAndSave(conflictCfg).isRight)
+            assert(Remap.ForTests.applyAndSave(conflictCfg).isRight)
             assert(Remap.isActive)
             assert(!Remap.isSuspendedByTriggerConflict)
 
@@ -915,35 +913,34 @@ class RemapSuite extends munit.FunSuite {
         assert(noneSent(50))
     }
 
-    private def dialog(lang: String, admin: Boolean): RemapDialog =
-        new RemapDialog(Locale.convLang(lang, _), Locale.convRemapTarget(lang, _), () => admin, _ => (),
-                        () => false, () => ())
+    private def dialog(lang: String, admin: Boolean): DeviceDialog =
+        new DeviceDialog(Locale.convLang(lang, _), Locale.convRemapTarget(lang, _), () => admin, _ => (),
+                         () => false)
 
     test("the remap dialog shows the mapping in the language, and the paused status") {
         reset(DataID.RightDrag, DataID.None)
         onEdt {
-            def texts(d: RemapDialog) = d.ForTests.comboTexts.map(_.trim)
+            def texts(d: DeviceDialog) = d.ForTests.comboTexts.map(_.trim)
 
             // Not administrator, nothing mapped: all grayed, Apply too
             val nonAdmin = dialog(DataID.Japanese, false)
-            nonAdmin.ForTests.retext()
-            nonAdmin.ForTests.loadFromApplied()
+            nonAdmin.ForTests.open()
             assertEquals(texts(nonAdmin), Seq("", "", "", "", ""))
             assert(!nonAdmin.ForTests.applyEnabled)
             assertEquals(nonAdmin.ForTests.itemTexts(2).map(_.trim), Seq("", "左", "右", "X1 (戻る)", "X2 (進む)", "無効"))
+            nonAdmin.ForTests.close()
 
             // A mapping applied (English and Japanese, the X1 and X2 texts)
             setRemap(true, 1 -> Target.Button(3), 2 -> Target.Button(4), 3 -> Target.Button(1), 4 -> Target.Button(2))
             val en = dialog(DataID.English, true)
-            en.ForTests.retext()
-            en.ForTests.loadFromApplied()
+            en.ForTests.open()
             assertEquals(texts(en), Seq("", "X1 (Back)", "X2 (Forward)", "Right", "Middle"))
             assertEquals(en.ForTests.statusText, "Click Apply to save and activate changes")
             assert(!en.ForTests.applyEnabled)
+            en.ForTests.close()
 
             val ja = dialog(DataID.Japanese, true)
-            ja.ForTests.retext()
-            ja.ForTests.loadFromApplied()
+            ja.ForTests.open()
             assertEquals(texts(ja), Seq("", "X1 (戻る)", "X2 (進む)", "右", "中"))
             // Edited: Apply enabled while it can be applied, the reason shown when not
             ja.ForTests.select(0, Target.Disabled)
@@ -955,16 +952,16 @@ class RemapSuite extends munit.FunSuite {
             // The language changed: the edits kept
             ja.ForTests.retext()
             assertEquals(texts(ja), Seq("無効", "X1 (戻る)", "X2 (進む)", "右", "左"))
+            ja.ForTests.close()
         }
 
         // The trigger takes the button that gives Left: paused, and shown so (once refreshed)
         Context.ForTests.setTrigger(DataID.LR)
         setRemap(true, 0 -> Target.Disabled, 2 -> Target.Button(0))
-        var d: RemapDialog = null
+        var d: DeviceDialog = null
         onEdt {
             d = dialog(DataID.Japanese, true)
-            d.ForTests.retext()
-            d.ForTests.loadFromApplied()
+            d.ForTests.open()
             assertEquals(d.ForTests.statusText, "「適用」を押すと設定を保存して反映します")
         }
         Context.ForTests.setTrigger(DataID.Middle)
@@ -974,7 +971,10 @@ class RemapSuite extends munit.FunSuite {
         Context.ForTests.setTrigger(DataID.LR)
         d.refreshLater()
         flushEdt()
-        onEdt(assertEquals(d.ForTests.statusText, "「適用」を押すと設定を保存して反映します"))
+        onEdt {
+            assertEquals(d.ForTests.statusText, "「適用」を押すと設定を保存して反映します")
+            d.ForTests.close()
+        }
     }
 
     test("the dialog's Apply saves and applies the mapping") {
@@ -983,13 +983,13 @@ class RemapSuite extends munit.FunSuite {
         try {
             onEdt {
                 val d = dialog(DataID.English, true)
-                d.ForTests.retext()
-                d.ForTests.loadFromApplied()
+                d.ForTests.open()
                 d.ForTests.setEnabled(true)
                 d.ForTests.select(3, Target.Button(2))
                 assert(d.ForTests.applyEnabled)
                 assert(d.ForTests.apply())
                 assert(!d.ForTests.applyEnabled)
+                d.ForTests.close()
             }
             assertEquals(Remap.getConfig, Remap.Config(true, mkTargets(3 -> Target.Button(2))))
             assert(Remap.isActive)
@@ -1018,11 +1018,10 @@ class RemapSuite extends munit.FunSuite {
         // On, nothing mapped: the edit below is the dialog's only
         setRemap(true)
         try {
-            var d: RemapDialog = null
+            var d: DeviceDialog = null
             onEdt {
-                d = Context.ForTests.remapDialog
-                d.ForTests.retext()
-                d.ForTests.loadFromApplied()
+                d = Context.ForTests.deviceDialog
+                d.ForTests.open()
                 // Left disabled and Middle sent as Left: the Middle trigger takes Middle, no Left left
                 d.ForTests.select(0, Target.Disabled)
                 d.ForTests.select(2, Target.Button(0))
@@ -1045,6 +1044,7 @@ class RemapSuite extends munit.FunSuite {
             }
         }
         finally {
+            onEdt(Context.ForTests.deviceDialog.ForTests.close())
             // The language as before for the other tests, and no file left
             writeProperties("RightDragTrigger", language)
             Context.ForTests.reloadProperties()

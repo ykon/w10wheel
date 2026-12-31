@@ -15,7 +15,7 @@ import javax.swing.event.{ PopupMenuEvent, PopupMenuListener }
 import scala.jdk.CollectionConverters._
 
 // The icon in the tray (AWT) and its menu (Swing, in the look and feel of the settings dialog):
-// Settings..., Remap Settings..., Properties (their submenu), Pause (also switched by a double click on the icon, as in
+// Settings..., Device Settings..., Properties (their submenu), Pause (also switched by a double click on the icon, as in
 // W10Wheel.NET), About and Exit. On the Swing thread; update and retext can be called from any
 // thread.
 object Tray {
@@ -111,7 +111,7 @@ object Tray {
         settingsItem = menuItem("Settings...", () => Context.showSettingsDialog())
         settingsItem.setFont(settingsItem.getFont.deriveFont(Font.BOLD))
         m.add(settingsItem)
-        m.add(menuItem("Remap Settings...", () => Context.showRemapDialog()))
+        m.add(menuItem("Device Settings...", () => Context.showDeviceDialog()))
 
         propertiesItem = new JMenu(convLang("Properties"))
         items += ((propertiesItem, "Properties"))

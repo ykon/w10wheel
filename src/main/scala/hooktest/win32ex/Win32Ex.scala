@@ -109,6 +109,18 @@ object User32Ex {
 
     val RIDEV_INPUTSINK = 0x00000100
     val RIDEV_REMOVE = 0x00000001
+    // The arrivals and the removals of the devices too (WM_INPUT_DEVICE_CHANGE), also of those already
+    // connected when it is registered
+    val RIDEV_DEVNOTIFY = 0x00002000
+    val WM_INPUT_DEVICE_CHANGE = 0x00fe
+    val GIDC_ARRIVAL = 1
+    val GIDC_REMOVAL = 2
+    val RIDI_DEVICENAME = 0x20000007
+    // PM_REMOVE, and the messages of QS_RAWINPUT (0x0400) only (WinUser.h has a name for the other
+    // kinds, not for this one)
+    val PM_REMOVE_RAWINPUT = 1 | (0x0400 << 16)
+    // usButtonFlags: the down of the left, right, middle, X1 and X2 buttons, each followed by its up
+    val RI_MOUSE_BUTTON_1_DOWN = 0x0001
 
     val RID_INPUT = 0x10000003
     val MOUSE_MOVE_RELATIVE = 0
@@ -143,6 +155,12 @@ trait User32ExTrait extends User32
 
     def RegisterRawInputDevices(pRawInputDevices: Array[RAWINPUTDEVICE], uiNumDevices: Int, cbSize: Int): Boolean
     def GetRawInputData(hRawInput: Pointer, uiCommand: Int, pData: Pointer, pcbSize: ByReference, cbSizeHeader: Int): Int
+
+    // The devices of RawInput (RAWINPUTDEVICELIST: hDevice, dwType; null: only their number), -1 if it
+    // failed
+    def GetRawInputDeviceList(pRawInputDeviceList: Pointer, puiNumDevices: IntByReference, cbSize: Int): Int
+    // The size in characters for RIDI_DEVICENAME
+    def GetRawInputDeviceInfoW(hDevice: Pointer, uiCommand: Int, pData: Array[Char], pcbSize: IntByReference): Int
 
     // The time of the last message got by GetMessage on this thread (as GetTickCount, the time of the
     // hook events). Not in User32 of jna-platform.
@@ -225,6 +243,29 @@ trait Kernel32ExTrait extends com.sun.jna.win32.StdCallLibrary {
     // ERROR_LOCK_VIOLATION if another handle has a lock in it. Released when the handle is closed.
     def LockFile(file: com.sun.jna.platform.win32.WinNT.HANDLE, offsetLow: Int, offsetHigh: Int, lengthLow: Int,
                  lengthHigh: Int): Boolean
+}
+
+object CfgMgr32Ex {
+    val INSTANCE = Native.load("cfgmgr32", classOf[CfgMgr32ExTrait])
+}
+
+// The properties of a device, from the path of its interface (that of RIDI_DEVICENAME). CR_SUCCESS (0)
+// if they succeeded. key: a DEVPROPKEY (a GUID and a number). The sizes in bytes.
+trait CfgMgr32ExTrait extends com.sun.jna.win32.StdCallLibrary {
+    def CM_Get_Device_Interface_PropertyW(deviceInterface: WString, key: Pointer, kind: IntByReference, buffer: Pointer,
+                                          size: IntByReference, flags: Int): Int
+    def CM_Locate_DevNodeW(node: IntByReference, deviceId: WString, flags: Int): Int
+    def CM_Get_DevNode_PropertyW(node: Int, key: Pointer, kind: IntByReference, buffer: Pointer, size: IntByReference,
+                                 flags: Int): Int
+}
+
+object HidEx {
+    val INSTANCE = Native.load("hid", classOf[HidExTrait])
+}
+
+trait HidExTrait extends com.sun.jna.win32.StdCallLibrary {
+    // The name of the product, in the device itself. The size in bytes. A BOOLEAN (a byte, not a BOOL).
+    def HidD_GetProductString(device: com.sun.jna.platform.win32.WinNT.HANDLE, buffer: Pointer, size: Int): Byte
 }
 
 object Shell32Ex {

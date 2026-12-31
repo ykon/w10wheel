@@ -82,6 +82,7 @@ object SessionEvents {
             resumeSeen = true
             Context.inputLost()
         }
+        Context.refreshDevices()
         scheduleReinstall()
     }
 
@@ -90,6 +91,7 @@ object SessionEvents {
 
     private def unlocked(): Unit = {
         Context.inputLost()
+        Context.refreshDevices()
         scheduleReinstall()
     }
 

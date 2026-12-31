@@ -156,7 +156,7 @@ object CustomTableDialog {
         val delete = new JButton(conv("Delete Row"))
         // Copy from: a table chosen, copied by Copy
         val copyLabel = new PlainLabel(conv("Copy from:"))
-        val tablesBox = new PlainComboBox
+        val tablesBox = new PlainComboBox[String]
         tables.foreach { case (text, _, _) => tablesBox.addItem(conv(text)) }
         copyLabel.setLabelFor(tablesBox)
         val copy = new JButton(conv("Copy"))

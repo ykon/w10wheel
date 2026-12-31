@@ -18,10 +18,10 @@ object EventWaiter {
     private val ctx = Context
     private val logger = Logger.getLogger()
 
-    // down: the physical down waited for, with its press (Windows.pressIdOf, for the hook: Windows.
-    // dropResent), whether the keyboard trigger's scroll mode was on then (see fromDown), and the
+    // down: the physical down waited for, with its press (Windows.pressOf, for the hook: Windows.
+    // dropResent, and the mapping of its device), whether the keyboard trigger's scroll mode was on then (see fromDown), and the
     // timeout
-    private case class Wait(id: Int, down: MouseEvent, press: Int, keyboardScroll: Boolean, timeout: Int)
+    private case class Wait(id: Int, down: MouseEvent, press: Windows.PressRef, keyboardScroll: Boolean, timeout: Int)
 
     private var waiting: Option[Wait] = None
     // The ID of the last wait: a tick of the timer of an earlier one does nothing
@@ -52,11 +52,11 @@ object EventWaiter {
         if (Mouse.samePoint(down, up)) {
             val mc = Mouse.clickOf(down)
             logger.debug(s"wait Trigger (${down.name} -->> ${up.name}): resend ${mc.name}")
-            Windows.resendClick(mc)
+            Windows.resendClick(w.press, mc)
         }
         else {
             logger.debug(s"wait Trigger (${down.name} -->> ${up.name}): resend ${down.name}, ${up.name}")
-            Windows.resendDownUp(down, up)
+            Windows.resendDownUp(w.press, down, up)
         }
     }
 
@@ -93,7 +93,7 @@ object EventWaiter {
         logger.debug(s"wait Trigger (${w.down.name} -->> ${d2.name}): scroll mode not started, resend both")
         Windows.resendDown(w.press, w.down)
         ctx.LastFlags.setResent(w.down)
-        Windows.resendDown(Windows.pressIdOf(d2), d2)
+        Windows.resendDown(Windows.pressOf(d2), d2)
         ctx.LastFlags.setResent(d2)
     }
 
@@ -173,6 +173,12 @@ object EventWaiter {
         case None => None
     }
 
+    // Ends the wait in progress as a move does (nothing if there is none)
+    def endNow(): Unit = waiting.foreach(w => endByResend(w.down))
+
+    // The wait in progress, 0 if none
+    def waitId: Int = waiting.map(_.id).getOrElse(0)
+
     // Whether a wait is in progress for a down of another button than me's, a down or an up
     def isWaitingOtherThan(me: MouseEvent): Boolean =
         waiting.exists(w => !w.down.ofSameButton(me))
@@ -193,7 +199,7 @@ object EventWaiter {
     def endIfExcluded(): Unit = waiting match {
         case Some(w) if Windows.isExcludedWindowAt(w.down.info.pt) =>
             logger.debug(s"wait Trigger (${w.down.name}): excluded now, resend")
-            endByResend(w.down)
+            endNow()
         case _ => ()
     }
 
@@ -209,7 +215,7 @@ object EventWaiter {
         lastId += 1
         val id = lastId
         val timeout = ctx.getPollTimeout
-        val w = Wait(id, down, Windows.pressIdOf(down), ctx.isKeyboardScrollMode, timeout)
+        val w = Wait(id, down, Windows.pressOf(down), ctx.isKeyboardScrollMode, timeout)
         waiting = Some(w)
         if (!Host.startWaitTimer(timeout, () => onTimer(id))) {
             logger.warn("EventWaiter: no timer, timed out at once")

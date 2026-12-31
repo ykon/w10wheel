@@ -74,7 +74,7 @@ object Theme {
     // and all the margins would be larger (1.25).
     // The buttons and the boxes higher than those of FlatLaf (22), easier to click: 34 and 30.
     private[hooktest] val sizes: java.util.Map[String, String] = {
-        val larger = Seq("Button", "CheckBox", "ComboBox", "FormattedTextField", "Label", "List", "RadioButton",
+        val larger = Seq("Button", "CheckBox", "ComboBox", "FormattedTextField", "Label", "List", "RadioButton", "TabbedPane",
                          "Spinner", "Table", "TableHeader", "TextField").map(c => s"$c.font" -> "117%")
         (larger ++ Seq(
             s"[style].$SMALL" -> "font: $defaultFont",

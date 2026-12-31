@@ -64,7 +64,7 @@ class PlainTextSuite extends munit.FunSuite {
 
     test("a box of choices does not take its items for HTML, also after a change of the theme") {
         onEdt {
-            val cb = new PlainComboBox
+            val cb = new PlainComboBox[String]
             cb.addItem(HTML)
             def shown = cb.getRenderer.getListCellRendererComponent(new JList[String](), HTML, 0, false, false)
             assertEquals(shown.asInstanceOf[JLabel].getText, HTML)

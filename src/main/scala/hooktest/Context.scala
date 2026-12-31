@@ -79,6 +79,8 @@ object Context {
             // the exit
             Scroll.setPaused(b)
             if (b) onPauseOn()
+            // The devices are not told apart while paused
+            Devices.setPaused(b)
         }
 
         // On the hook thread (the tray menu and icon, and --sendPause, posted to it). The mouse
@@ -256,7 +258,7 @@ object Context {
         if (reset) {
             Tray.retext()
             retextSettingsDialog()
-            retextRemapDialog()
+            retextDeviceDialog()
         }
     }
 
@@ -390,9 +392,11 @@ object Context {
         // The move (pixels, each axis) that the press of a drag trigger must pass to be a drag: 0,
         // any move. The default lets a click with a slight move (e.g. a quick one) be a click.
         // Within it, the scroll is held (no wheel event sent, see Windows.sendWheelRaw) until the
-        // move passes it (EventHandler.dragStart), so that its up resends the click as for no move.
+        // move passes it (EventHandler.addDragMove), so that its up resends the click as for no move.
         @volatile var dragThreshold = 3 // default
         @volatile var held = false
+        // The scroll modes started: that of now is known by it (id)
+        private var starts = 0
 
         private def setStartPoint(x: Int, y: Int): Unit = {
             sx = x;
@@ -400,10 +404,10 @@ object Context {
         }
 
         // Also called when not in scroll mode (e.g. initState, or the drag trigger clicked): only
-        // what was done is undone (RawInput is registered in scroll mode only, the cursor is
+        // what was done is undone (RawInput is registered for it in scroll mode only, the cursor is
         // restored only if it was changed, whatever the setting is now: see Windows.restoreCursor)
         private def exitMode(): Unit = {
-            if (mode) Windows.unregisterRawInput
+            if (mode) Devices.endScroll()
 
             mode = false
             releasedMode = false
@@ -420,7 +424,7 @@ object Context {
             // Not while in scroll mode: the handlers end it before, another trigger's included (for
             // the double trigger, EventWaiter.fromDown). Without RawInput, the moves would be
             // suppressed with no scroll: refused.
-            if (canStart && !mode && Windows.registerRawInput) {
+            if (canStart && !mode && Devices.startScroll()) {
                 stime = info.time
                 setStartPoint(info.pt.x, info.pt.y)
                 Windows.initScroll()
@@ -431,12 +435,13 @@ object Context {
                 byKeyboard = false
                 scrolled = false
                 held = firstTrigger.isDrag && dragThreshold > 0
+                starts += 1
                 mode = true
             }
         }
 
         def start(kinfo: KHookInfo) = {
-            if (canStart && !mode && Windows.registerRawInput) {
+            if (canStart && !mode && Devices.startScroll()) {
                 stime = kinfo.time
                 // Scrolls without it too: the wheel goes where the cursor is, whatever its point
                 val pt = Windows.getCursorPos
@@ -449,6 +454,7 @@ object Context {
                 byKeyboard = true
                 scrolled = false
                 held = false
+                starts += 1
                 mode = true
             }
         }
@@ -478,6 +484,8 @@ object Context {
         }
 
         def isMode = mode
+        // 0 if not in scroll mode
+        def id: Int = if (mode) starts else 0
         def isByKeyboard = byKeyboard
         def getStartTime = stime
         def getStartPoint = (sx, sy)
@@ -489,6 +497,7 @@ object Context {
     def exitScrollMode = Scroll.exit
     def closeScrollMode = Scroll.close
     def isScrollMode = Scroll.isMode
+    def getScrollId: Int = Scroll.id
     def getScrollStartPoint = Scroll.getStartPoint
     def getScrollStartTime = Scroll.getStartTime
     // Whether a time (of an event) is before the start of the scroll: by the sign of the difference,
@@ -523,7 +532,7 @@ object Context {
     }
     def getDragThreshold = Scroll.dragThreshold
     // The scroll of a drag trigger held until its move passes dragThreshold (see Scroll.start), and
-    // let go (EventHandler.dragStart)
+    // let go (EventHandler.addDragMove)
     def isScrollHeld = Scroll.held
     def releaseScrollHeld(): Unit = Scroll.held = false
 
@@ -702,6 +711,9 @@ object Context {
                 buttons.get(Mouse.buttonOf(me)) == ButtonState.Suppressed
             case _ => false
         }
+
+        def resetButton(button: Int): Unit =
+            buttons.set(button, ButtonState.Idle)
 
         // The state of the press of the button of an event (ButtonState)
         def resetFor(me: MouseEvent): Unit = me match {
@@ -1073,14 +1085,58 @@ object Context {
     def isSwitchBlocked: Boolean =
         isSwitchHeld || restarting || Option(settingsDialog).exists(_.isBusy)
 
-    // The remap settings dialog: as the settings dialog, made when it is opened first, then kept
-    @volatile private var remapDialog: RemapDialog = null
+    // The dialog of the devices: as the settings dialog, made when it is opened first, then kept
+    @volatile private var deviceDialog: DeviceDialog = null
 
-    private def refreshRemapDialog(): Unit =
-        Option(remapDialog).foreach(_.refreshLater())
+    private def refreshDeviceDialog(): Unit =
+        Option(deviceDialog).foreach(_.refreshLater())
 
-    private def retextRemapDialog(): Unit =
-        Option(remapDialog).foreach(_.retextLater())
+    private def retextDeviceDialog(): Unit =
+        Option(deviceDialog).foreach(_.retextLater())
+
+    // The settings of the devices (DeviceSettings), common to all the properties: at startup only, not
+    // by a load of the properties
+    def loadDevices(): Unit = {
+        DeviceSettings.load()
+        HookThread.call(Remap.devicesChanged())
+    }
+
+    // The devices connected read again, after a resume or an unlock (SessionEvents, on the hook thread)
+    def refreshDevices(): Unit = Devices.refresh()
+
+    // A change of the settings of the devices by their dialog. Scroll mode and the double trigger's wait
+    // end: they were started with the devices as they were.
+    private def changeDevices(change: => Unit): Unit = HookThread.call {
+        EventWaiter.endNow()
+        exitScrollMode
+        change
+        // The trigger takes the button of a device or not any more: its mapping may stop or work again
+        // (the dialog is told: Devices.setChanged)
+        Remap.devicesChanged()
+    }
+
+    // Whether the device of an ID is used for scrolling
+    private def setDeviceScroll(id: String, b: Boolean): Unit =
+        changeDevices(DeviceSettings.setScroll(id, b))
+
+    // The settings of a device not connected, deleted if the user says so: whether they were. Not if it
+    // was connected meanwhile, nor if one was whose ID is not known yet: its button is still there then.
+    private def removeDevice(owner: java.awt.Window, id: String): Boolean = {
+        val shown = DeviceNames.find(Devices.Info(id, None, false)).map(name => s"$name\n$id").getOrElse(id)
+        // In one step: no device arrives in between
+        def remove(): Boolean = HookThread.call {
+            val canRemove = !Devices.mayBeConnected(id)
+            if (canRemove) changeDevices(DeviceSettings.remove(id))
+            canRemove
+        }
+        val removed = Dialog.confirm(owner, convLang("Delete the settings of this device?"), shown, convLang("Delete")) &&
+            remove()
+        if (removed) {
+            DeviceSettings.store()
+            refreshSettingsLater()
+        }
+        removed
+    }
 
     // On the hook thread, from the Swing thread (waits for it). Not for reading or writing a file:
     // the hook thread would wait for it (e.g. a slow network drive), and Windows removes the hooks
@@ -1331,11 +1387,11 @@ object Context {
     // The dialogs that show the restart (grayed while restarting)
     private def refreshRestart(): Unit = {
         refreshSettingsLater()
-        refreshRemapDialog()
+        refreshDeviceDialog()
     }
 
-    // From the settings dialog or the remap settings dialog (owner; openArg: the dialog to open
-    // again, Admin.OPEN_SETTINGS_ARG or OPEN_REMAP_ARG): W10Wheel started as administrator (with the
+    // From the settings dialog or the dialog of the devices (owner; openArg: the dialog to open
+    // again, Admin.OPEN_SETTINGS_ARG or OPEN_REMAPPING_ARG): W10Wheel started as administrator (with the
     // dialog opened again), then this one exits as by Exit (the hooks removed, the lock released: the
     // new one waits for it). The properties are stored before it starts. UAC is waited for on another thread: the
     // dialog is not frozen meanwhile.
@@ -1344,16 +1400,16 @@ object Context {
             restarting = true
             refreshRestart()
             // A number being typed in the settings dialog, or a change waiting to be stored, is set
-            // first (also from the remap settings dialog: the settings dialog's buttons set it
+            // first (also from the dialog of the devices: the settings dialog's buttons set it
             // before they act)
             commitSettingsDialog()
             // Stored before the new instance starts: it loads them once this one has exited (no
             // store at exit). If some could not be (e.g. a read-only file), the new one would load
             // the file without them: asked as when switching.
-            val unstored = storeAndCheckUnstored()
+            val unstored = storeAndCheckUnstored(withDevices = true)
             val go = !unstored || {
                 Dialog.confirm(owner, convLang("The changes could not be saved"),
-                               whyUnstored + convLang("Restarting loses the changes that could not be saved."),
+                               whyUnstored(withDevices = true) + convLang("Restarting loses the changes that could not be saved."),
                                convLang("Restart as administrator"))
             }
 
@@ -1606,11 +1662,11 @@ object Context {
     // is shown. Not switched if Exit is asked during the question.
     private def switchProperties(owner: java.awt.Window, name: String): Unit = {
         commitSettingsDialog()
-        val unstored = storeAndCheckUnstored()
+        val unstored = storeAndCheckUnstored(withDevices = false)
 
         val go = !unstored || holdingSwitch {
             Dialog.confirm(owner, convLang("The changes could not be saved"),
-                           whyUnstored + convLang("Switching loses the changes that could not be saved."), convLang("Switch"))
+                           whyUnstored(withDevices = false) + convLang("Switching loses the changes that could not be saved."), convLang("Switch"))
         }
 
         if (!go || isExitRequested)
@@ -1875,15 +1931,15 @@ object Context {
         addTime(trigger, DataID.scrollLocktime, 150, 500,
                 () => isSingleTrigger || isDoubleTrigger || isKeyboardTrigger,
                 "A trigger released within this time locks scroll mode")
-        // The drag triggers only (EventHandler.dragStart)
+        // The drag triggers only (EventHandler.addDragMove)
         addNumberIf(trigger, DataID.dragThreshold, 0, 500, () => isDragTrigger, always,
                     "A move of a Drag trigger up to this is not a drag: it does not scroll, and its release sends a click")
         // Neither trigger: nothing starts scroll mode; or the mouse trigger takes a button mapped to Left
-        // or Right: remapping is paused
+        // or Right: remapping is paused, or only the mapping of a device
         trigger.addStatus(() => {
             val message =
                 if (isNoneTrigger && !isKeyboardTrigger) Some("Scrolling is disabled")
-                else if (Host.isAdmin()) Remap.getPausedMessage
+                else if (Host.isAdmin()) Remap.getPausedMessage.orElse(Remap.getDevicePausedMessage)
                 else None
             message.map(msg => (NoteKind.Warning, convLang(msg)))
         }, inCard = false)
@@ -2252,13 +2308,13 @@ object Context {
     }
 
     // The message boxes shown without an owner are modal to a dialog while it is shown: the one
-    // focused, else the settings dialog, else the remap settings dialog
+    // focused, else the settings dialog, else the dialog of the devices
     private def setDialogOwner(): Unit =
         Dialog.setDefaultOwner(() => shownFrames.find(_.isFocused).orElse(shownFrames.headOption))
 
     // Not one minimized: Windows hides the windows it owns
     private def shownFrames: Seq[javax.swing.JFrame] =
-        Seq(Option(settingsDialog).map(_.frame), Option(remapDialog).map(_.frame)).flatten
+        Seq(Option(settingsDialog).map(_.frame), Option(deviceDialog).map(_.frame)).flatten
             .filter(f => f.isVisible && (f.getExtendedState & java.awt.Frame.ICONIFIED) == 0)
 
     // From the tray menu, on the Swing thread
@@ -2275,21 +2331,32 @@ object Context {
         readAutoStartStatus()
     }
 
-    // From the tray menu (and after a restart from it), on the Swing thread. Applied: the trigger's
-    // status in the settings dialog (paused or not) is shown again.
-    def showRemapDialog(): Unit =
-        getRemapDialog.show()
+    // From the tray menu, on the Swing thread
+    def showDeviceDialog(): Unit =
+        getDeviceDialog.show()
 
-    private def getRemapDialog: RemapDialog = {
-        if (remapDialog == null) {
-            remapDialog = new RemapDialog(convLang, msg => Locale.convRemapTarget(getUILanguage, msg),
-                                          () => Host.isAdmin(),
-                                          owner => restartAsAdmin(owner, Admin.OPEN_REMAP_ARG),
-                                          () => !restarting && Admin.canRestart,
-                                          () => refreshSettingsLater())
+    // After a restart from its tab of the remapping (Admin.OPEN_REMAPPING_ARG), on the Swing thread
+    def showRemapping(): Unit =
+        getDeviceDialog.show(Some(DeviceDialog.Tab.Remapping))
+
+    // Applied, or a device used for scrolling or not any more (stored at once): the trigger's status in
+    // the settings dialog (paused or not) is shown again
+    private def getDeviceDialog: DeviceDialog = {
+        if (deviceDialog == null) {
+            deviceDialog = new DeviceDialog(convLang, msg => Locale.convRemapTarget(getUILanguage, msg),
+                                            () => Host.isAdmin(),
+                                            owner => restartAsAdmin(owner, Admin.OPEN_REMAPPING_ARG),
+                                            () => !restarting && Admin.canRestart,
+                                            setScroll = (id, b) => {
+                                                setDeviceScroll(id, b)
+                                                DeviceSettings.store()
+                                                refreshSettingsLater()
+                                            },
+                                            onApplied = () => refreshSettingsLater(),
+                                            removeDevice = removeDevice)
             setDialogOwner()
         }
-        remapDialog
+        deviceDialog
     }
 
     // On the Swing thread, at exit and before a restart as administrator: a number being typed, or a
@@ -2362,7 +2429,7 @@ object Context {
         // With whether the trigger has changed (not on every properties load)
         EventHandler.changeTrigger(changed)
         // Its paused status
-        if (changed) refreshRemapDialog()
+        if (changed) refreshDeviceDialog()
     }
 
     private def setStringOfProperty(name: String, setFunc: String => Unit): Unit = {
@@ -2597,9 +2664,14 @@ object Context {
         if (settingsUnstored) ofSettings.orElse(ofLists) else ofLists.orElse(ofSettings)
     }
 
-    // unstoredReason as a line, empty if not known
-    private def whyUnstored: String =
-        unstoredReason(hasUnstoredSettings).map(e => s"${messageOf(e)}\n").getOrElse("")
+    // unstoredReason as a line, empty if not known. withDevices: see storeAndCheckUnstored (their
+    // error if only they are left).
+    private def whyUnstored(withDevices: Boolean): String = {
+        val reason =
+            if (withDevices && !hasUnstoredChanges) DeviceSettings.getStoreError
+            else unstoredReason(hasUnstoredSettings)
+        reason.map(e => s"${messageOf(e)}\n").getOrElse("")
+    }
 
     // What the settings dialog tells (a warning, in English) instead of the hint that the changes
     // are stored: the properties could not be read (Reload again), or written (e.g. a read-only
@@ -2775,10 +2847,11 @@ object Context {
     // Before leaving the selected properties (a switch, the restart as administrator), from the
     // settings dialog: stores the settings, then tells whether some are left not stored. Under one
     // lock: a load in between (--sendReloadProp, see loadPropertiesOf) would be taken for changes
-    // not stored (the settings applied, not yet the stored ones).
-    private def storeAndCheckUnstored(): Boolean = storeLock.synchronized {
+    // not stored (the settings applied, not yet the stored ones). withDevices: also the settings of the
+    // devices (not those of the properties: kept by a switch of them).
+    private def storeAndCheckUnstored(withDevices: Boolean): Boolean = storeLock.synchronized {
         storeProperties
-        hasUnstoredChanges
+        hasUnstoredChanges || (withDevices && DeviceSettings.isUnstored)
     }
 
     // The default values are kept (defaultProp) once, before the first read of a properties file is
@@ -3079,6 +3152,11 @@ object Context {
     def storeProperties: Unit = storeLock.synchronized {
         logger.debug("storeProperties")
 
+        // The settings of the devices too, common to all the properties
+        val wasUnstored = DeviceSettings.getStoreError.isDefined
+        DeviceSettings.store()
+        if (wasUnstored) refreshDeviceDialog()
+
         // Only the settings changed since they were loaded (or stored) are written, in the file as it
         // is now: what was edited in it meanwhile (other settings too), its other keys, its comments
         // and the order of its lines are kept (the custom table: its lines too, until it is set). A
@@ -3173,6 +3251,12 @@ object Context {
     // The input lost (see inputLost): all
     private val RESET_INPUT_LOST = Reset(ScrollReset.Any, ButtonsReset.Forget, KeysReset.Clear)
 
+    // Those of the hook, and of which device each button is pressed
+    private def forgetPresses(): Unit = {
+        Windows.forgetPresses()
+        DeviceFilter.forgetPresses()
+    }
+
     private def resetState(r: Reset): Unit = {
         if (r.buttons != ButtonsReset.Keep) {
             // The physical ups now pass W10Wheel: the wheel events queued are not sent, and a down
@@ -3197,7 +3281,7 @@ object Context {
         }
 
         if (r.buttons == ButtonsReset.Forget)
-            Windows.forgetPresses()
+            forgetPresses()
 
         r.scroll match {
             case ScrollReset.Any => exitScrollMode
@@ -3256,8 +3340,10 @@ object Context {
         // The triggers' state reset as initState resets it, the buttons held as remapped kept (not
         // released: Windows.resetRemapState)
         def resetTriggers(): Unit = resetState(RESET_INIT_STATE)
-        // The remap settings dialog of the menu, not shown (on the Swing thread)
-        def remapDialog: RemapDialog = getRemapDialog
+        // The dialog of the devices of the menu, not shown (on the Swing thread)
+        def deviceDialog: DeviceDialog = getDeviceDialog
+        def setDeviceScroll(id: String, b: Boolean): Unit = Context.setDeviceScroll(id, b)
+        def removeDevice(id: String): Boolean = Context.removeDevice(null, id)
         // The properties files (in Properties.USER_DIR)
         def reloadProperties(): Boolean = tryReloadProperties()
         // Reload of the settings dialog

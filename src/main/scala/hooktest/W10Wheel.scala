@@ -47,6 +47,7 @@ object W10Wheel {
         // This also refuses later scroll starts.
         try {
             ctx.closeScrollMode
+            Devices.close()
         }
         catch {
             case e: Exception => logger.warn(s"closeInput: $e")
@@ -115,8 +116,9 @@ object W10Wheel {
     private var waitForLock = false
     // Restarted from the settings dialog (Admin.OPEN_SETTINGS_ARG): it is opened again once running
     private var openSettings = false
-    // Restarted from the remap settings dialog (Admin.OPEN_REMAP_ARG): it is opened again once running
-    private var openRemapSettings = false
+    // Restarted from the remapping in the dialog of the devices (Admin.OPEN_REMAPPING_ARG): it is opened
+    // again once running
+    private var openRemapping = false
 
     private def procArgs(args: Array[String]): Unit = {
         logger.debug("procArgs")
@@ -139,8 +141,8 @@ object W10Wheel {
                     case Admin.OPEN_SETTINGS_ARG :: r =>
                         openSettings = true
                         r
-                    case Admin.OPEN_REMAP_ARG :: r =>
-                        openRemapSettings = true
+                    case Admin.OPEN_REMAPPING_ARG :: r =>
+                        openRemapping = true
                         r
                     case r => r
                 }
@@ -211,6 +213,8 @@ object W10Wheel {
         // The mapping of the buttons (a file of its own, for all the properties): after the trigger
         // (a conflict with it pauses remapping), before the mouse hook
         Remap.load()
+        // The devices: which are used for scrolling, and their mappings
+        ctx.loadDevices()
 
         Hook.setMouseHook match {
             case Some(err) =>
@@ -232,7 +236,7 @@ object W10Wheel {
             // by the Restart Manager while starting): they would only be shown for the exit.
             if (!ctx.isExitRequested) {
                 if (openSettings) ctx.showSettingsDialog()
-                if (openRemapSettings) ctx.showRemapDialog()
+                if (openRemapping) ctx.showRemapping()
             }
         })
 

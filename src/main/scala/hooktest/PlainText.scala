@@ -27,9 +27,11 @@ private[hooktest] class PlainLabel(text: String = "", alignment: Int = SwingCons
     setText(text)
 }
 
-private[hooktest] final class PlainComboBox extends JComboBox[String] {
+// The item selected is found by equals: items that may have the same text are not Strings (their text:
+// toString)
+private[hooktest] final class PlainComboBox[A] extends JComboBox[A] {
     // Also that of another look and feel (a change of the theme)
-    override def setRenderer(r: ListCellRenderer[? >: String]): Unit = {
+    override def setRenderer(r: ListCellRenderer[? >: A]): Unit = {
         (r: Any) match {
             case c: JComponent => PlainText.of(c)
             case _ =>
