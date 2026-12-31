@@ -303,7 +303,7 @@ object Devices {
     // The virtual mouse of Remote Desktop: not one of the user. Listed only if it is set (by hand in the
     // file), to be changed: e.g. its mapping can keep remapping from being turned on.
     private def isHidden(id: String): Boolean =
-        DeviceSettings.sameId(id, "ROOT\\RDP_MOU") && !DeviceSettings.getEntries.exists(e => DeviceSettings.sameId(e.id, id))
+        DeviceSettings.sameId(id, "ROOT\\RDP_MOU") && !DeviceSettings.getDevices.exists(d => DeviceSettings.sameId(d.id, id))
 
     // The devices connected whose ID is known (those of the same ID as one), then those set and not
     // connected, in the order of their IDs
@@ -316,7 +316,7 @@ object Devices {
                 case None => Info(id, Some(d.path), isLast)
             }
         }
-        val others = DeviceSettings.getEntries.map(_.id).filterNot(connected.contains)
+        val others = DeviceSettings.getDevices.map(_.id).filterNot(connected.contains)
             .sorted(using DeviceSettings.idOrder).map(Info(_, None, false))
         connected.values.toVector ++ others
     }

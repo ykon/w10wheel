@@ -55,8 +55,8 @@ object Admin {
     def canRestart: Boolean =
         appPath.isDefined
 
-    // Starts W10Wheel as administrator (UAC) with the properties name (a name has no quotes: see
-    // Context.isValidPropertiesName), and openArg after RESTART_ADMIN_ARG (the dialog to open again:
+    // Starts W10Wheel as administrator (UAC) with the profile of a name (it has no quotes: see
+    // Settings.isProfileName), and openArg after RESTART_ADMIN_ARG (the dialog to open again:
     // OPEN_SETTINGS_ARG, OPEN_REMAPPING_ARG). Waits for the answer to UAC (not on the hook thread: the
     // hooks would wait, and time out).
     def startAsAdmin(propertiesName: String, openArg: Option[String]): AdminStart = {
@@ -65,7 +65,7 @@ object Admin {
             case Some(path) =>
                 try {
                     val args = (Seq(RESTART_ADMIN_ARG) ++ openArg.toSeq ++
-                                (if (propertiesName == Properties.DEFAULT_DEF) Nil else Seq("\"" + propertiesName + "\""))).mkString(" ")
+                                (if (propertiesName == Settings.DEFAULT_PROFILE) Nil else Seq("\"" + propertiesName + "\""))).mkString(" ")
                     val info = new ShellAPI.SHELLEXECUTEINFO()
                     info.cbSize = info.size()
                     info.lpVerb = "runas"

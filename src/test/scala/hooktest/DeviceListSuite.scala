@@ -21,15 +21,15 @@ import DeviceFiles._
 import Harness._
 import Harness.Button._
 import Harness.Decision._
+import SettingsFiles._
 
 class DeviceListSuite extends munit.FunSuite {
     private val always = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY
     private val AT_ONCE = "Changes are applied and saved at once"
 
     private def loadLanguage(lang: String): Unit = {
-        writeLines(Properties.getPath(Properties.DEFAULT_DEF), Seq(s"uiLanguage=$lang"))
-        Context.setSelectedProperties(Properties.DEFAULT_DEF)
-        Context.loadProperties
+        writeProfile(DEFAULT, s"uiLanguage=$lang")
+        loadProfile(DEFAULT)
     }
 
     private def both(): Unit = {
@@ -49,7 +49,7 @@ class DeviceListSuite extends munit.FunSuite {
             reset(DataID.Middle, DataID.None)
             deleteFiles()
             prepare
-            Context.loadDevices()
+            Context.ForTests.loadDevices()
             withFlatLaf(run(onEdt(Context.ForTests.deviceDialog), Tab.Devices)(test))
             assertEquals(rawRegistered != RIDEV_REMOVE, DeviceSettings.hasExcluded)
         }
@@ -89,7 +89,7 @@ class DeviceListSuite extends munit.FunSuite {
     test("a device turned off is stored and not a trigger, turned on not set any more") {
         withList(both()) { d =>
             d.flip(MOUSE_ID)
-            assertEquals(devicesFile, mouseOff)
+            assertEquals(storedDevices, mouseOff)
             assertEquals(d.switches, Seq(true, false))
             assertEquals(downBy(MOUSE, Middle, 10, 10, 1000), Pass)
             assertEquals(upBy(MOUSE, Middle, 10, 10, 1100), Pass)
@@ -98,19 +98,19 @@ class DeviceListSuite extends munit.FunSuite {
             d.flip(MOUSE_ID)
             assert(!isScrolling)
             assertEquals(upBy(BALL, Middle, 10, 10, 1300), Suppress)
-            assert(!Files.exists(devicesPath))
+            assertEquals(storedDevices, Nil)
             // All of them off
             d.flip(BALL_ID)
             d.flip(MOUSE_ID)
             assertEquals(d.switches, Seq(false, false))
-            assertEquals(devicesFile.count(_.nonEmpty), 4)
+            assertEquals(storedDevices.length, 4)
         }
     }
 
     test("the list follows the devices connected and removed, its other rows kept") {
         withList {
             both()
-            writeLines(devicesPath, mouseOff)
+            writeDevices(mouseOff*)
         } { d =>
             val card = d.cardOf(MOUSE_ID)
             val gone = List("USB Mouse (Not connected)", MOUSE_ID)
@@ -139,26 +139,26 @@ class DeviceListSuite extends munit.FunSuite {
     }
 
     test("a device not connected at the start is shown by its ID") {
-        withList(writeLines(devicesPath, mouseOff)) { d =>
+        withList(writeDevices(mouseOff*)) { d =>
             assertEquals(d.listed, Seq((List("Not connected", MOUSE_ID), false)))
         }
     }
 
     test("a device with nothing set in the file is not listed") {
-        withList(writeLines(devicesPath, List(section(BALL_ID), "") ++ mouseOff)) { d =>
+        withList(writeDevices(section(BALL_ID) +: mouseOff*)) { d =>
             assertEquals(d.listed, Seq((List("Not connected", MOUSE_ID), false)))
         }
     }
 
     test("the settings of a device not connected are deleted by its button, once confirmed") {
         val ball = List(section(BALL_ID), "remap=none")
-        val old = ball ++ List("", section(MOUSE_ID), "scroll=false", "remap=own", "right=Middle", "middle=Right")
+        val old = ball ++ List(section(MOUSE_ID), "scroll=false", "remap=own", "right=Middle", "middle=Right")
         val ASKED = "Delete the settings of this device?"
         var answer = false
         var meanwhile: () => Unit = () => ()
         withList {
             connectNamed(BALL, Some(BALL_ID), "Track & Ball")
-            writeLines(devicesPath, old)
+            writeDevices(old*)
         } { d =>
             withBoxes({ meanwhile(); answer }) { asked =>
                 def hasButtons = d.ids.map(d.hasRemoveButton)
@@ -166,7 +166,7 @@ class DeviceListSuite extends munit.FunSuite {
                 assertEquals(hasButtons, Seq(false, true))
                 d.remove(MOUSE_ID)
                 assertEquals(asked.toList, List(s"$ASKED\n\n$MOUSE_ID"))
-                assertEquals(devicesFile, old)
+                assertEquals(storedDevices, old)
                 // Selected on the second tab, with a change not applied
                 d.select(MOUSE_ID)
                 d.set(0, Remap.Target.Button(3))
@@ -175,7 +175,7 @@ class DeviceListSuite extends munit.FunSuite {
                 answer = true
                 meanwhile = () => connectNamed(MOUSE, Some(MOUSE_ID), "USB Mouse")
                 d.remove(MOUSE_ID)
-                assertEquals(devicesFile, old)
+                assertEquals(storedDevices, old)
                 assertEquals(hasButtons, Seq(false, false))
                 assert(d.isDirty)
                 // Also if its ID is still being read then, on another path (not known)
@@ -185,7 +185,7 @@ class DeviceListSuite extends munit.FunSuite {
                 keepApart = true
                 meanwhile = () => connectNamed(other, Some(MOUSE_ID), "USB Mouse")
                 d.remove(MOUSE_ID)
-                assertEquals(devicesFile, old)
+                assertEquals(storedDevices, old)
                 assertEquals(hasButtons, Seq(false, true))
                 assert(d.isDirty)
                 runKept()
@@ -200,7 +200,7 @@ class DeviceListSuite extends munit.FunSuite {
                 meanwhile = () => ()
                 d.remove(MOUSE_ID)
                 assertEquals(asked.last, s"$ASKED\n\nUSB Mouse\n$MOUSE_ID")
-                assertEquals(devicesFile, ball)
+                assertEquals(storedDevices, ball)
                 assertEquals(d.listed, Seq((List("Track & Ball", BALL_ID), true)))
                 assertEquals(d.devices.length, 2)
                 assertEquals(d.selected, None)
@@ -224,7 +224,7 @@ class DeviceListSuite extends munit.FunSuite {
         val bluetooth = Seq("046D", "045E").map(vid =>
             s"""HID\\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&02${vid}_PID&B034_REV&0012&Col01""")
         val ids = (usb ++ bluetooth).sorted
-        withList(writeLines(devicesPath, ids.flatMap(id => Seq(section(id), "scroll=false")))) { d =>
+        withList(writeDevices(ids.flatMap(id => Seq(section(id), "scroll=false"))*)) { d =>
             assertEquals(d.listed.map(_._1(1)).sorted, ids)
             onEdt {
                 for (id <- ids) {
@@ -283,79 +283,165 @@ class DeviceListSuite extends munit.FunSuite {
         }
     }
 
-    test("the devices cannot be changed if their file could not be read") {
-        val NOT_READ = "The devices file could not be read: the devices cannot be changed"
+    test("the devices cannot be changed while the settings file cannot be read") {
+        val NEWER = "The settings file is of a newer version: the devices cannot be changed"
         withList {
             both()
-            writeLines(devicesPath, mouseOff)
+            writeProfile(DEFAULT, "uiLanguage=en")
+            writeDevices(mouseOff*)
         } { d =>
-            locked(devicesPath) {
-                Context.loadDevices()
+            def reload(): Unit = {
+                onEdt(Context.reloadProperties())
                 d.pump()
-                assertEquals(d.switches, Seq(true, true))
-                for (id <- d.ids) assert(!d.switchEnabled(id))
-                assertEquals(d.listStatus, NOT_READ)
             }
-            Context.storeProperties
-            assertEquals(devicesFile, mouseOff)
-            // Read (at the next start)
-            Context.loadDevices()
+            def areEnabled = d.ids.map(d.switchEnabled)
+            locked(settingsPath)(reload())
+            // As they were
+            assertEquals(d.switches, Seq(true, false))
+            assertEquals(areEnabled, Seq(false, false))
+            assertEquals(d.listStatus, NOT_READ)
+            assertEquals(d.status, NOT_READ)
+            // The deletion of what is not connected too
+            disconnect(MOUSE)
             d.pump()
+            assertEquals(d.ids.map(d.removeEnabled), Seq(None, Some(false)))
+            val text = Files.readString(settingsPath)
+            editSettings(_.addProperty("version", 2))
+            reload()
+            assertEquals(d.listStatus, NEWER)
+            assertEquals(d.status, NEWER)
+            Files.writeString(settingsPath, text)
+            reload()
             assertEquals(d.listStatus, AT_ONCE)
-            for (id <- d.ids) assert(d.switchEnabled(id))
+            assertEquals(areEnabled, Seq(true, true))
         }
     }
 
-    test("a change that could not be stored is told, in use, and stored with the next one") {
+    test("not read at startup, no device is set, and none can be changed") {
+        var close: () => Unit = () => ()
+        try withList {
+            both()
+            writeDevices(mouseOff*)
+            close = open(settingsPath, 0)
+        } { d =>
+            assertEquals(d.switches, Seq(true, true))
+            for (id <- d.ids) assert(!d.switchEnabled(id))
+            close()
+            close = () => ()
+            onEdt(Context.ForTests.loadDevices())
+            d.showLoaded()
+            assertEquals(d.switches, Seq(true, false))
+            for (id <- d.ids) assert(d.switchEnabled(id))
+        }
+        finally close()
+    }
+
+    // The settings dialog of the menu, not shown: whether it tells text
+    private def withSettings(text: String)(test: (() => Boolean) => Unit): Unit = {
+        val settings = onEdt {
+            val s = Context.ForTests.newSettingsDialog()
+            s.frame.addNotify()
+            s.retext()
+            s
+        }
+        def isTold(): Boolean = onEdt(all(settings.frame).exists {
+            case l: JLabel => l.getText == text && l.isVisible && l.getParent.isVisible
+            case _ => false
+        })
+        try Context.ForTests.withSettingsDialog(settings)(test(isTold))
+        finally onEdt(settings.frame.dispose())
+    }
+
+    test("a change that could not be stored is told by both dialogs, in use, and stored with the next one") {
         withList(both()) { d =>
-            // A folder in the place of the file
-            Files.createDirectory(devicesPath)
-            try {
-                d.flip(MOUSE_ID)
-                assertEquals(d.listStatus, DEVICES_NOT_SAVED)
-                assertEquals(d.switches, Seq(true, false))
-                assertEquals(downBy(MOUSE, Middle, 10, 10, 1000), Pass)
-                assertEquals(upBy(MOUSE, Middle, 10, 10, 1100), Pass)
+            withSettings(NOT_SAVED) { isTold =>
+                // A folder in the place of the file
+                Files.createDirectory(settingsPath)
+                try {
+                    d.flip(MOUSE_ID)
+                    assertEquals(d.listStatus, NOT_SAVED)
+                    assertEquals(d.status, NOT_SAVED)
+                    assert(isTold())
+                    assertEquals(d.switches, Seq(true, false))
+                    assertEquals(downBy(MOUSE, Middle, 10, 10, 1000), Pass)
+                    assertEquals(upBy(MOUSE, Middle, 10, 10, 1100), Pass)
+                }
+                finally Files.delete(settingsPath)
+                // Stored with a change of the settings too: told no more
+                onEdt(Context.storeProperties)
+                d.pump()
+                assertEquals(d.listStatus, AT_ONCE)
+                assertEquals(storedDevices, mouseOff)
+                // A change of the settings that is not stored: told here too
+                setSettingsReadOnly(true)
+                Context.ForTests.setNumber(DataID.pollTimeout, 321)
+                onEdt(Context.storeProperties)
+                d.pump()
+                assertEquals(d.listStatus, NOT_SAVED)
+                setSettingsReadOnly(false)
+                d.flip(BALL_ID)
+                assertEquals(d.listStatus, AT_ONCE)
+                assert(!isTold())
+                assert(storedSettings(DEFAULT).contains("pollTimeout=321"))
+                assertEquals(storedDevices.length, 4)
             }
-            finally Files.delete(devicesPath)
-            // Stored with a change of the settings too: told no more
-            Context.storeProperties
-            d.pump()
-            assertEquals(d.listStatus, AT_ONCE)
-            assertEquals(devicesFile, mouseOff)
-            d.flip(BALL_ID)
-            assertEquals(d.listStatus, AT_ONCE)
-            assertEquals(devicesFile.length, 5)
+        }
+    }
+
+    test("what could not be saved is told no more once the settings file is written, by a profile added or deleted too") {
+        var timeout = 300
+        def change(): Unit = {
+            timeout += 1
+            Context.ForTests.setNumber(DataID.pollTimeout, timeout)
+            onEdt(Context.storeProperties)
+        }
+        withList {
+            both()
+            writeRemap("enabled=true")
+        } { d =>
+            withBoxes(answer = true) { _ =>
+                val failures = Seq[(String, () => Unit)](
+                    "a change of the settings" -> (() => change()),
+                    "a mapping" -> (() => {
+                        d.set(3, Remap.Target.Button(1))
+                        assert(!d.apply())
+                    }))
+                val writes = Seq[(String, () => Unit)](
+                    "a change" -> (() => change()),
+                    "Add" -> (() => onEdt(Context.ForTests.addProperties("Game"))),
+                    "Delete" -> (() => onEdt(Context.ForTests.deleteProperties())))
+                for ((failure, fails) <- failures; (write, stores) <- writes) {
+                    setSettingsReadOnly(true)
+                    fails()
+                    setSettingsReadOnly(false)
+                    d.pump()
+                    assertEquals(d.status, NOT_SAVED, s"$failure, $write")
+                    stores()
+                    d.pump()
+                    assertNotEquals(d.status, NOT_SAVED, s"$failure, $write")
+                    assertNotEquals(d.listStatus, NOT_SAVED, s"$failure, $write")
+                }
+                assertEquals(Context.getSelectedProperties, DEFAULT)
+            }
         }
     }
 
     test("the mapping of a device stopped by the trigger is told where it was stopped") {
         val PAUSED = "The mapping of a device is paused: Middle Button conflicts with the trigger"
-        val own = List(section(MOUSE_ID), "scroll=false", "remap=own", "left=Middle", "middle=Left")
+        val own = List(section(MOUSE_ID), "remap=own", "left=Middle", "middle=Left", "scroll=false")
         withList {
             both()
-            writeLines(Remap.getFilePath, Seq("enabled=true"))
-            writeLines(devicesPath, own)
-            Remap.load()
+            writeRemap("enabled=true")
+            writeDevices(own*)
         } { d =>
             // On the page of the trigger in the settings dialog too
-            val settings = onEdt {
-                val s = Context.ForTests.newSettingsDialog()
-                s.frame.addNotify()
-                s.retext()
-                s
-            }
-            def isTold: Boolean = onEdt(all(settings.frame).exists {
-                case l: JLabel => l.getText == PAUSED && l.isVisible && l.getParent.isVisible
-                case _ => false
-            })
-            try Context.ForTests.withSettingsDialog(settings) {
+            withSettings(PAUSED) { isTold =>
                 // Not used for scrolling: the trigger does not take its button
                 assertEquals(d.listStatus, AT_ONCE)
-                assert(!isTold)
+                assert(!isTold())
                 d.flip(MOUSE_ID)
                 assertEquals(d.listStatus, PAUSED)
-                assert(isTold)
+                assert(isTold())
                 assertEquals(Remap.getDevicePausedMessage, Some(PAUSED))
                 Context.ForTests.setTrigger(DataID.LR)
                 d.pump()
@@ -365,10 +451,9 @@ class DeviceListSuite extends munit.FunSuite {
                 assertEquals(d.listStatus, PAUSED)
                 d.flip(MOUSE_ID)
                 assertEquals(d.listStatus, AT_ONCE)
-                assert(!isTold)
-                assertEquals(devicesFile, own)
+                assert(!isTold())
+                assertEquals(storedDevices, own)
             }
-            finally onEdt(settings.frame.dispose())
         }
     }
 

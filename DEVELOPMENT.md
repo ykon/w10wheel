@@ -28,7 +28,7 @@ W10Wheel is written in Scala 3 with Swing ([FlatLaf](https://www.formdev.com/fla
 | `icon/` | The program icon |
 | `target/` | The output of sbt and the scripts (not in Git) |
 
-W10Wheel also has a [.NET version](https://github.com/ykon/w10wheel.net) and a [Rust version](https://github.com/ykon/w10wheel.rs). They share the settings files, the commands (`--sendPause` and so on), the lock file that prevents a second instance, and the name of the auto start task, so changes to any of these must be made in all three.
+W10Wheel also has a [.NET version](https://github.com/ykon/w10wheel.net) and a [Rust version](https://github.com/ykon/w10wheel.rs). They share the settings file (`.W10Wheel.json`; its samples in `src/test/settings-samples/` are the same in the three repositories), the commands (`--sendPause` and so on), the lock file that prevents a second instance, and the name of the auto start task, so changes to any of these must be made in all three.
 
 How the code is organized:
 

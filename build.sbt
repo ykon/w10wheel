@@ -40,6 +40,7 @@ lazy val root = (project in file("."))
       "net.java.dev.jna" % "jna-platform" % "5.19.1",
       // Swing look and feel (light and dark themes, Windows 11 style)
       "com.formdev" % "flatlaf" % "3.8",
+      "com.google.code.gson" % "gson" % "2.13.1",
       "org.scalameta" %% "munit" % "1.2.1" % Test
     ),
     // The tests call the hook procedures with the calls to Windows replaced (Host): the handlers'

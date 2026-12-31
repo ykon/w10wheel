@@ -5,33 +5,31 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-// The properties switched while W10Wheel runs (the settings dialog, the tray menu, --sendLoadProp),
-// and the errors of a load, as W10Wheel.NET tests them (SwitchTests.fs). In the folder of the tests
-// (Harness.USER_DIR), with the errors and the questions not shown, and the Swing thread as the hook
+// The profiles switched while W10Wheel runs (the settings dialog, the tray menu, --sendLoadProp), the
+// Reload, and the errors of a load, as W10Wheel.NET tests them (SwitchTests.fs). In the folder of the
+// tests (Harness.USER_DIR), with the errors and the questions not shown, and the Swing thread as the hook
 // thread too. No command is sent: it would reach the W10Wheel running.
 
 import java.awt.{ Component, Container, Dimension }
-import java.io.File
-import java.nio.file.{ Files, Path }
+import java.nio.file.Files
 import javax.swing._
 
 import scala.collection.mutable.ListBuffer
-import scala.jdk.CollectionConverters._
 
 import com.formdev.flatlaf.FlatLightLaf
+import com.google.gson.JsonObject
 import com.sun.jna.Native
-import com.sun.jna.platform.win32.{ Kernel32, User32, WinBase, WinNT }
+import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef.{ HWND, LPARAM, WPARAM }
 
 import Harness._
+import SettingsFiles._
 
 private trait EnableWindowTrait extends com.sun.jna.win32.StdCallLibrary {
     def EnableWindow(hWnd: HWND, enable: Boolean): Boolean
 }
 
 class SwitchSuite extends munit.FunSuite {
-    // Not Properties.DEFAULT_DEF: Properties would be initialized before Context (Harness.initialized)
-    private val DEFAULT = "Default"
     private val GAME = "Game"
     private val TEST = "Test"
     private val EN = "uiLanguage=en"
@@ -61,24 +59,10 @@ class SwitchSuite extends munit.FunSuite {
         flush()
     }
 
-    private def fileOf(name: String): Path = Properties.getPath(name)
-    private def write(name: String, lines: String*): Unit = Files.write(fileOf(name), lines.asJava)
-    private def read(name: String): String = Files.readString(fileOf(name))
-    private def linesOf(name: String): Seq[String] = Files.readAllLines(fileOf(name)).asScala.toSeq
-
-    private def deleteFiles(): Unit =
-        Option(new File(Properties.USER_DIR).listFiles()).getOrElse(Array.empty[File]).foreach { f =>
-            f.setWritable(true)
-            f.delete()
-        }
-
-    // The errors and the questions shown (what they start with), and what is done while they are
+    // The errors and the questions shown, and what is done while an error is
     private val errors = ListBuffer.empty[String]
     private val dialogs = ListBuffer.empty[String]
     private var whileErrorShown: () => Unit = () => ()
-    private var whileDialogShown: () => Unit = () => ()
-    // The answer of the questions: their action, else canceled
-    private var answer = true
 
     private def take(shown: ListBuffer[String]): List[String] = {
         val res = shown.toList
@@ -86,39 +70,30 @@ class SwitchSuite extends munit.FunSuite {
         res
     }
 
-    private val NOT_SAVED = "The changes could not be saved"
-    private val NOT_READ = "The properties file could not be read"
     private val HOOK_ERROR = "Failed keyboard hook install"
-    private val KEYBOARD_ON = Seq(EN, "keyboardHook=true", "targetVKCode=VK_PAUSE", "pollTimeout=400")
+    private val KEYBOARD_ON = List(EN, "keyboardHook=true", "targetVKCode=VK_PAUSE", "pollTimeout=400")
 
-    // The properties files (name, lines), those of the first selected and loaded; none left after test
-    private def withFiles(files: (String, Seq[String])*)(test: => Unit): Unit = {
+    // The settings file with these profiles (name, settings), the first one selected; nothing left after
+    // test
+    private def withFiles(profiles: (String, Seq[String])*)(test: => Unit): Unit = {
         reset(DataID.RightDrag, DataID.None)
-        val language = Context.getUILanguage
         val (showError, showPane) = (Dialog.showErrorMessage, Dialog.showPane)
-        def load(name: String): Unit = {
-            Context.setSelectedProperties(name)
-            Context.loadProperties
-        }
         deleteFiles()
         take(errors)
         take(dialogs)
         whileErrorShown = () => ()
-        whileDialogShown = () => ()
-        answer = true
         HookThread.ForTests.dropPosted()
         Dialog.showErrorMessage = (msg, _) => {
             errors += msg
             whileErrorShown()
         }
         Dialog.showPane = (_, pane, _) => {
-            dialogs += Seq(NOT_SAVED, NOT_READ).find(pane.getMessage.toString.contains).getOrElse(pane.getMessage.toString)
-            whileDialogShown()
-            pane.setValue(if (answer) pane.getOptions.head else pane.getOptions.last)
+            dialogs += pane.getMessage.toString
+            pane.setValue(pane.getOptions.head)
         }
         try {
-            files.foreach { case (name, lines) => write(name, lines*) }
-            load(files.head._1)
+            profiles.foreach { case (name, lines) => writeProfile(name, lines*) }
+            loadProfile(profiles.head._1)
             HookThread.ForTests.asSwing(test)
             flush()
             assert(!Context.isSwitchHeld)
@@ -126,10 +101,7 @@ class SwitchSuite extends munit.FunSuite {
         finally {
             Dialog.showErrorMessage = showError
             Dialog.showPane = showPane
-            deleteFiles()
-            write(DEFAULT, s"uiLanguage=$language")
-            load(DEFAULT)
-            deleteFiles()
+            loadEmpty()
             reset(DataID.RightDrag, DataID.None)
         }
     }
@@ -177,22 +149,25 @@ class SwitchSuite extends munit.FunSuite {
     // A message box takes the focus from the dialog: the number being typed is set
     private def loseFocus(d: SettingsDialog): Unit = spinners(d).foreach(_.commitEdit())
 
-    // A file opened by another program that shares nothing: neither read nor written
-    private def locked[T](path: Path)(f: => T): T = {
-        val k32 = Kernel32.INSTANCE
-        val h = k32.CreateFile(path.toString, WinNT.GENERIC_READ, 0, null, WinNT.OPEN_EXISTING,
-                               WinNT.FILE_ATTRIBUTE_NORMAL, null)
-        assert(h != WinBase.INVALID_HANDLE_VALUE, s"not opened: $path")
-        try f finally k32.CloseHandle(h)
-    }
+    private def buttonOf(d: SettingsDialog, text: String): JButton =
+        all(d.frame.getContentPane).collectFirst { case b: JButton if b.getText == text => b }.get
 
     private def selected: String = Context.getSelectedProperties
     private def switchTo(name: String): Unit = onEdt(Context.switchPropertiesTo(name))
+    private def reload(): Unit = onEdt(Context.reloadProperties())
+
+    private val enableWindow = Native.load("user32", classOf[EnableWindowTrait]).EnableWindow
+    private def hwndOf(f: JFrame): HWND = new HWND(Native.getWindowPointer(f))
+    // During f the window is disabled by Windows, as while a dialog is open over it
+    private def disabled(f: JFrame)(test: => Unit): Unit = {
+        enableWindow(hwndOf(f), false)
+        try test finally enableWindow(hwndOf(f), true)
+    }
 
     test("the error of the keyboard hook of a reload is shown once all is applied and the dialog refreshed") {
         withFiles(DEFAULT -> Seq(EN, "keyboardHook=false", "pollTimeout=250")) {
             withDialog { d =>
-                write(DEFAULT, KEYBOARD_ON*)
+                writeProfile(DEFAULT, KEYBOARD_ON*)
                 keyboardHookFails = true
                 var seen: Option[(Int, Int)] = None
                 whileErrorShown = () => {
@@ -202,7 +177,7 @@ class SwitchSuite extends munit.FunSuite {
                 onEdt {
                     // Being typed when the file is read again: dropped, not stored in it
                     typeIn(timeoutBox(d), "123")
-                    Context.reloadProperties
+                    Context.reloadProperties()
                     // Not in the middle of the load, nor before the dialog is refreshed
                     assertEquals(seen, None)
                     assert(Context.isSwitchHeld)
@@ -212,37 +187,43 @@ class SwitchSuite extends munit.FunSuite {
                 assertEquals(errors.length, 1)
                 assert(take(errors).head.startsWith(HOOK_ERROR))
                 assert(!Context.isKeyboardHook)
-                assertEquals(linesOf(DEFAULT), KEYBOARD_ON)
+                assertEquals(storedSettings(DEFAULT), KEYBOARD_ON)
             }
         }
     }
 
     test("the error of the keyboard hook of a load is shown without the settings dialog, at startup once the loop runs") {
         withFiles(DEFAULT -> Seq(EN)) {
-            write(DEFAULT, KEYBOARD_ON*)
+            writeProfile(DEFAULT, KEYBOARD_ON*)
             keyboardHookFails = true
-            Context.reloadProperties
+            reload()
             flush()
             assertEquals(errors.length, 1)
             assert(take(errors).head.startsWith(HOOK_ERROR))
             assertEquals(Context.getPollTimeout, 400)
 
-            // At startup: returned, for W10Wheel.init
-            val err = Context.loadProperties
+            // At startup: kept until the message loop runs
+            loadProfile(DEFAULT)
             flush()
             assertEquals(take(errors), Nil)
-            assert(err.exists(_.startsWith(HOOK_ERROR)), s"$err")
+            assert(!Context.isSwitchBlocked)
             var blocked = false
             whileErrorShown = () => blocked = Context.isSwitchBlocked
-            Context.showStartupLoadError(err.get)
+            Context.showStartupErrors()
             // Before it is shown too
             assert(Context.isSwitchBlocked)
             assertEquals(errors.toList, Nil)
             HookThread.ForTests.runPosted()
             flush()
-            assertEquals(take(errors), err.toList)
+            assertEquals(errors.length, 1)
+            assert(take(errors).head.startsWith(HOOK_ERROR))
             assert(blocked)
             assert(!Context.isSwitchBlocked)
+            // Once
+            Context.showStartupErrors()
+            HookThread.ForTests.runPosted()
+            flush()
+            assertEquals(take(errors), Nil)
         }
     }
 
@@ -260,7 +241,8 @@ class SwitchSuite extends munit.FunSuite {
 
     test("no switch until the error of the keyboard hook is closed") {
         withFiles(DEFAULT -> Seq(EN, "keyboardHook=false", "pollTimeout=250"), GAME -> KEYBOARD_ON, TEST -> Seq(EN)) {
-            Files.write(Properties.getExclusionsPath(GAME), Seq(EXCLUDED_PROGRAM).asJava)
+            writeList(GAME, Settings.EXCLUSIONS, EXCLUDED_PROGRAM)
+            loadProfile(DEFAULT)
             withDialog { d =>
                 keyboardHookFails = true
                 var seen: Option[(String, Int, Int, Seq[String], Boolean)] = None
@@ -287,139 +269,119 @@ class SwitchSuite extends munit.FunSuite {
             }
         }
     }
-
-    test("a switch loads the settings and the lists of the properties, the changes stored in those before") {
+    test("a switch loads the settings and the lists of the profile, the changes stored in the one before") {
         withFiles(DEFAULT -> Seq(EN, "pollTimeout=250"),
                   GAME -> Seq("uiLanguage=ja", "pollTimeout=400", "firstTrigger=MiddleTrigger")) {
-            Files.write(Properties.getExclusionsPath(GAME), Seq(EXCLUDED_PROGRAM).asJava)
-            Files.write(Properties.getListPath(Properties.HSCROLL_EXT, GAME), Seq(HSCROLL_PROGRAM, EXCLUDED_PROGRAM).asJava)
+            writeList(GAME, Settings.EXCLUSIONS, EXCLUDED_PROGRAM)
+            writeList(GAME, Settings.HSCROLL, HSCROLL_PROGRAM, EXCLUDED_PROGRAM)
+            loadProfile(DEFAULT)
             Context.ForTests.setNumber(DataID.pollTimeout, 300)
             switchTo(GAME)
             assertEquals(selected, GAME)
             assertEquals(Context.getPollTimeout, 400)
             assertEquals(Context.getUILanguage, DataID.Japanese)
             assertEquals(Context.getExcludedPrograms, Vector(EXCLUDED_PROGRAM))
-            assertEquals(Context.getHScrollPrograms, Vector(HSCROLL_PROGRAM, EXCLUDED_PROGRAM))
-            assert(read(DEFAULT).contains("pollTimeout=300"))
-            assert(read(GAME).contains("pollTimeout=400"))
+            // Whatever the case of the folder of Windows
+            assertEquals(Context.getHScrollPrograms.map(_.toLowerCase),
+                         Vector(HSCROLL_PROGRAM, EXCLUDED_PROGRAM).map(_.toLowerCase))
+            assert(storedSettings(DEFAULT).contains("pollTimeout=300"))
+            assert(storedSettings(GAME).contains("pollTimeout=400"))
             assertEquals(take(dialogs), Nil)
         }
     }
 
-    test("nothing changes if the properties cannot be read, Default needs no file") {
+    test("a switch reads no file, not even one that has changed or cannot be read") {
         withFiles(GAME -> Seq(EN, "pollTimeout=400"), TEST -> Seq(EN, "pollTimeout=250")) {
-            def unchanged(): Unit = {
-                assertEquals(selected, GAME)
-                assertEquals(Context.getPollTimeout, 400)
-                assertEquals(take(dialogs), List(NOT_READ))
-                assert(!Context.isSwitchBlocked)
-            }
-            locked(fileOf(TEST))(switchTo(TEST))
-            unchanged()
-            // Deleted since it was in the list
-            switchTo("Gone")
-            unchanged()
-
-            // A list that cannot be read: switched, with a warning
-            val exclusions = Properties.getExclusionsPath(TEST)
-            Files.write(exclusions, Seq(EXCLUDED_PROGRAM).asJava)
-            locked(exclusions)(switchTo(TEST))
+            locked(settingsPath)(switchTo(TEST))
             assertEquals(selected, TEST)
-            assertEquals(Context.getExcludedPrograms, Vector.empty)
-            assertEquals(Context.ForTests.storeStatus, Some("The exclusions file could not be read: changes are not saved"))
-            assertEquals(take(dialogs), Nil)
-
+            assertEquals(Context.getPollTimeout, 250)
+            // Default is not in the file
             switchTo(DEFAULT)
             assertEquals(selected, DEFAULT)
-            assert(!Files.exists(fileOf(DEFAULT)))
-        }
-    }
-
-    test("a switch to the properties selected does not read them again") {
-        withFiles(GAME -> Seq(EN, "pollTimeout=400")) {
-            write(GAME, EN, "pollTimeout=250")
+            assertEquals(Context.getPollTimeout, 200)
+            writeProfile(GAME, EN, "pollTimeout=300")
             switchTo(GAME)
             assertEquals(Context.getPollTimeout, 400)
+
+            // One that is not there any more (e.g. chosen in a list made before a reload)
+            for (name <- Seq("Gone", "test")) {
+                switchTo(name)
+                assertEquals(selected, GAME)
+            }
+            // After a Reload that failed too
+            locked(settingsPath)(assert(!onEdt(Context.ForTests.reloadProperties())))
+            switchTo(TEST)
+            assertEquals(selected, TEST)
+            assertEquals(take(dialogs), Nil)
+            assertEquals(take(errors), Nil)
+            assert(!Context.isSwitchBlocked)
         }
     }
 
-    test("the names are looked up in the list of the files only") {
-        withFiles(GAME -> Nil, "a b" -> Nil, " " -> Nil, "default" -> Nil) {
-            val found = Properties.findListed
+    test("a reload selects the profile as it is in the file, Default if it is not there any more") {
+        withFiles(GAME -> Seq(EN, "pollTimeout=400")) {
+            deleteFiles()
+            writeProfile("GAME", EN, "pollTimeout=350")
+            reload()
+            assertEquals(selected, "GAME")
+            assertEquals(Context.getPollTimeout, 350)
+            deleteFiles()
+            writeProfile(TEST, "pollTimeout=300")
+            reload()
+            assertEquals(selected, DEFAULT)
+            assertEquals(Context.getPollTimeout, 200)
+        }
+    }
+
+    test("the names are looked up in the profiles of the file only") {
+        withFiles(GAME -> Nil, "a b" -> Nil) {
+            editSettings { root =>
+                for (name <- Seq(" ", "default", """x\y""")) root.getAsJsonObject("profiles").add(name, new JsonObject)
+            }
+            loadProfile(GAME)
+            def found(name: String) = Context.findProperties(name)
             assertEquals(found("Game"), Some(GAME))
             assertEquals(found("gAME"), Some(GAME))
             assertEquals(found("A b"), Some("a b"))
-            // Never the file of that name
-            for (name <- Seq("Default", "default", "DEFAULT")) assertEquals(found(name), Some("Default"), name)
-            for (name <- Seq("Missing", "", " ", "  ", "\t", "Gam", "Game ", ".W10Wheel.Game.properties", "Game\u0000"))
+            for (name <- Seq("Default", "default", "DEFAULT")) assertEquals(found(name), Some(DEFAULT), name)
+            for (name <- Seq("Missing", "", " ", "  ", "\t", "Gam", "Game ", """x\y""", """x\..\Game""", "Game\u0000"))
                 assertEquals(found(name), None, name)
-
-            // The files these would be the paths of exist
-            val dir = Files.createDirectory(Path.of(Properties.USER_DIR, ".W10Wheel.x"))
-            try {
-                Files.writeString(fileOf("""x\y"""), "")
-                for (name <- Seq("""x\..\.W10Wheel.Game""", "x/../.W10Wheel.Game", """x\y""")) {
-                    assert(Files.exists(fileOf(name)), name)
-                    assertEquals(found(name), None, name)
-                }
-            }
-            finally {
-                Files.deleteIfExists(fileOf("""x\y"""))
-                Files.delete(dir)
-            }
-
-            // The list not read: Default only
-            val userDir = Properties.USER_DIR
-            Properties.USER_DIR = Path.of(userDir, "missing").toString
-            try {
-                assertEquals(found(GAME), None)
-                assertEquals(found("default"), Some("Default"))
-            }
-            finally Properties.USER_DIR = userDir
         }
     }
 
-    test("the changes that cannot be stored are asked about, nothing else switches meanwhile") {
+    test("the changes that cannot be stored are kept by a switch, with no question, and stored later") {
         withFiles(GAME -> Seq(EN, "pollTimeout=400"), TEST -> Seq(EN, "pollTimeout=250")) {
-            fileOf(GAME).toFile.setWritable(false)
+            setSettingsReadOnly(true)
             Context.ForTests.setNumber(DataID.pollTimeout, 300)
-            val blocked = ListBuffer.empty[Boolean]
-            whileDialogShown = () => {
-                blocked += Context.isSwitchBlocked
-                Context.switchPropertiesTo(DEFAULT)
-                assertEquals(selected, GAME)
-            }
-            answer = false
-            switchTo(TEST)
-            assertEquals(selected, GAME)
-            assertEquals(Context.getPollTimeout, 300)
-            assertEquals(take(dialogs), List(NOT_SAVED))
-            assert(!Context.isSwitchBlocked)
-
-            // While the error of the load is shown too
-            answer = true
-            locked(fileOf(TEST))(switchTo(TEST))
-            assertEquals(selected, GAME)
-            assertEquals(take(dialogs), List(NOT_SAVED, NOT_READ))
-            assertEquals(blocked.toList, List(true, true, true))
-            assert(!Context.isSwitchBlocked)
-
-            // Ended by an exception
-            whileDialogShown = () => throw new IllegalStateException("shown")
-            intercept[IllegalStateException](switchTo(TEST))
-            assert(!Context.isSwitchBlocked)
-
-            // Exit asked during the question
-            whileDialogShown = () => Context.ForTests.setExitRequested(true)
-            try switchTo(TEST) finally Context.ForTests.setExitRequested(false)
-            assertEquals(selected, GAME)
-
-            whileDialogShown = () => ()
+            Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
             switchTo(TEST)
             assertEquals(selected, TEST)
             assertEquals(Context.getPollTimeout, 250)
-            assert(read(GAME).contains("pollTimeout=400"))
+            assertEquals(Context.getExcludedPrograms, Vector.empty)
+            assertEquals(take(dialogs), Nil)
+            assert(Context.ForTests.storeStatus.isDefined)
+            assert(storedSettings(GAME).contains("pollTimeout=400"))
+            switchTo(GAME)
+            assertEquals(Context.getPollTimeout, 300)
+            assertEquals(Context.getExcludedPrograms, Vector(EXCLUDED_PROGRAM))
+            switchTo(TEST)
+            setSettingsReadOnly(false)
+            // With any change
+            Context.ForTests.setNumber(DataID.pollTimeout, 260)
+            Context.storeProperties
+            assertEquals(Context.ForTests.storeStatus, None)
+            assert(storedSettings(GAME).contains("pollTimeout=300"))
+            assertEquals(storedList(GAME, Settings.EXCLUSIONS), List(EXCLUDED_PROGRAM))
+            assert(storedSettings(TEST).contains("pollTimeout=260"))
         }
+    }
+
+    // A mouse button held in the window, which has captured the mouse, during test
+    private def mouseHeldIn(f: JFrame)(test: => Unit): Unit = {
+        def button(msg: Int, held: Int): Unit =
+            User32.INSTANCE.SendMessage(hwndOf(f), msg, new WPARAM(held), new LPARAM((5 << 16) | 5))
+        button(0x0201, 1)
+        try test finally button(0x0202, 0)
     }
 
     test("no switch while something is being done in the settings dialog, or UAC is answered") {
@@ -436,19 +398,9 @@ class SwitchSuite extends munit.FunSuite {
             withDialog { d =>
                 // Only open
                 assert(!Context.isSwitchBlocked)
-
-                // Disabled by Windows, as while a dialog is open over it
-                val hwnd = new HWND(Native.getWindowPointer(d.frame))
-                val enable = Native.load("user32", classOf[EnableWindowTrait]).EnableWindow
-                enable(hwnd, false)
-                try refused() finally enable(hwnd, true)
+                disabled(d.frame)(refused())
                 assert(!Context.isSwitchBlocked)
-
-                // A mouse button held in it: the window has captured the mouse
-                def button(msg: Int, held: Int): Unit =
-                    User32.INSTANCE.SendMessage(hwnd, msg, new WPARAM(held), new LPARAM((5 << 16) | 5))
-                button(0x0201, 1)
-                try refused() finally button(0x0202, 0)
+                mouseHeldIn(d.frame)(refused())
                 assert(!Context.isSwitchBlocked)
 
                 switchTo(GAME)
@@ -457,45 +409,147 @@ class SwitchSuite extends munit.FunSuite {
         }
     }
 
-    test("a number being typed or not stored yet goes to the properties before the switch") {
+    test("no reload while something is being done in a dialog, the change waiting kept, nor from its button") {
+        withFiles(GAME -> Seq(EN, "pollTimeout=400")) {
+            withDialog { d =>
+                val devices = onEdt {
+                    val devices = Context.ForTests.deviceDialog
+                    devices.frame.addNotify()
+                    devices
+                }
+                def send(): Long = W10Message.receive(W10Message.W10_MESSAGE_RELOAD_PROP)
+                // Refused, and not run if it was taken before
+                def refused(busy: JFrame): Unit = disabled(busy) {
+                    assert(Context.isReloadBlocked)
+                    assertEquals(send(), 0L)
+                    reload()
+                    assertEquals(Context.getPollTimeout, 400)
+                }
+                val reloadButton = buttonOf(d, "Reload")
+                def click(): Unit = onEdt(reloadButton.doClick(0))
+                try {
+                    writeProfile(GAME, EN, "pollTimeout=350")
+                    refused(d.frame)
+                    refused(devices.frame)
+                    disabled(devices.frame) {
+                        // Only that of the settings dialog keeps the profile from being switched
+                        assert(!Context.isSwitchBlocked)
+
+                        // The button, with a number just changed: stored as if it had not been pressed
+                        onEdt(timeoutBox(d).setValue(321))
+                        click()
+                        assertEquals(Context.getPollTimeout, 321)
+                        settle()
+                        assert(storedSettings(GAME).contains("pollTimeout=321"))
+                    }
+
+                    // Refused after one that failed: still not stored
+                    locked(settingsPath)(reload())
+                    disabled(devices.frame)(click())
+                    Context.ForTests.setNumber(DataID.pollTimeout, 322)
+                    onEdt(Context.storeProperties)
+                    assert(storedSettings(GAME).contains("pollTimeout=321"))
+
+                    // UAC answered: nothing to be shown either
+                    Context.ForTests.setRestarting(true)
+                    try assert(!onEdt(Context.ForTests.canReloadFromDialog()))
+                    finally Context.ForTests.setRestarting(false)
+                    assert(!Context.isReloadBlocked)
+                    // Its own button holds the mouse while it is clicked
+                    mouseHeldIn(d.frame) {
+                        assert(Context.isReloadBlocked)
+                        assert(onEdt(Context.ForTests.canReloadFromDialog()))
+                    }
+                    writeProfile(GAME, EN, "pollTimeout=360")
+                    assertEquals(send(), 1L)
+                    HookThread.ForTests.runPosted()
+                    flush()
+                    assertEquals(Context.getPollTimeout, 360)
+                    writeProfile(GAME, EN, "pollTimeout=370")
+                    click()
+                    assertEquals(Context.getPollTimeout, 370)
+                    // One that fails: the change waiting waits again, not stored
+                    onEdt(timeoutBox(d).setValue(380))
+                    locked(settingsPath)(click())
+                    assertEquals(take(errors).length, 1)
+                    settle()
+                    assertEquals(Context.getPollTimeout, 380)
+                    assert(storedSettings(GAME).contains("pollTimeout=370"))
+                }
+                finally onEdt(devices.frame.dispose())
+            }
+        }
+    }
+
+    test("no switch until the error of the settings not read at startup is closed, nor after") {
+        withFiles(GAME -> Seq(EN), TEST -> Seq(EN)) {
+            Context.ForTests.forgetLoaded()
+            locked(settingsPath)(loadProfile(GAME))
+            var blocked = false
+            whileErrorShown = () => {
+                blocked = Context.isSwitchBlocked
+                Context.switchPropertiesTo(TEST)
+            }
+            Context.showStartupErrors()
+            HookThread.ForTests.runPosted()
+            flush()
+            assert(blocked)
+            assertEquals(selected, GAME)
+            assertEquals(errors.length, 1)
+            assert(take(errors).head.contains(settingsPath.toString))
+            assert(!Context.isSwitchBlocked)
+            // The others are not known until it is read
+            for (name <- Seq(TEST, DEFAULT)) {
+                switchTo(name)
+                assertEquals(selected, GAME)
+            }
+            reload()
+            switchTo(TEST)
+            assertEquals(selected, TEST)
+        }
+    }
+
+    test("Add and Delete are grayed while the settings file cannot be read") {
+        withFiles(GAME -> Seq(EN), DEFAULT -> Seq(EN)) {
+            withDialog { d =>
+                val buttons = Seq("Add", "Delete", "Reload").map(buttonOf(d, _))
+                def enabled: Seq[Boolean] = {
+                    flush()
+                    onEdt(buttons.map(_.isEnabled))
+                }
+                assertEquals(enabled, Seq(true, true, true))
+                locked(settingsPath)(reload())
+                assertEquals(enabled, Seq(false, false, true))
+                reload()
+                assertEquals(enabled, Seq(true, true, true))
+                switchTo(DEFAULT)
+                assertEquals(enabled, Seq(true, false, true))
+            }
+        }
+    }
+
+    test("a number being typed or not stored yet goes to the profile before the switch") {
         withFiles(GAME -> Seq(EN, "pollTimeout=400"), TEST -> Seq(EN, "pollTimeout=250")) {
             withDialog { d =>
                 val box = timeoutBox(d)
                 onEdt(typeIn(box, "123"))
                 switchTo(TEST)
-                assert(read(GAME).contains("pollTimeout=123"))
+                assert(storedSettings(GAME).contains("pollTimeout=123"))
                 settle()
                 assertEquals(onEdt(numberOf(box)), 250)
                 assertEquals(Context.getPollTimeout, 250)
-                assertEquals(linesOf(TEST), Seq(EN, "pollTimeout=250"))
+                assertEquals(storedSettings(TEST), List(EN, "pollTimeout=250"))
 
-                // Changed, its store waiting, to Default without a file: it is not made
+                // Changed, its store waiting, to Default not in the file: it is not made
                 onEdt {
                     box.setValue(260)
-                    assert(read(TEST).contains("pollTimeout=250"))
+                    assert(storedSettings(TEST).contains("pollTimeout=250"))
                     Context.switchPropertiesTo(DEFAULT)
                 }
-                assert(read(TEST).contains("pollTimeout=260"))
+                assert(storedSettings(TEST).contains("pollTimeout=260"))
                 settle()
                 assertEquals(selected, DEFAULT)
-                assert(!Files.exists(fileOf(DEFAULT)))
-
-                // A switch that fails: set and stored all the same
-                switchTo(TEST)
-                flush()
-                locked(fileOf(GAME)) {
-                    onEdt {
-                        typeIn(box, "270")
-                        Context.switchPropertiesTo(GAME)
-                        loseFocus(d)
-                    }
-                }
-                settle()
-                assertEquals(take(dialogs), List(NOT_READ))
-                assertEquals(selected, TEST)
-                assertEquals(Context.getPollTimeout, 270)
-                assertEquals(onEdt(numberOf(box)), 270)
-                assert(read(TEST).contains("pollTimeout=270"))
+                assertEquals(storedProfiles, List(GAME, TEST))
             }
         }
     }
@@ -505,16 +559,16 @@ class SwitchSuite extends munit.FunSuite {
             withDialog { d =>
                 val box = timeoutBox(d)
                 // The file edited, read again (--sendReloadProp) with a number typed in the dialog
-                def reload(): Unit = {
+                def reloadTyping(): Unit = {
                     typeIn(box, "123")
-                    write(GAME, EN, "pollTimeout=350")
-                    Context.reloadProperties
+                    writeProfile(GAME, EN, "pollTimeout=350")
+                    Context.reloadProperties()
                 }
-                def kept(): Unit = assertEquals(linesOf(GAME), Seq(EN, "pollTimeout=350"))
+                def kept(): Unit = assertEquals(storedSettings(GAME), List(EN, "pollTimeout=350"))
 
                 // A switch run before the dialog is refreshed
                 onEdt {
-                    reload()
+                    reloadTyping()
                     Context.switchPropertiesTo(TEST)
                     kept()
                 }
@@ -522,13 +576,13 @@ class SwitchSuite extends munit.FunSuite {
                 kept()
                 assertEquals(selected, TEST)
                 assertEquals(onEdt(numberOf(box)), 250)
-                assert(read(TEST).contains("pollTimeout=250"))
+                assert(storedSettings(TEST).contains("pollTimeout=250"))
 
                 // The dialog closed
                 switchTo(GAME)
                 flush()
                 onEdt {
-                    reload()
+                    reloadTyping()
                     d.close()
                     kept()
                 }
@@ -537,13 +591,15 @@ class SwitchSuite extends munit.FunSuite {
                 assertEquals(Context.getPollTimeout, 350)
                 assertEquals(onEdt(numberOf(box)), 350)
 
-                // Nothing is dropped if the file cannot be read
-                locked(fileOf(GAME))(onEdt {
+                // Nothing is dropped if the file cannot be read: in use, not stored
+                locked(settingsPath)(onEdt {
                     typeIn(box, "123")
-                    Context.reloadProperties
+                    Context.reloadProperties()
                 })
                 switchTo(TEST)
-                assert(read(GAME).contains("pollTimeout=123"))
+                kept()
+                switchTo(GAME)
+                assertEquals(Context.getPollTimeout, 123)
             }
         }
     }
@@ -564,7 +620,7 @@ class SwitchSuite extends munit.FunSuite {
                 val box = timeoutBox(d)
                 onEdt {
                     box.setValue(321)
-                    Context.reloadProperties
+                    Context.reloadProperties()
                 }
                 settle()
                 assertEquals(stores, 0)
@@ -574,14 +630,14 @@ class SwitchSuite extends munit.FunSuite {
                 // Switched before the dialog is refreshed
                 onEdt {
                     box.setValue(322)
-                    Context.reloadProperties
+                    Context.reloadProperties()
                     Context.switchPropertiesTo(GAME)
                 }
                 settle()
                 assertEquals(stores, 0)
                 assertEquals(selected, GAME)
-                assert(!Files.exists(fileOf(DEFAULT)))
-                assertEquals(linesOf(GAME), Seq(EN))
+                assertEquals(storedProfiles, List(GAME))
+                assertEquals(storedSettings(GAME), List(EN))
                 switchTo(DEFAULT)
                 flush()
 
@@ -590,7 +646,7 @@ class SwitchSuite extends munit.FunSuite {
                     val languages = languageBox(d)
                     languages.setSelectedIndex(1 - languages.getSelectedIndex)
                     assertNotEquals(Context.getUILanguage, language)
-                    Context.reloadProperties
+                    Context.reloadProperties()
                 }
                 settle()
                 assertEquals(stores, 0)
@@ -600,69 +656,60 @@ class SwitchSuite extends munit.FunSuite {
                 onEdt(box.setValue(323))
                 settle()
                 assertEquals(stores, 1)
-                assert(read(DEFAULT).contains("pollTimeout=323"))
+                assert(storedSettings(DEFAULT).contains("pollTimeout=323"))
 
                 // Also before the dialog is refreshed
                 val swap = Context.isSwapScroll
                 onEdt {
-                    Context.reloadProperties
+                    Context.reloadProperties()
                     swapBox(d).doClick(0)
                 }
                 settle()
                 assertEquals(stores, 2)
                 assertEquals(Context.isSwapScroll, !swap)
-                assert(read(DEFAULT).contains(s"swapScroll=${!swap}"))
+                assert(storedSettings(DEFAULT).contains(s"swapScroll=${!swap}"))
             }
         }
     }
-
-    test("Default without a file is not made by leaving it unchanged") {
+    test("Default is not written by leaving it unchanged, then only with what has changed") {
         withFiles(GAME -> Seq(EN)) {
-            def noFile(): Unit = assert(!Files.exists(fileOf(DEFAULT)))
+            val before = Files.readString(settingsPath)
             switchTo(DEFAULT)
             switchTo(GAME)
-            noFile()
+            assertEquals(selected, GAME)
+            assertEquals(Files.readString(settingsPath), before)
 
-            // The lists have files of their own
             switchTo(DEFAULT)
             Context.ForTests.setExcludedPrograms(Seq(EXCLUDED_PROGRAM))
             switchTo(GAME)
-            assertEquals(Files.readAllLines(Properties.getExclusionsPath(DEFAULT)).asScala.toSeq, Seq(EXCLUDED_PROGRAM))
-            noFile()
+            assertEquals(storedList(DEFAULT, Settings.EXCLUSIONS), List(EXCLUDED_PROGRAM))
+            assertEquals(storedSettings(DEFAULT), Nil)
 
-            // Changed: all the settings written
             switchTo(DEFAULT)
             assertEquals(Context.getExcludedPrograms, Vector(EXCLUDED_PROGRAM))
             Context.ForTests.setNumber(DataID.pollTimeout, 321)
             switchTo(GAME)
-            assert(read(DEFAULT).contains("pollTimeout=321"))
-            assert(read(DEFAULT).contains("verticalThreshold="))
+            assertEquals(storedSettings(DEFAULT), List("pollTimeout=321"))
         }
     }
 
-    test("the question and the error of a switch have no owner without the settings dialog, others the default one") {
-        withFiles(GAME -> Seq(EN), TEST -> Seq(EN)) {
-            // As the remap settings dialog shown alone
-            val other = onEdt(new JFrame())
-            Dialog.setDefaultOwner(() => Some(other))
-            val owners = ListBuffer.empty[Option[java.awt.Window]]
-            Dialog.showPane = (owner, pane, _) => {
-                owners += owner
-                pane.setValue(pane.getOptions.head)
-            }
-            try {
-                fileOf(GAME).toFile.setWritable(false)
-                Context.ForTests.setNumber(DataID.pollTimeout, 300)
-                locked(fileOf(TEST))(switchTo(TEST))
-                assertEquals(owners.toList, List(None, None))
-                owners.clear()
-                onEdt(Dialog.askRestartAsAdmin())
-                assertEquals(owners.toList, List(Some(other)))
-            }
-            finally {
-                Dialog.setDefaultOwner(() => None)
-                onEdt(other.dispose())
-            }
+    test("the errors shown have the window shown as their owner") {
+        val other = onEdt(new JFrame())
+        Dialog.setDefaultOwner(() => Some(other))
+        val owners = ListBuffer.empty[Option[java.awt.Window]]
+        val show = Dialog.showPane
+        Dialog.showPane = (owner, pane, _) => {
+            owners += owner
+            pane.setValue(pane.getOptions.head)
+        }
+        try {
+            onEdt(Dialog.askRestartAsAdmin())
+            assertEquals(owners.toList, List(Some(other)))
+        }
+        finally {
+            Dialog.showPane = show
+            Dialog.setDefaultOwner(() => None)
+            onEdt(other.dispose())
         }
     }
 
@@ -691,7 +738,7 @@ class SwitchSuite extends munit.FunSuite {
                 def load(name: String): Unit = taken(name).get()
                 def reload(): Unit = W10Message.run(W10Message.Command.ReloadProp)
 
-                // The change waiting is stored by the switch: not dropped by the reload, of the new ones
+                // The change waiting is stored by the switch: not dropped by the reload after it
                 onEdt {
                     box.setValue(321)
                     load(GAME)
@@ -700,99 +747,29 @@ class SwitchSuite extends munit.FunSuite {
                 settle()
                 assertEquals(selected, GAME)
                 assertEquals(Context.getPollTimeout, 400)
-                assert(read(DEFAULT).contains("pollTimeout=321"))
+                assert(storedSettings(DEFAULT).contains("pollTimeout=321"))
 
-                // The reload first: of those before the switch, the change is dropped
+                // The reload first: that of the profile before the switch, the change is dropped
                 onEdt {
                     box.setValue(322)
-                    write(GAME, EN, "pollTimeout=350")
+                    writeProfile(GAME, EN, "pollTimeout=350")
                     reload()
                     load(DEFAULT)
                 }
                 settle()
                 assertEquals(selected, DEFAULT)
                 assertEquals(Context.getPollTimeout, 321)
-                assertEquals(linesOf(GAME), Seq(EN, "pollTimeout=350"))
-
-                // Between two switches
-                onEdt {
-                    load(GAME)
-                    reload()
-                    load(DEFAULT)
-                    box.setValue(323)
-                }
-                settle()
-                assertEquals(selected, DEFAULT)
-                assert(read(DEFAULT).contains("pollTimeout=323"))
-                assertEquals(linesOf(GAME), Seq(EN, "pollTimeout=350"))
+                assertEquals(storedSettings(GAME), List(EN, "pollTimeout=350"))
 
                 // Exit asked: not read again
-                write(DEFAULT, EN, "pollTimeout=250")
+                writeProfile(DEFAULT, EN, "pollTimeout=250")
                 Context.ForTests.setExitRequested(true)
                 try {
                     reload()
                     flush()
                 }
                 finally Context.ForTests.setExitRequested(false)
-                assertEquals(Context.getPollTimeout, 323)
-            }
-        }
-    }
-
-    test("a reload does not wait for the Swing thread, but after a switch taken") {
-        withFiles(DEFAULT -> Seq(EN, "pollTimeout=200"), GAME -> Seq(EN, "pollTimeout=400")) {
-            def reload(): Unit = W10Message.run(W10Message.Command.ReloadProp)
-            // During f, the Swing thread is busy (e.g. at startup)
-            def whileBusy(f: => Unit): Unit = {
-                val end = new java.util.concurrent.CountDownLatch(1)
-                SwingUtilities.invokeLater(() => end.await())
-                try f finally end.countDown()
-            }
-
-            write(DEFAULT, EN, "pollTimeout=250")
-            whileBusy {
-                reload()
-                assertEquals(Context.getPollTimeout, 250)
-            }
-            flush()
-
-            write(DEFAULT, EN, "pollTimeout=300")
-            whileBusy {
-                taken(GAME).get()
-                reload()
-                assertEquals(Context.getPollTimeout, 250)
-            }
-            flush()
-            assertEquals(selected, GAME)
-            assertEquals(Context.getPollTimeout, 400)
-
-            // The switch done, but not yet the reload after it: another one does not overtake it. Each
-            // reads a value of its own: both are run.
-            Context.setSelectedProperties(DEFAULT)
-            val seen = scala.collection.mutable.ArrayBuffer.empty[Int]
-            whileBusy {
-                taken(GAME).get()
-                SwingUtilities.invokeLater(() => {
-                    write(GAME, EN, "pollTimeout=450")
-                    // Between the two reloads
-                    SwingUtilities.invokeLater(() => {
-                        seen += Context.getPollTimeout
-                        write(GAME, EN, "pollTimeout=475")
-                    })
-                    reload()
-                    seen += Context.getPollTimeout
-                })
-                reload()
-            }
-            flush()
-            seen += Context.getPollTimeout
-            assertEquals(seen.toList, List(400, 450, 475))
-
-            // All done, at once again
-            write(GAME, EN, "pollTimeout=350")
-            whileBusy {
-                reload()
-                assertEquals(Context.getPollTimeout, 350)
+                assertEquals(Context.getPollTimeout, 321)
             }
         }
     }
@@ -842,7 +819,7 @@ class SwitchSuite extends munit.FunSuite {
         submenuOf(menu).getMenuComponents.toSeq.collect { case i: JMenuItem => i }
     private def shownIn(menu: JPopupMenu): Seq[(String, Boolean)] = namesOf(menu).map(i => i.getText -> i.isSelected)
 
-    test("the submenu of the properties lists them, those selected checked") {
+    test("the submenu of the profiles lists them, the selected one checked") {
         withFiles(DEFAULT -> Seq(EN)) {
             withTrayMenu { (menu, opens) =>
                 val sub = submenuOf(menu)
@@ -850,11 +827,12 @@ class SwitchSuite extends munit.FunSuite {
                 // Only Default: not shown
                 assert(!sub.isVisible)
 
-                for (name <- Seq(TEST, "a & b", "Pause", GAME)) write(name, EN)
+                for (name <- Seq(TEST, "a & b", "Pause", GAME)) writeProfile(name, EN)
+                reload()
                 opens()
                 assert(sub.isVisible && sub.isEnabled)
                 assertEquals(itemsOf(menu).map(_.getText),
-                             Seq("Settings...", "Device Settings...", "Properties", "Pause", "About", "Exit"))
+                             Seq("Settings...", "Device Settings...", "Profile", "Pause", "About", "Exit"))
                 assertEquals(shownIn(menu),
                              Seq(DEFAULT -> true, "a & b" -> false, GAME -> false, "Pause" -> false, TEST -> false))
                 // The names never taken for HTML (PlainText)
@@ -870,30 +848,19 @@ class SwitchSuite extends munit.FunSuite {
                 // The language changed: only Default is translated, once it opens again
                 Context.ForTests.setUILanguage(DataID.Japanese)
                 onEdt(Tray.retextMenu())
-                assertEquals(sub.getText, "\u8a2d\u5b9a\u30d5\u30a1\u30a4\u30eb")
+                assertEquals(sub.getText, "\u30d7\u30ed\u30d5\u30a1\u30a4\u30eb")
                 assertEquals(namesOf(menu)(3).getText, "Pause")
                 opens()
                 assertEquals(shownIn(menu).map(_._1),
                              Seq("\u30c7\u30d5\u30a9\u30eb\u30c8", "a & b", GAME, "Pause", TEST))
                 Context.ForTests.setUILanguage(DataID.English)
 
-                // The files deleted outside W10Wheel: still shown, none checked
-                for (name <- Seq(TEST, "a & b", "Pause", GAME)) Files.delete(fileOf(name))
+                // Not read at startup: only the one selected
+                Context.ForTests.forgetLoaded()
+                locked(settingsPath)(loadProfile("a & b"))
+                Context.ForTests.setUILanguage(DataID.English)
                 opens()
-                assert(sub.isVisible)
-                assertEquals(shownIn(menu), Seq(DEFAULT -> false))
-
-                // The list not read: Default and those selected
-                val userDir = Properties.USER_DIR
-                Properties.USER_DIR = Path.of(userDir, "missing").toString
-                try {
-                    opens()
-                    assertEquals(shownIn(menu), Seq(DEFAULT -> false, "a & b" -> true))
-                    Context.setSelectedProperties(DEFAULT)
-                    opens()
-                    assert(!sub.isVisible)
-                }
-                finally Properties.USER_DIR = userDir
+                assertEquals(shownIn(menu), Seq("a & b" -> true))
             }
         }
     }
@@ -919,13 +886,17 @@ class SwitchSuite extends munit.FunSuite {
                 finally Context.ForTests.setRestarting(false)
                 assertEquals(selected, GAME)
 
-                // During the error of a switch
+                // During the error of a load
                 var during = Seq.empty[Boolean]
-                whileDialogShown = () => {
+                whileErrorShown = () => {
                     Tray.updateMenu()
                     during = itemsOf(menu).map(_.isEnabled)
                 }
-                locked(fileOf(TEST))(switchTo(TEST))
+                writeProfile(TEST, KEYBOARD_ON*)
+                reload()
+                keyboardHookFails = true
+                switchTo(TEST)
+                flush()
                 assertEquals(during, Seq(false, true, false, true, false, true))
                 assertEquals(enabled, everything)
             }

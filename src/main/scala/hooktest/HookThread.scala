@@ -194,7 +194,7 @@ object HookThread {
         }
 
         // f with the Swing thread as this one: what it calls during f (the settings dialog, a switch
-        // of the properties) is run at once
+        // of the profile) is run at once
         def asSwing[T](f: => T): T = {
             val before = thread
             javax.swing.SwingUtilities.invokeAndWait(() => thread = Thread.currentThread)

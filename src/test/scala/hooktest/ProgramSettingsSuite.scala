@@ -5,16 +5,10 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-// The settings of the scroll by program (ProgramSettings, Context.programSettings): their file, and
-// the scroll of a program with settings of its own (Windows.initScroll). As W10Wheel.NET's
-// ProgramSettingsTests.
+// The settings of the scroll by program (ProgramSettings, Context.programSettings): those in the
+// file of an older version (OldSettings), and the scroll of a program with settings of its own
+// (Windows.initScroll). As W10Wheel.NET's ProgramSettingsTests.
 
-import java.io.File
-import java.nio.file.{ Files, Path }
-
-import scala.jdk.CollectionConverters._
-
-import com.sun.jna.platform.win32.{ Kernel32, WinBase, WinNT }
 import com.sun.jna.platform.win32.WinUser.INPUT
 
 import win32ex.User32Ex._
@@ -23,6 +17,7 @@ import Harness._
 import Harness.Button._
 import Harness.Decision._
 import ProgramSettings._
+import SettingsFiles._
 
 class ProgramSettingsSuite extends munit.FunSuite {
     private val APP = """C:\Apps\one.exe"""
@@ -33,20 +28,21 @@ class ProgramSettingsSuite extends munit.FunSuite {
     private val ALL = Overrides(horizontalScroll = Some(false), verticalScrollSpeed = Some(50),
                                 horizontalScrollSpeed = Some(200), inertialScroll = Some(true), realWheelMode = Some(false))
 
-    // The file
+    // The file of an older version
 
-    test("the lines written are read back as the same programs, in their order") {
-        val written = Vector(
-            APP -> ALL,
-            """C:\Apps\a#b [x]\c=d].exe""" -> Overrides(realWheelMode = Some(true)),
-            Apps.entryOfApp(UWP_APP) -> NoOverrides,
-            // Not an .exe (LibreOffice)
-            """C:\Program Files\LibreOffice\program\soffice.bin""" -> Overrides(verticalScrollSpeed = Some(55)))
-        val lines = toLines(written)
-        assertEquals(parse(lines), written)
-        assertEquals(lines.take(6), Vector(s"[$APP]", "horizontalScroll=false", "verticalScrollSpeed=50",
-                                           "horizontalScrollSpeed=200", "inertialScroll=true", "realWheelMode=false"))
-        assertEquals(toLines(Vector.empty), Vector.empty)
+    private def parse(lines: Seq[String]): Programs = OldSettings.parsePrograms(lines)
+
+    test("the programs of an old file are read in their order") {
+        assertEquals(parse(Seq(s"[$APP]", "horizontalScroll=false", "verticalScrollSpeed=50", "horizontalScrollSpeed=200",
+                               "inertialScroll=true", "realWheelMode=false", "",
+                               """[C:\Apps\a#b [x]\c=d].exe]""", "realWheelMode=true", "",
+                               s"[${Apps.entryOfApp(UWP_APP)}]", "",
+                               """[C:\Program Files\LibreOffice\program\soffice.bin]""", "verticalScrollSpeed=55")),
+                     Vector(APP -> ALL,
+                            """C:\Apps\a#b [x]\c=d].exe""" -> Overrides(realWheelMode = Some(true)),
+                            Apps.entryOfApp(UWP_APP) -> NoOverrides,
+                            // Not an .exe (LibreOffice)
+                            """C:\Program Files\LibreOffice\program\soffice.bin""" -> Overrides(verticalScrollSpeed = Some(55))))
         assertEquals(parse(Nil), Vector.empty)
     }
 
@@ -85,23 +81,14 @@ class ProgramSettingsSuite extends munit.FunSuite {
             assertEquals(Apps.shortName(entry, described), expected)
     }
 
-    private def pathOf(name: String): Path = Properties.getListPath(Properties.PROGRAMS_EXT, name)
-    private def path: Path = pathOf(Properties.DEFAULT_DEF)
-    private def linesOf(p: Path): Vector[String] = Files.readAllLines(p).asScala.toVector
-
-    // The Default properties loaded from an empty folder; none left after the test. On the Swing thread,
-    // the hook thread too (HookThread.ForTests.asSwing); no box shown: canceled.
+    // Default loaded from an empty folder; nothing left after the test. On the Swing thread, the hook thread
+    // too (HookThread.ForTests.asSwing); no box shown: canceled.
     private def withFiles(test: => Unit): Unit = {
         val (showError, showPane) = (Dialog.showErrorMessage, Dialog.showPane)
         Dialog.showErrorMessage = (_, _) => ()
         Dialog.showPane = (_, pane, _) => pane.setValue(pane.getOptions.last)
-        def clear(): Unit = {
-            Option(new File(Properties.USER_DIR).listFiles()).getOrElse(Array.empty[File]).foreach(_.delete())
-            Context.setSelectedProperties(Properties.DEFAULT_DEF)
-            Context.loadProperties
-        }
         reset(DataID.Middle, DataID.None)
-        clear()
+        loadEmpty()
         try {
             Context.ForTests.setTrigger(DataID.Middle)
             HookThread.ForTests.asSwing {
@@ -114,107 +101,71 @@ class ProgramSettingsSuite extends munit.FunSuite {
             Dialog.showErrorMessage = showError
             Dialog.showPane = showPane
             HookThread.ForTests.dropPosted()
-            clear()
+            loadEmpty()
             reset(DataID.RightDrag, DataID.None)
         }
     }
 
-    // Open in another program that shares nothing
-    private def locked(p: Path)(f: => Unit): Unit = {
-        val h = Kernel32.INSTANCE.CreateFile(p.toString, WinNT.GENERIC_READ, 0, null, WinNT.OPEN_EXISTING,
-                                             WinNT.FILE_ATTRIBUTE_NORMAL, null)
-        assert(h != WinBase.INVALID_HANDLE_VALUE, s"not opened: $p")
-        try f finally Kernel32.INSTANCE.CloseHandle(h)
-    }
+    private def isStored(name: String): Boolean = isListStored(name, Settings.PROGRAMS)
 
-    test("the settings of the programs are stored in a file of their own, deleted with the last program") {
+    test("the settings of the programs are stored, their list removed with the last program") {
         withFiles {
             Context.storeProperties
-            assert(!Files.exists(path))
-            assertEquals(path.getFileName.toString, ".W10Wheel.programs")
+            assert(!isStored(DEFAULT))
             set(APP -> ALL, OTHER_APP -> NoOverrides)
             Context.storeProperties
-            assertEquals(linesOf(path), toLines(Vector(APP -> ALL, OTHER_APP -> NoOverrides)))
+            assertEquals(storedPrograms(DEFAULT), Vector(APP -> ALL, OTHER_APP -> NoOverrides))
             // A setting changed alone is stored too
-            set(APP -> ALL, OTHER_APP -> Overrides(inertialScroll = Some(true)))
+            val changed = Vector(APP -> ALL, OTHER_APP -> Overrides(inertialScroll = Some(true)))
+            set(changed*)
             Context.storeProperties
-            assert(Files.readString(path).endsWith("inertialScroll=true\r\n"))
+            assertEquals(storedPrograms(DEFAULT), changed)
             set()
             assert(Context.ForTests.reloadProperties())
-            assertEquals(programs, Vector(APP -> ALL, OTHER_APP -> Overrides(inertialScroll = Some(true))))
+            assertEquals(programs, changed)
             set()
             Context.storeProperties
-            assert(!Files.exists(path))
+            assert(!isStored(DEFAULT))
         }
     }
 
-    test("a file that cannot be read is told and not written, a Reload keeps the settings running") {
-        withFiles {
-            set(APP -> ALL)
-            Context.storeProperties
-            locked(path) {
-                assert(Context.ForTests.reloadProperties())
-                assertEquals(Context.ForTests.storeStatus,
-                             Some("The program settings file could not be read: changes are not saved"))
-                assertEquals(programs, Vector(APP -> ALL))
-                // Other properties: not those running
-                Files.writeString(Properties.getPath("Test"), "")
-                Files.writeString(pathOf("Test"), s"[$OTHER_APP]\r\n")
-                Context.switchPropertiesTo("Test")
-                assertEquals(programs, Vector(OTHER_APP -> NoOverrides))
-                Context.switchPropertiesTo(Properties.DEFAULT_DEF)
-                assertEquals(programs, Vector.empty)
-                set(OTHER_APP -> NoOverrides)
-                Context.storeProperties
-            }
-            assertEquals(linesOf(path), toLines(Vector(APP -> ALL)))
-        }
-    }
-
-    test("Add copies the programs to the new properties, Delete deletes their file") {
+    test("Add copies the programs to the new profile, Delete deletes them") {
         withFiles {
             val copied = Vector(APP -> ALL, OTHER_APP -> NoOverrides)
             set(copied*)
             Context.ForTests.addProperties("Test")
             assertEquals(Context.getSelectedProperties, "Test")
             assertEquals(programs, copied)
-            assertEquals(linesOf(pathOf("Test")), toLines(copied))
+            assertEquals(storedPrograms("Test"), copied)
             // Its own: those copied stay as they are
             set(OTHER_APP -> ALL)
             Context.storeProperties
-            assertEquals(linesOf(pathOf("Test")), toLines(Vector(OTHER_APP -> ALL)))
-            assertEquals(linesOf(path), toLines(copied))
+            assertEquals(storedPrograms("Test"), Vector(OTHER_APP -> ALL))
+            assertEquals(storedPrograms(DEFAULT), copied)
 
             // Canceled, then confirmed
             Context.ForTests.deleteProperties()
             assertEquals(Context.getSelectedProperties, "Test")
-            assert(Files.exists(pathOf("Test")))
+            assert(isStored("Test"))
             Dialog.showPane = (_, pane, _) => pane.setValue(pane.getOptions.head)
             Context.ForTests.deleteProperties()
-            assertEquals(Context.getSelectedProperties, Properties.DEFAULT_DEF)
-            assert(!Files.exists(pathOf("Test")))
+            assertEquals(Context.getSelectedProperties, DEFAULT)
+            assertEquals(storedProfiles, List(DEFAULT))
             assertEquals(programs, copied)
-            assertEquals(linesOf(path), toLines(copied))
-
-            // With no program: not those of a file left of earlier properties of the name
-            set()
-            Files.write(pathOf("Test"), toLines(copied).asJava)
-            Context.ForTests.addProperties("Test")
-            assertEquals(programs, Vector.empty)
-            assert(!Files.exists(pathOf("Test")))
+            assertEquals(storedPrograms(DEFAULT), copied)
         }
     }
 
-    test("Reset to defaults removes the programs, also those only in the file") {
+    test("Reset to defaults removes the programs, also what is ignored in their list") {
         withFiles {
             set(APP -> ALL)
             Context.storeProperties
+            editSettings(Settings.getProfile(_, DEFAULT).get.getAsJsonArray(Settings.PROGRAMS).add(1))
+            assert(Context.ForTests.reloadProperties())
+            assertEquals(programs.length, 1)
             Context.ForTests.resetToDefaults()
             assertEquals(programs, Vector.empty)
-            assert(!Files.exists(path))
-            Files.writeString(path, s"[$APP]\r\n")
-            Context.ForTests.resetToDefaults()
-            assert(!Files.exists(path))
+            assert(!isStored(DEFAULT))
         }
     }
 
@@ -466,7 +417,7 @@ class ProgramSettingsSuite extends munit.FunSuite {
         val fullPathOfProcess = Host.fullPathOfProcess
         Host.fullPathOfProcess = _ => Some(path)
         try {
-            set(parse(Seq(s"[${path.toLowerCase}]", "verticalScrollSpeed=50"))*)
+            set(path.toLowerCase -> Overrides(verticalScrollSpeed = Some(50)))
             assertEquals(inProgram((0, 10))._1, List(-5))
         }
         finally Host.fullPathOfProcess = fullPathOfProcess
@@ -488,13 +439,13 @@ class ProgramSettingsSuite extends munit.FunSuite {
 
     test("a load and Reset to defaults end the scroll with the settings before") {
         withFiles {
-            def speed(n: Int) = Files.writeString(path, s"[$PROGRAM]\r\nverticalScrollSpeed=$n\r\n")
+            def speed(n: Int) = writePrograms(DEFAULT, PROGRAM -> Overrides(verticalScrollSpeed = Some(n)))
             def pressIn(): Unit = {
                 addExcludedPoint(100, 100)
                 down(Middle, 100, 100, 100)
                 assert(isScrolling)
             }
-            Files.writeString(Properties.getPath(Properties.DEFAULT_DEF), "firstTrigger=MiddleTrigger\r\naccelTable=false\r\n")
+            writeProfile(DEFAULT, "firstTrigger=MiddleTrigger", "accelTable=false")
             speed(50)
             assert(Context.ForTests.reloadProperties())
             pressIn()

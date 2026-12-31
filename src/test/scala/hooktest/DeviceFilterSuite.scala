@@ -17,15 +17,11 @@ import DeviceFiles._
 import Harness._
 import Harness.Button._
 import Harness.Decision._
+import SettingsFiles._
 
 class DeviceFilterSuite extends munit.FunSuite {
     private val MIDDLE = "MiddleTrigger"
     private val LR = "LRTrigger"
-
-    private def setExcluded(ids: String*): Unit = {
-        DeviceSettings.ForTests.setExcluded(ids*)
-        Remap.devicesChanged()
-    }
 
     // Both connected, the mouse not used for scrolling
     private def setup(trigger: String): Unit = {
@@ -676,13 +672,13 @@ class DeviceFilterSuite extends munit.FunSuite {
         connect(203L, MOUSE_ID.toLowerCase)
         connect(204, """ROOT\RDP_MOU""")
         connectNamed(205, None, "")
-        DeviceSettings.ForTests.setExcluded(MOUSE_ID, """HID\GONE""")
+        setExcluded(MOUSE_ID, """HID\GONE""")
         Devices.settingsChanged()
         queueRaw(rawOf(203, 0, 1, 1), 1000)
         deliverRaw()
         assertEquals(Devices.list.map(d => (d.id, d.path.isDefined, d.isLastUsed)).toList, List((BALL_ID, true, false), (MOUSE_ID, true, true), ("""HID\GONE""", false, false)))
         // That of Remote Desktop, set by hand in the file: as the others, connected or not
-        DeviceSettings.ForTests.setExcluded("""ROOT\rdp_mou""")
+        setExcluded("""ROOT\rdp_mou""")
         for (isConnected <- List(true, false)) {
             if (!isConnected) disconnect(204)
             val rdp = Devices.list.filter(d => DeviceSettings.sameId(d.id, """ROOT\RDP_MOU"""))

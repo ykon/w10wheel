@@ -9,10 +9,10 @@ package hooktest
 // W10Wheel.NET tests it (W10Wheel.Tests, RemapTests.fs). The code as it is. The dialog is made on
 // the Swing thread, not shown.
 
-import java.nio.file.{ Files, Path }
+import java.nio.file.Files
 import javax.swing.SwingUtilities
 
-import com.sun.jna.platform.win32.{ Kernel32, Win32VK, WinBase, WinNT }
+import com.sun.jna.platform.win32.Win32VK
 import com.sun.jna.platform.win32.WinUser.INPUT
 
 import win32ex.User32Ex._
@@ -20,6 +20,7 @@ import win32ex.User32Ex._
 import Harness._
 import Harness.Button._
 import Harness.Decision._
+import SettingsFiles._
 
 class RemapSuite extends munit.FunSuite {
     import Remap.Target
@@ -47,25 +48,6 @@ class RemapSuite extends munit.FunSuite {
 
     private def setRemap(enabled: Boolean, pairs: (Int, Target)*): Unit =
         Remap.ForTests.setConfig(Remap.Config(enabled, mkTargets(pairs*)))
-
-    private def remapPath: Path = Remap.getFilePath
-
-    private def cleanRemapFile(): Unit = {
-        val f = remapPath.toFile
-        if (f.exists) {
-            f.setWritable(true)
-            f.delete()
-        }
-    }
-
-    // The file opened by another program that shares nothing: it cannot be read
-    private def locked[T](path: Path)(f: => T): T = {
-        val k32 = Kernel32.INSTANCE
-        val h = k32.CreateFile(path.toString, WinNT.GENERIC_READ, 0, null, WinNT.OPEN_EXISTING,
-                               WinNT.FILE_ATTRIBUTE_NORMAL, null)
-        assert(h != WinBase.INVALID_HANDLE_VALUE, s"not opened: $path")
-        try f finally k32.CloseHandle(h)
-    }
 
     // On the Swing thread, its exception thrown again here
     private def onEdt(f: => Unit): Unit = {
@@ -131,69 +113,55 @@ class RemapSuite extends munit.FunSuite {
         assertEquals(up(X2, 10, 10, 300), Suppress)
     }
 
-    test("the remap file: defaults, a round trip, the errors, apart from the properties") {
+    test("the mapping in the settings file: defaults, a round trip, the errors, apart from the profile") {
         reset(DataID.RightDrag, DataID.None)
-        cleanRemapFile()
+        // No file: the default (off), valid, no file made
+        loadEmpty()
         try {
-            // No file: the default (off), no error, no file made
-            Remap.load()
             assert(!Remap.isActive)
-            assertEquals(Remap.getLoadError, None)
-            assert(!Files.exists(remapPath))
+            assert(!Remap.isConfigInvalid)
+            assert(!Files.exists(settingsPath))
 
             // Saved and loaded again
             val cfg = Remap.Config(true, mkTargets(1 -> Target.Button(2), 2 -> Target.Button(1), 3 -> Target.Disabled))
             assert(Remap.ForTests.applyAndSave(cfg).isRight)
-            assert(Files.exists(remapPath))
+            assertEquals(storedRemap, List("enabled=true", "left=NoChange", "right=Middle", "middle=Right", "x1=Disabled",
+                                           "x2=NoChange"))
             Remap.ForTests.reset()
-            Remap.load()
+            loadProfile(DEFAULT)
             assertEquals(Remap.getConfig, cfg)
             assert(Remap.isActive)
-            assertEquals(Remap.getLoadError, None)
+            assert(!Remap.isConfigInvalid)
 
-            // The properties loaded, reloaded and stored do not change it
-            Context.loadProperties
-            assert(Context.ForTests.reloadProperties())
+            // The profile stored and reset does not change it
+            Context.ForTests.setNumber(DataID.pollTimeout, 300)
             Context.storeProperties
+            Context.ForTests.resetToDefaults()
             assertEquals(Remap.getConfig, cfg)
+            assert(storedRemap.contains("right=Middle"))
 
-            // An invalid value or mapping: off, InvalidFile
-            for (text <- Seq("enabled=true\nright=Middle\n", "enabled=true\nleft=Unknown\n", "enabled=maybe\n")) {
-                Files.writeString(remapPath, text)
-                Remap.load()
-                assert(!Remap.isActive, text)
-                assert(Remap.getLoadError.exists(_.isInstanceOf[Remap.LoadError.InvalidFile]), text)
-            }
-
-            // A file that cannot be read: off, ReadError
-            locked(remapPath) {
-                Remap.load()
-                assert(!Remap.isActive)
-                assert(Remap.getLoadError.exists(_.isInstanceOf[Remap.LoadError.ReadError]))
+            // An invalid value or mapping: off, and told
+            for (lines <- Seq(List("enabled=true", "right=Middle"), List("enabled=true", "left=Unknown"), List("enabled=yes"))) {
+                writeRemap(lines*)
+                assert(Context.ForTests.reloadProperties())
+                assert(!Remap.isActive, lines)
+                assert(Remap.isConfigInvalid, lines)
+                // Kept by a change of another setting
+                Context.ForTests.setNumber(DataID.pollTimeout, 310)
+                Context.storeProperties
+                assertEquals(storedRemap, lines)
             }
 
             // A read-only file: Apply fails (not applied), and says so
-            Remap.ForTests.reset()
-            Files.setAttribute(remapPath, "dos:readonly", true)
+            setSettingsReadOnly(true)
             assert(Remap.ForTests.applyAndSave(cfg).isLeft)
             assert(!Remap.isActive)
+            setSettingsReadOnly(false)
+            assert(Remap.ForTests.applyAndSave(cfg).isRight)
+            assert(!Remap.isConfigInvalid)
         }
         finally {
-            cleanRemapFile()
-        }
-    }
-
-    test("the file as W10Wheel.NET writes it (True, any case)") {
-        reset(DataID.RightDrag, DataID.None)
-        cleanRemapFile()
-        try {
-            Files.writeString(remapPath, "enabled=True\r\nleft=NoChange\r\nmiddle=x1\r\nright=Right\r\nx1=MIDDLE\r\nx2=Disabled\r\n")
-            Remap.load()
-            assertEquals(Remap.getLoadError, None)
-            assertEquals(Remap.getConfig, Remap.Config(true, mkTargets(2 -> Target.Button(3), 3 -> Target.Button(2), 4 -> Target.Disabled)))
-        }
-        finally {
-            cleanRemapFile()
+            loadEmpty()
         }
     }
 
@@ -600,7 +568,8 @@ class RemapSuite extends munit.FunSuite {
 
     test("a single scroll trigger that conflicts blocks Apply, pauses remapping, and resumes it") {
         reset(DataID.Middle, DataID.None)
-        cleanRemapFile()
+        loadEmpty()
+        Context.ForTests.setTrigger(DataID.Middle)
         try {
             val conflictCfg = Remap.Config(true, mkTargets(0 -> Target.Disabled, 2 -> Target.Button(0)))
 
@@ -614,8 +583,8 @@ class RemapSuite extends munit.FunSuite {
             assert(!Remap.isSuspendedByTriggerConflict)
             Remap.ForTests.reset()
             Context.ForTests.setTrigger(DataID.Middle)
-            Remap.load()
-            assertEquals(Remap.getLoadError, None)
+            Context.ForTests.loadDevices()
+            assert(!Remap.isConfigInvalid)
             assert(!Remap.getConfig.enabled)
             assertEquals(Remap.getConfig.targets(0), Target.Disabled)
             assertEquals(Remap.getConfig.targets(2), Target.Button(0))
@@ -640,8 +609,8 @@ class RemapSuite extends munit.FunSuite {
             // Loaded with the Middle trigger: the mapping kept, no error, still paused
             Remap.ForTests.reset()
             Context.ForTests.setTrigger(DataID.Middle)
-            Remap.load()
-            assertEquals(Remap.getLoadError, None)
+            Context.ForTests.loadDevices()
+            assert(!Remap.isConfigInvalid)
             assert(Remap.getConfig.enabled)
             assertEquals(Remap.getConfig.targets(0), Target.Disabled)
             assertEquals(Remap.getConfig.targets(2), Target.Button(0))
@@ -655,7 +624,7 @@ class RemapSuite extends munit.FunSuite {
             assertEquals(Remap.getPausedMessage, None)
         }
         finally {
-            cleanRemapFile()
+            loadEmpty()
         }
     }
 
@@ -979,7 +948,7 @@ class RemapSuite extends munit.FunSuite {
 
     test("the dialog's Apply saves and applies the mapping") {
         reset(DataID.RightDrag, DataID.None)
-        cleanRemapFile()
+        loadEmpty()
         try {
             onEdt {
                 val d = dialog(DataID.English, true)
@@ -994,29 +963,27 @@ class RemapSuite extends munit.FunSuite {
             assertEquals(Remap.getConfig, Remap.Config(true, mkTargets(3 -> Target.Button(2))))
             assert(Remap.isActive)
             Remap.ForTests.reset()
-            Remap.load()
+            Context.ForTests.loadDevices()
             assertEquals(Remap.getConfig, Remap.Config(true, mkTargets(3 -> Target.Button(2))))
         }
         finally {
-            cleanRemapFile()
+            loadEmpty()
         }
     }
 
-    test("a Reload updates the remap dialog: the trigger's conflict and the language, the edits kept") {
-        // As --sendReloadProp: the properties file changed (the trigger and the language) and read
-        // again while the remap dialog of the menu is open with an edit that conflicts with the
-        // trigger
+    test("a Reload updates the remap dialog: what was read and the language, the edits dropped") { DeviceDialogs.withFlatLaf {
+        // As --sendReloadProp: the settings file changed (the trigger, the language and the mapping) and
+        // read again while the remap dialog of the menu is open with an edit that conflicts with the
+        // trigger. The edit is dropped: compared with what is read, what was not touched would look edited.
         reset(DataID.Middle, DataID.None)
-        cleanRemapFile()
-        val propertiesPath = Properties.getPath(Properties.DEFAULT_DEF)
+        deleteFiles()
         val language = Context.getUILanguage
-        def writeProperties(trigger: String, lang: String): Unit =
-            Files.writeString(propertiesPath, s"firstTrigger=$trigger\nuiLanguage=$lang\n")
-        writeProperties("MiddleTrigger", DataID.English)
-        Context.setSelectedProperties(Properties.DEFAULT_DEF)
-        Context.loadProperties
+        def write(trigger: String, lang: String): Unit =
+            writeProfile(DEFAULT, s"firstTrigger=$trigger", s"uiLanguage=$lang")
+        write("MiddleTrigger", DataID.English)
         // On, nothing mapped: the edit below is the dialog's only
-        setRemap(true)
+        writeRemap("enabled=true")
+        loadProfile(DEFAULT)
         try {
             var d: DeviceDialog = null
             onEdt {
@@ -1029,27 +996,25 @@ class RemapSuite extends munit.FunSuite {
                 assertEquals(d.ForTests.statusText, Remap.conflictMessage(2))
             }
 
-            writeProperties("RightDragTrigger", DataID.Japanese)
-            assert(Context.ForTests.reloadProperties())
+            write("RightDragTrigger", DataID.Japanese)
+            writeRemap("enabled=true", "x1=Right")
+            onEdt(assert(Context.ForTests.reloadProperties()))
             flushEdt()
 
             onEdt {
-                // No conflict any more: Apply enabled, the status in Japanese, the edit kept
-                assert(d.ForTests.applyEnabled)
+                // What was read, nothing to apply, the texts in Japanese
+                assert(!d.ForTests.isDirty)
+                assert(!d.ForTests.applyEnabled)
                 assertEquals(d.ForTests.statusText, "「適用」を押すと設定を保存して反映します")
-                val texts = d.ForTests.comboTexts
-                def ja(t: Target) = Locale.convRemapTarget(DataID.Japanese, Remap.targetLabel(t))
-                assertEquals(texts(0), ja(Target.Disabled))
-                assertEquals(texts(2), ja(Target.Button(0)))
+                assertEquals(d.ForTests.comboTexts.map(_.trim), Seq("", "", "", "右", ""))
             }
         }
         finally {
             onEdt(Context.ForTests.deviceDialog.ForTests.close())
             // The language as before for the other tests, and no file left
-            writeProperties("RightDragTrigger", language)
-            Context.ForTests.reloadProperties()
-            Files.deleteIfExists(propertiesPath)
-            cleanRemapFile()
+            write("RightDragTrigger", language)
+            onEdt(Context.ForTests.reloadProperties())
+            loadEmpty()
         }
-    }
+    } }
 }

@@ -412,7 +412,7 @@ object Harness {
         }
     }
 
-    // The folder of the properties files: one of this run of the tests (in the temp folder), not
+    // The folder of the settings file: one of this run of the tests (in the temp folder), not
     // the user's profile, nor another run's (the tests empty it, StoreSuite). Deleted at the end.
     lazy val USER_DIR: String = {
         val dir = Files.createTempDirectory("W10Wheel.Tests-")
@@ -429,12 +429,7 @@ object Harness {
     }
 
     private lazy val initialized: Unit = {
-        // Context first, as the program does: Properties first would initialize Context while it is
-        // initialized itself (PROGRAM_NAME), and Context would read its DEFAULT_DEF as null
-        Context.PROGRAM_NAME
-        Properties.USER_DIR = USER_DIR
-        // Before any test changes a setting: the defaults (Reset to defaults) are those of a start
-        Context.ForTests.saveDefaults()
+        Settings.USER_DIR = USER_DIR
         installHost()
         // No hook thread runs the tasks: e.g. Apply of the mapping on the test's thread
         HookThread.ForTests.callAtOnce()
@@ -603,6 +598,7 @@ object Harness {
     def setTickStep(ms: Double): Unit = tickStep = ms
     def setTickRate(rate: Double): Unit = tickRate = rate
     def glideTimerRunning: Boolean = glideTimer.isDefined
+    def waitTimerRunning: Boolean = waitTimer.isDefined
     def setGlideTimerFails(b: Boolean): Unit = glideTimerFails = b
     // A tick of the timer of the inertial scroll, if it is running
     def glideTicks(): Unit = glideTimer.foreach(_())
@@ -622,9 +618,9 @@ object Harness {
         glideTimerFails = false
         setPaused(false)
         Host.isAdmin = () => true
-        // No mapping, nor a device set, as at a start (inputLost then releases what an earlier test
-        // held)
-        DeviceSettings.ForTests.setExcluded()
+        // Nothing loaded, no mapping, nor a device set, as at a start (inputLost then releases what an
+        // earlier test held)
+        Settings.ForTests.reset()
         Remap.ForTests.reset()
         Context.inputLost()
         Devices.ForTests.reset()

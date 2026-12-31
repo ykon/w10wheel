@@ -15,9 +15,9 @@ import javax.swing.event.{ PopupMenuEvent, PopupMenuListener }
 import scala.jdk.CollectionConverters._
 
 // The icon in the tray (AWT) and its menu (Swing, in the look and feel of the settings dialog):
-// Settings..., Device Settings..., Properties (their submenu), Pause (also switched by a double click on the icon, as in
-// W10Wheel.NET), About and Exit. On the Swing thread; update and retext can be called from any
-// thread.
+// Settings..., Device Settings..., Profile (a submenu), Pause (also switched by a double click on the
+// icon, as in W10Wheel.NET), About and Exit. On the Swing thread; update and retext can be called from
+// any thread.
 object Tray {
     private val logger = Logger.getLogger()
     private lazy val convLang: String => String = Context.convLang
@@ -58,12 +58,12 @@ object Tray {
     // The English texts of the items (retext)
     private val items = scala.collection.mutable.ArrayBuffer.empty[(JMenuItem, String)]
 
-    // With the name of the selected properties if not Default (e.g. "W10Wheel - 実行中 (Left)"), at
+    // With the name of the selected profile if not Default (e.g. "W10Wheel - 実行中 (Left)"), at
     // most 127 characters (as W10Wheel.NET: the tip of the tray is cut above)
     private def getTrayText(pause: Boolean): String = {
         val text = s"${Context.PROGRAM_NAME} - ${convLang(if (pause) "Stopped" else "Runnable")}"
         val name = Context.getSelectedProperties
-        val full = if (name == Properties.DEFAULT_DEF) text else s"$text ($name)"
+        val full = if (name == Settings.DEFAULT_PROFILE) text else s"$text ($name)"
         if (full.length > 127) full.substring(0, 124) + "..." else full
     }
 
@@ -74,8 +74,8 @@ object Tray {
         item
     }
 
-    // The items of the submenu of the properties, those selected checked: made again each time the
-    // menu opens (the files may have been added or deleted). Not shown while there is only Default to
+    // The items of the submenu of the profiles, the selected one checked: made again each time the
+    // menu opens (some may have been added or deleted). Not shown while there is only Default to
     // choose. Only Default is translated: the names are the user's.
     private def updateProperties(): Unit = {
         val names = Context.propertiesNames
@@ -89,7 +89,7 @@ object Tray {
             item.addActionListener(_ => SwingUtilities.invokeLater(() => Context.switchPropertiesTo(name)))
             propertiesItem.add(item)
         })
-        propertiesItem.setVisible(names != Seq(Properties.DEFAULT_DEF) || selected != Properties.DEFAULT_DEF)
+        propertiesItem.setVisible(names != Seq(Settings.DEFAULT_PROFILE) || selected != Settings.DEFAULT_PROFILE)
         propertiesItem.setEnabled(!Context.isSwitchBlocked)
     }
 
@@ -97,7 +97,7 @@ object Tray {
     private[hooktest] def updateMenu(): Unit = {
         pauseItem.setSelected(Context.isPaused)
         updateProperties()
-        // Not opened during a question or an error of a switch, or the error of a load: they have no
+        // Not opened during the error of a load: they have no
         // owner if the settings dialog is not shown, and a setting could be changed meanwhile
         settingsItem.setEnabled(!Context.isSwitchHeld)
         aboutItem.setEnabled(!Context.isSwitchHeld)
@@ -113,8 +113,8 @@ object Tray {
         m.add(settingsItem)
         m.add(menuItem("Device Settings...", () => Context.showDeviceDialog()))
 
-        propertiesItem = new JMenu(convLang("Properties"))
-        items += ((propertiesItem, "Properties"))
+        propertiesItem = new JMenu(convLang("Profile"))
+        items += ((propertiesItem, "Profile"))
         m.add(propertiesItem)
 
         // Pause (also the command --sendPause): not stored, as in W10Wheel.NET
@@ -222,7 +222,7 @@ object Tray {
     private def later(f: () => Unit): Unit =
         SwingUtilities.invokeLater(() => if (trayIcon != null) f())
 
-    // Pause has been switched, or the properties (their name in the tip): from any thread
+    // Pause has been switched, or the profile (its name in the tip): from any thread
     def update(): Unit = later(() => {
         val pause = Context.isPaused
         trayIcon.setImage(if (pause) iconStop else iconRun)

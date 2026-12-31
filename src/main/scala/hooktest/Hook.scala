@@ -297,7 +297,7 @@ object Hook {
     }
 
     // Installs (b) or removes the keyboard hook. Installed, it is replaced by a new one, first in
-    // the chain: on every properties load (Reload, switching properties), after a resume or an
+    // the chain: on every load of a profile (Reload, a switch), after a resume or an
     // unlock (Context.reinstallHooks). This also recovers a hook that Windows removed silently
     // because of a timeout. As the mouse hook (reinstallMouseHook): the new one is installed before
     // the old one is removed, with no event handled in between, and the old one stays if that fails.

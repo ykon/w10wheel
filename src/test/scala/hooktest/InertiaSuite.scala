@@ -9,9 +9,6 @@ package hooktest
 // tickCount, startGlideTimer), so a flick is moves made a given time apart. As W10Wheel.NET's
 // InertiaTests.
 
-import java.io.File
-import java.nio.file.Files
-
 import com.sun.jna.platform.win32.WinUser.INPUT
 
 import win32ex.User32Ex._
@@ -19,6 +16,7 @@ import win32ex.User32Ex._
 import Harness._
 import Harness.Button._
 import Harness.Decision._
+import SettingsFiles._
 
 class InertiaSuite extends munit.FunSuite {
     private val REPORT_MS = 8.0
@@ -412,31 +410,16 @@ class InertiaSuite extends munit.FunSuite {
         assertEquals(total((10, 33), (20, 30)), short)
     }
 
-    // The settings: the Default properties of the folder of the tests emptied (see StoreSuite)
-
-    private def loadEmpty(): Unit = {
-        reset(DataID.Middle, DataID.None)
-        Option(new File(Properties.USER_DIR).listFiles()).getOrElse(Array.empty[File]).foreach { f =>
-            f.setWritable(true)
-            f.delete()
-        }
-        Context.setSelectedProperties(Properties.DEFAULT_DEF)
-        Context.loadProperties
-    }
-
-    private def propertiesPath = Properties.getPath(Properties.DEFAULT_DEF)
-
     private def reloadLines(lines: String*): Unit = {
-        Files.writeString(propertiesPath, lines.mkString("\r\n") + "\r\n")
+        writeProfile(DEFAULT, lines*)
         assert(Context.ForTests.reloadProperties())
     }
 
     private def settings = (Inertia.isEnabled, Inertia.getStrength)
 
     test("the settings are loaded, an invalid one is its default, and Reset sets them back") {
+        reset(DataID.Middle, DataID.None)
         loadEmpty()
-        assertEquals(Context.ForTests.defaultSetting(DataID.inertialScroll), Some("false"))
-        assertEquals(Context.ForTests.defaultSetting(DataID.inertialScrollStrength), Some("5"))
         assertEquals(settings, (false, 5))
 
         for (s <- Seq(1, 10)) {
@@ -452,9 +435,9 @@ class InertiaSuite extends munit.FunSuite {
         Context.ForTests.setBoolean(DataID.inertialScroll, true)
         Context.ForTests.setNumber(DataID.inertialScrollStrength, 2)
         Context.storeProperties
-        val text = Files.readString(propertiesPath)
-        assert(text.contains("inertialScroll=true"), text)
-        assert(text.contains("inertialScrollStrength=2"), text)
+        val stored = storedSettings(DEFAULT)
+        assert(stored.contains("inertialScroll=true"), stored)
+        assert(stored.contains("inertialScrollStrength=2"), stored)
         assert(Context.ForTests.reloadProperties())
         assertEquals(settings, (true, 2))
 

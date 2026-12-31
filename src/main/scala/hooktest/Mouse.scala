@@ -193,7 +193,7 @@ object Mouse {
     }
 
     // A trigger by its stored name (its case: LRTrigger) or its short name (DataID: LR, the stored
-    // name without "Trigger"), as the properties have it
+    // name without "Trigger"), as the settings file has it
     def getTrigger(s: String): Trigger =
         Trigger.values.find(t => t.name == s || t.name == s + "Trigger")
             .getOrElse(throw new IllegalArgumentException(s"Not a trigger: $s"))

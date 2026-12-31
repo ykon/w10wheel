@@ -22,12 +22,13 @@ class CustomTableDialogSuite extends munit.FunSuite {
 
     private val M5 = ("M5 (1.0 ... 4.8)", Array(1, 2, 3), Array(1.0, 1.3, 1.7))
 
-    // As Context checks the numbers (Context.checkCustomTable)
+    // As Context checks the numbers (Settings.checkCustomTable)
     private def validate(t: Array[Int], m: Array[Double]): Option[String] =
-        Context.checkCustomTable(t, m).map {
-            case Context.CustomTableError.ThresholdsInvalid => "thresholds"
-            case Context.CustomTableError.MultipliersInvalid => "multipliers"
-            case Context.CustomTableError.LengthsDiffer => "lengths"
+        Settings.checkCustomTable(t.toSeq, m.toSeq).map {
+            case Settings.CustomTableError.ThresholdsInvalid => "thresholds"
+            case Settings.CustomTableError.MultipliersInvalid => "multipliers"
+            case Settings.CustomTableError.LengthsDiffer => "lengths"
+            case e => s"$e"
         }
 
     // The dialog built from initial, the test run on the event dispatch thread
@@ -150,10 +151,11 @@ class CustomTableDialogSuite extends munit.FunSuite {
     test("the dialog keeps its width whatever the reason shown under the grid") {
         // As Context checks the numbers (editCustomTable), its texts
         def validateAsContext(t: Array[Int], m: Array[Double]): Option[String] =
-            Context.checkCustomTable(t, m).map {
-                case Context.CustomTableError.ThresholdsInvalid => "The thresholds must be ascending numbers of 0 or more"
-                case Context.CustomTableError.MultipliersInvalid => "The multipliers must be numbers of 0 or more"
-                case Context.CustomTableError.LengthsDiffer => "Not used: the numbers of thresholds and multipliers differ"
+            Settings.checkCustomTable(t.toSeq, m.toSeq).map {
+                case Settings.CustomTableError.ThresholdsInvalid => "The thresholds must be ascending numbers of 0 or more"
+                case Settings.CustomTableError.MultipliersInvalid => "The multipliers must be numbers of 0 or more"
+                case Settings.CustomTableError.LengthsDiffer => "Not used: the numbers of thresholds and multipliers differ"
+                case e => s"$e"
             }
         val rows = Seq(
             (Array("1", "2"), Array("1.0", "2.0")), // none
@@ -220,6 +222,5 @@ class CustomTableDialogSuite extends munit.FunSuite {
         assertEquals(CustomTableDialog.multiplierText(1.0), "1.0")
         assertEquals(CustomTableDialog.multiplierText(3.25), "3.25")
         assertEquals(CustomTableDialog.multiplierText(0.1 + 0.2).toDouble, 0.1 + 0.2)
-        assertEquals(Context.formatCustomTable(Array(1, 5), Array(1.0, 2.5)), ("1, 5", "1.0, 2.5"))
     }
 }

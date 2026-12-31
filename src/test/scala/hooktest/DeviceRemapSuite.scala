@@ -6,7 +6,7 @@ package hooktest
  */
 
 // The mappings of the devices: a trackball with its own, a mouse with the common one, and what is in
-// the file of the devices (Remap, DeviceSettings). As W10Wheel.NET tests it (W10Wheel.Tests,
+// the settings file (Remap, DeviceSettings). As W10Wheel.NET tests it (W10Wheel.Tests,
 // DeviceRemapTests.fs).
 
 import java.nio.file.Files
@@ -17,6 +17,7 @@ import DeviceFiles._
 import Harness._
 import Harness.Button._
 import Harness.Decision._
+import SettingsFiles._
 
 class DeviceRemapSuite extends munit.FunSuite {
     private val always = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY
@@ -24,10 +25,6 @@ class DeviceRemapSuite extends munit.FunSuite {
     private def is(expected: Decision, actual: Decision)(using munit.Location): Unit = assertEquals(actual, expected)
     private def setCommon(enabled: Boolean, pairs: (Int, Remap.Target)*): Unit =
         Remap.ForTests.setConfig(Remap.Config(enabled, targets(pairs*)))
-    private def setDevices(lines: String*): Unit = {
-        DeviceSettings.ForTests.setLines(lines)
-        Remap.devicesChanged()
-    }
 
     // X1 a right click by the common mapping
     private def setup(trigger: String, lines: Seq[String]): Unit = {
@@ -291,15 +288,15 @@ class DeviceRemapSuite extends munit.FunSuite {
         is(Pass, upBy(BALL, Left, 10, 10, 5100))
     }
 
-    // The file
+    // The settings file
 
     private def own(id: String, pairs: (Int, Remap.Target)*) = Remap.DeviceChange(id, Remap.Choice.Own, targets(pairs*))
     private def choose(id: String, choice: Remap.Choice) = Remap.DeviceChange(id, choice, targets())
     private def ok(res: Either[Remap.ApplyError, Unit])(using munit.Location): Unit = assertEquals(res, scala.util.Right(()))
 
-    test("the mapping of a device is read, any case, the last one of a name") {
+    test("the mapping of a device is read, any case") {
         withFiles(DataID.LR, List("enabled=true"),
-                  List(section(BALL_ID), "remap=OWN", "left=right", "right=Middle", "right = LEFT", "x1=disabled", "x2=X2",
+                  List(section(BALL_ID), "remap=OWN", "left=right", "right=LEFT", "x1=disabled", "x2=X2",
                        section(MOUSE_ID), "remap=none", "left=Right")) {
             val ball = deviceMap(BALL_ID)
             assertEquals(ball.choice, Remap.Choice.Own)
@@ -339,38 +336,44 @@ class DeviceRemapSuite extends munit.FunSuite {
             val config = Remap.Config(true, targets())
             assertEquals(Remap.validateChanges(config, Nil).toList, List((Some(BALL_ID), "No Left button")))
             assert(Remap(config, Nil).isLeft)
-            assert(!Files.exists(Remap.getFilePath))
+            assertEquals(storedRemap, Nil)
             ok(Remap(config, List(own(BALL_ID, 0 -> to(1), 1 -> to(0)))))
             assert(deviceMap(BALL_ID).isActive)
         }
     }
 
     test("only the changes of a mapping are written") {
-        val others = List(section("ID3"), "remap=own", "left=what", "new=1", "")
-        withFiles(DataID.LR, List("enabled=true", "x1=Right"),
-                  others ++ List(section(BALL_ID), "scroll=false", "x2=what", "new=2")) {
-            val common = linesOf(Remap.getFilePath)
+        val others = List(section("ID3"), "remap=own", "left=what", "new=1")
+        // What is not valid in the common one too
+        val common = List("enabled=yes", "x1=Right")
+        withFiles(DataID.LR, common, others ++ List(section(BALL_ID), "scroll=false", "x2=what", "new=2")) {
+            assert(Remap.isConfigInvalid)
             val config = Remap.getConfig
             ok(Remap(config, List(own(BALL_ID, 1 -> to(2), 2 -> to(1), 3 -> to(3)), own(MOUSE_ID))))
-            assertEquals(devicesFile, others ++ List(section(BALL_ID), "scroll=false", "new=2", "remap=own", "right=Middle",
-                                                     "middle=Right", "", section(MOUSE_ID), "remap=own"))
+            assertEquals(storedDevices, others ++ List(section(BALL_ID), "scroll=false", "new=2", "remap=own", "right=Middle",
+                                                       "middle=Right", section(MOUSE_ID), "remap=own"))
             // The common one has not changed: not written
-            assertEquals(linesOf(Remap.getFilePath), common)
+            assertEquals(storedRemap, common)
+            assert(Remap.isConfigInvalid)
             // No own mapping any more: its targets are not kept
             ok(Remap(config, List(choose(BALL_ID, Remap.Choice.Off), choose(MOUSE_ID, Remap.Choice.Common))))
-            assertEquals(devicesFile, others ++ List(section(BALL_ID), "scroll=false", "new=2", "remap=none"))
+            assertEquals(storedDevices, others ++ List(section(BALL_ID), "scroll=false", "new=2", "remap=none"))
             // As read at a start
             val before = Remap.getDevices
-            Remap.load()
-            Context.loadDevices()
+            Context.ForTests.loadDevices()
             assertEquals(Remap.getDevices, before)
+            // The common one changed: all its values
+            ok(Remap(Remap.Config(true, targets(4 -> to(2))), Nil))
+            assertEquals(storedRemap, List("enabled=true", "x1=NoChange", "left=NoChange", "right=NoChange",
+                                           "middle=NoChange", "x2=Middle"))
+            assert(!Remap.isConfigInvalid)
         }
     }
 
-    test("the file is deleted when no device is set any more") {
+    test("the devices are not in the file when none is set any more") {
         withFiles(DataID.LR, Nil, ballOwn) {
             ok(Remap(Remap.getConfig, List(choose(BALL_ID, Remap.Choice.Common))))
-            assert(!Files.exists(devicesPath))
+            assert(!Files.readString(settingsPath).contains("devices"))
             assert(Remap.getDevices.isEmpty)
         }
     }
@@ -378,68 +381,132 @@ class DeviceRemapSuite extends munit.FunSuite {
     test("a switch of a device keeps its mapping, and a mapping its switch") {
         withFiles(DataID.LR, List("enabled=true"), ballOwn) {
             Context.ForTests.setDeviceScroll(BALL_ID, false)
-            DeviceSettings.store()
-            assertEquals(devicesFile, section(BALL_ID) :: "scroll=false" :: ballOwn.tail)
+            Settings.store()
+            assertEquals(storedDevices, ballOwn :+ "scroll=false")
             ok(Remap(Remap.getConfig, List(choose(BALL_ID, Remap.Choice.Off))))
             assert(DeviceSettings.isExcluded(BALL_ID))
-            assertEquals(devicesFile, List(section(BALL_ID), "scroll=false", "remap=none"))
+            assertEquals(storedDevices, List(section(BALL_ID), "remap=none", "scroll=false"))
         }
     }
 
-    test("nothing is applied if the file of the devices cannot be written") {
+    private def assertNotStored(res: Either[Remap.ApplyError, Unit])(using munit.Location): Unit = res match {
+        case scala.util.Left(Remap.ApplyError.NotStored(_)) => ()
+        case _ => fail(s"$res")
+    }
+
+    test("nothing is applied if the file cannot be written, then all at once with what could not be stored") {
         withFiles(DataID.LR, List("enabled=false"), ballOwn) {
-            setReadOnly(devicesPath, true)
-            val before = linesOf(Remap.getFilePath)
-            Remap(Remap.Config(true, targets(3 -> to(1))), List(own(BALL_ID, 2 -> to(3)))) match {
-                case scala.util.Left(Remap.ApplyError.DevicesNotStored(_)) => ()
-                case res => fail(s"$res")
+            val config = Remap.Config(true, targets(3 -> to(1)))
+            val changes = List(own(BALL_ID, 2 -> to(3)))
+            setSettingsReadOnly(true)
+            Context.ForTests.setDeviceScroll(MOUSE_ID, false)
+            Settings.store()
+            val before = Files.readString(settingsPath)
+            assertNotStored(Remap(config, changes))
+            assertEquals(Remap.getConfig, Remap.Config(false, targets()))
+            assertEquals(deviceMap(BALL_ID).targets, targets(1 -> to(2), 2 -> to(1)))
+            assertEquals(Files.readString(settingsPath), before)
+            // Nor with the next store
+            setSettingsReadOnly(false)
+            Settings.store()
+            assertEquals(storedDevices, ballOwn ++ List(section(MOUSE_ID), "scroll=false"))
+            setSettingsReadOnly(true)
+            Context.ForTests.setDeviceScroll(BALL_ID, false)
+            Settings.store()
+            setSettingsReadOnly(false)
+            ok(Remap(config, changes))
+            assert(Remap.getConfig.enabled)
+            assertEquals(storedDevices, List(section(BALL_ID), "remap=own", "middle=X1", "scroll=false",
+                                             section(MOUSE_ID), "scroll=false"))
+            assert(storedRemap.contains("x1=Right"))
+        }
+    }
+
+    test("nothing is applied while the file could not be read") {
+        withFiles(DataID.LR, List("enabled=true", "x1=Right"), ballOwn) {
+            locked(settingsPath) {
+                // As at a start
+                Settings.ForTests.reset()
+                Context.ForTests.loadDevices()
             }
             assert(!Remap.getConfig.enabled)
-            assertEquals(deviceMap(BALL_ID).targets, targets(1 -> to(2), 2 -> to(1)))
-            assertEquals(linesOf(Remap.getFilePath), before)
-            setReadOnly(devicesPath, false)
-            ok(Remap(Remap.getConfig.copy(enabled = true), Nil))
+            assert(Remap.getDevices.isEmpty)
+            val before = Files.readString(settingsPath)
+            assertNotStored(Remap(Remap.getConfig, List(choose(MOUSE_ID, Remap.Choice.Off))))
+            assertEquals(Files.readString(settingsPath), before)
+            Context.ForTests.loadDevices()
             assert(Remap.getConfig.enabled)
+            assertEquals(Remap.getDevices.length, 1)
         }
     }
 
-    test("if only the common mapping cannot be written, those of the devices are used with it as it was") {
-        withFiles(DataID.LR, List("enabled=true", "x1=Right"), Nil) {
-            setReadOnly(Remap.getFilePath, true)
-            val off = Remap.Config(false, targets())
-            // To be turned off, with a mapping valid only then
-            Remap(off, List(own(BALL_ID, 0 -> to(1)), own(MOUSE_ID, 3 -> to(2)))) match {
-                case scala.util.Left(Remap.ApplyError.CommonNotStored(_, true)) => ()
-                case res => fail(s"$res")
-            }
-            assert(Remap.getConfig.enabled)
+    // The profile of the test has its trigger: a reload loads it too
+    private def withReload(trigger: String, common: Seq[String], devices: Seq[String])(test: => Unit): Unit =
+        withFiles(trigger, common, devices) {
+            writeProfile(DEFAULT, s"firstTrigger=$trigger", "uiLanguage=en")
+            loadProfile(DEFAULT)
+            try test finally loadEmpty()
+        }
+
+    test("a reload reads the mappings and the devices too, and a switch does not") {
+        withReload(DataID.None, List("enabled=true", "x1=Right"), ballOwn) {
+            writeRemap("enabled=true", "x1=Middle")
+            writeDevices(section(BALL_ID), "scroll=false", "remap=none")
+            writeProfile("Game", "firstTrigger=None")
             assertEquals(Remap.getConfig.targets(3), to(1))
-            // By the same rules as at a load
-            assertEquals(stopped(BALL_ID), Some(Remap.Stopped.InvalidFile))
-            assert(deviceMap(MOUSE_ID).isActive)
-            assert(devicesFile.contains("left=Right"))
-            // Only the common one: nothing applied
-            Remap(off, Nil) match {
-                case scala.util.Left(Remap.ApplyError.CommonNotStored(_, false)) => ()
-                case res => fail(s"$res")
-            }
-            // The common one as it was after all
-            ok(Remap(Remap.getConfig, List(choose(BALL_ID, Remap.Choice.Off))))
+            Context.reloadProperties()
+            assertEquals(Remap.getConfig.targets(3), to(2))
+            assertEquals(deviceMap(BALL_ID).choice, Remap.Choice.Off)
+            assert(DeviceSettings.isExcluded(BALL_ID))
+            writeRemap()
+            writeDevices()
+            Context.switchPropertiesTo("Game")
+            assertEquals(Context.getSelectedProperties, "Game")
+            assertEquals(Remap.getConfig.targets(3), to(2))
+            assert(DeviceSettings.isExcluded(BALL_ID))
+            // Not read: as they were
+            locked(settingsPath)(Context.reloadProperties())
+            assert(Remap.getConfig.enabled)
+            assert(DeviceSettings.isExcluded(BALL_ID))
+            Context.reloadProperties()
+            assert(!Remap.getConfig.enabled)
+            assert(!DeviceSettings.hasExcluded)
         }
     }
 
-    test("the devices are not written if their file could not be read") {
-        withFiles(DataID.LR, Nil, ballOwn) {
-            locked(devicesPath) {
-                Context.loadDevices()
-                assert(!DeviceSettings.isLoaded)
-                assert(Remap.getDevices.isEmpty)
-                ok(Remap(Remap.getConfig.copy(enabled = true), Nil))
-                Remap(Remap.getConfig, List(choose(MOUSE_ID, Remap.Choice.Off))) match {
-                    case scala.util.Left(Remap.ApplyError.DevicesNotStored(_)) => ()
-                    case res => fail(s"$res")
-                }
-            }
+    test("a reload releases the buttons held as remapped, also with nothing changed") {
+        withReload(DataID.None, List("enabled=true", "x1=Right"), Nil) {
+            is(Suppress, downBy(MOUSE, X1, 10, 10, 1000))
+            assertSent(List((Right, true)))
+            Context.reloadProperties()
+            assertSent(List((Right, false)))
+            is(Suppress, upBy(MOUSE, X1, 10, 10, 1100))
+            assertSent(Nil)
+        }
+    }
+
+    test("a reload ends the wait of a double trigger, its device not used for scrolling any more") {
+        withReload(DataID.LR, Nil, Nil) {
+            is(Suppress, downBy(BALL, Left, 10, 10, 1000))
+            assert(waitTimerRunning)
+            writeDevices(section(BALL_ID), "scroll=false")
+            Context.reloadProperties()
+            assert(!waitTimerRunning)
+            assertSent(List((Left, true)))
+            is(Pass, downBy(BALL, Right, 10, 10, 1050))
+            assert(!isScrolling)
+            is(Pass, upBy(BALL, Right, 10, 10, 1100))
+            is(Pass, upBy(BALL, Left, 10, 10, 1150))
+        }
+    }
+
+    test("a reload ends scroll mode, its trigger's up suppressed") {
+        withReload(DataID.Middle, Nil, Nil) {
+            is(Suppress, downBy(BALL, Middle, 10, 10, 1000))
+            assert(isScrolling)
+            Context.reloadProperties()
+            assert(!isScrolling)
+            is(Suppress, upBy(BALL, Middle, 10, 10, 1100))
         }
     }
 

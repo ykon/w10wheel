@@ -197,7 +197,7 @@ trait User32ExTrait extends User32
                             lpdwResult: BaseTSD.ULONG_PTRByReference): LRESULT
 }
 // The apps (UWP and the packaged programs) known by their AUMID (Application User Model ID):
-// Host.appIdOfProcess, Host.appIdOfFrame, Apps. The replacement of a file: Properties. The lock of
+// Host.appIdOfProcess, Host.appIdOfFrame, Apps. The replacement of a file: AtomicFile. The lock of
 // a file: PreventMultiInstance. Not in jna-platform.
 object Kernel32Ex {
     val REPLACEFILE_IGNORE_MERGE_ERRORS = 0x2

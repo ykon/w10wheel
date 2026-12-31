@@ -16,7 +16,7 @@ import scala.collection.mutable
 
 import SettingsUI._
 
-// The dialog of what belongs to the devices (Swing), common to all the properties, apart from the
+// The dialog of what belongs to the devices (Swing), common to all the profiles, apart from the
 // settings dialog, as in W10Wheel.NET (DeviceForm): a tab for which of them scroll (set and stored at
 // once), and one for the remapping of their buttons, saved and applied only by Apply (Remap.apply);
 // closing with changes of it asks whether to apply them. Closing hides it: it is made once, and shown
@@ -36,7 +36,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
 
     private val BUTTON_COUNT = Remap.BUTTON_COUNT
 
-    val frame = new JFrame()
+    val frame = new DialogFrame()
     private var refreshing = false
 
     // The choices of each button: no change (empty), the other buttons, and Disable
@@ -81,12 +81,20 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
         override def paintComponent(g: Graphics): Unit = Cards.paintCard(g, this)
     }
 
-    private val REMAP_NOT_SAVED = "The changes could not be saved to the remap file"
-    private val DEVICES_NOT_SAVED = "The changes could not be saved to the devices file"
-    // What the last Apply could not write, while there are changes left for that file
-    private var notSaved: Option[String] = None
-    // The writes of the file of the devices then (DeviceSettings.getWrites)
+    private val NOT_SAVED = "The changes could not be saved to the settings file"
+    private val INVALID_REMAPPING = "Invalid remapping in the settings file: remapping is disabled"
+    // The last Apply could not be written, and there are changes left
+    private var notSaved = false
+    // The writes of the settings file then (Settings.getWrites)
     private var writesThen = 0
+    // Nothing can be changed while the settings file cannot be read: it could not be stored
+    private def loadErrorText: Option[String] = Settings.getLoadError.map {
+        case Settings.LoadError.NewerVersion =>
+            "The settings file is of a newer version: the devices cannot be changed"
+        case Settings.LoadError.NotRead(_, _) =>
+            "The settings file could not be read: the devices cannot be changed"
+    }
+    private def isChangeable: Boolean = Settings.getLoadError.isEmpty
 
     private val deviceList = new DeviceList(setScroll, removeRow)
 
@@ -169,9 +177,8 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
             "No Left or Right button",
             "No Left button",
             "No Right button",
-            REMAP_NOT_SAVED,
-            "The remap file could not be read: remapping is disabled",
-            "The remap file contains invalid settings: remapping is disabled",
+            NOT_SAVED,
+            INVALID_REMAPPING,
             "Available only as administrator") ++
             Remap.triggerButtons.flatMap(b => Seq(Remap.conflictMessage(b), Remap.pausedMessage(b)))
         val icon = statusRow.getFontMetrics(statusRow.getFont).getHeight + UIScale.scale(4)
@@ -225,7 +232,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
                 else appliedOf(id).flatMap(_.stopped).map {
                     case Remap.Stopped.ByTrigger(b) => Remap.pausedMessage(b)
                     case Remap.Stopped.InvalidFile =>
-                        "The devices file contains invalid settings: this device is not remapped"
+                        "The settings file contains invalid settings: this device is not remapped"
                 }
             case None => if (isCommonDirty) None else Remap.getPausedMessage
         }
@@ -247,11 +254,10 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     }
 
     private def updateState(): Unit = {
-        val admin = isAdmin()
-        enabledCheck.setEnabled(admin)
-        val changeable = admin && enabledCheck.isSelected
-        // Also to look at the settings while they cannot be changed
-        deviceCombo.setEnabled(DeviceSettings.isLoaded)
+        // The devices can be chosen to look at their settings while they cannot be changed
+        val canChange = isAdmin() && isChangeable
+        enabledCheck.setEnabled(canChange)
+        val changeable = canChange && enabledCheck.isSelected
         mappingCombo.setEnabled(changeable)
         val editable = changeable && (selected.isEmpty || shownChoice == Remap.Choice.Own)
         combos.foreach(_.setEnabled(editable))
@@ -260,22 +266,18 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
 
         val errors = draftErrors
 
-        // Nothing left to be saved in that file, or it has been written since (by the first tab)
-        if ((notSaved.contains(DEVICES_NOT_SAVED) && (changedDevices.isEmpty || DeviceSettings.getWrites != writesThen)) ||
-            (notSaved.contains(REMAP_NOT_SAVED) && !(isEnabledDirty || isCommonDirty)))
-            notSaved = None
-        applyButton.setEnabled(admin && isDirty && errors.isEmpty)
+        // Nothing left to be saved, or the file has been written since (another setting)
+        if (!isDirty || Settings.getWrites != writesThen) notSaved = false
+        applyButton.setEnabled(canChange && isDirty && errors.isEmpty)
         restartButton.setEnabled(canRestart())
 
-        val warning = errorText(errors)
+        val warning = loadErrorText.map(t => (conv(t), None))
+            .orElse(errorText(errors))
             .orElse(stoppedText.map(t => (conv(t), None)))
-            .orElse(notSaved.orElse(
-                if (!DeviceSettings.isLoaded)
-                    Some("The devices file could not be read: only the common mapping can be changed")
-                else Remap.getLoadError.map {
-                    case Remap.LoadError.ReadError(_) => "The remap file could not be read: remapping is disabled"
-                    case Remap.LoadError.InvalidFile(_) => "The remap file contains invalid settings: remapping is disabled"
-                }).map(t => (conv(t), None)))
+            .orElse(
+                if (notSaved || Settings.getStoreError.isDefined) Some((conv(NOT_SAVED), None))
+                else if (Remap.isConfigInvalid) Some((conv(INVALID_REMAPPING), None))
+                else None)
         status = warning match {
             case Some((text, _)) => (NoteKind.Warning, text)
             case None => (NoteKind.Plain, conv("Click Apply to save and activate changes"))
@@ -288,8 +290,8 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     // The state of the first tab: the changes of its switches are stored at once, and may stop a mapping
     private def updateListState(): Unit = {
         val warning =
-            if (!DeviceSettings.isLoaded) Some("The devices file could not be read: the devices cannot be changed")
-            else if (DeviceSettings.getStoreError.isDefined) Some(DEVICES_NOT_SAVED)
+            if (!isChangeable) loadErrorText
+            else if (Settings.getStoreError.isDefined) Some(NOT_SAVED)
             // A device used for scrolling again: the trigger takes a button of its mapping
             else if (isAdmin()) Remap.getDevicePausedMessage
             else None
@@ -371,12 +373,10 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
                 case None => d.id
             }
             items = DeviceItem(None, conv("Common mapping")) +:
-                (if (DeviceSettings.isLoaded)
-                    named.map { case (d, name) =>
-                        val n = shownName(d, name)
-                        DeviceItem(Some(d.id), if (d.path.isDefined) n else s"$n (${conv("Not connected")})")
-                    }
-                 else Vector.empty)
+                named.map { case (d, name) =>
+                    val n = shownName(d, name)
+                    DeviceItem(Some(d.id), if (d.path.isDefined) n else s"$n (${conv("Not connected")})")
+                }
             // Its ID as it is listed now (another case); the common mapping if it is not any more
             selected = selected.flatMap(id => items.flatMap(_.id).find(DeviceSettings.sameId(_, id)))
             val rows = devices.map(d => {
@@ -392,7 +392,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
                                isOn = !DeviceSettings.isExcluded(d.id),
                                removeText = if (connected) "" else conv("Delete"))
             })
-            deviceList.show(rows, DeviceSettings.isLoaded)
+            deviceList.show(rows, isChangeable)
             updateListState()
             showNames()
             showLastUsed(named.find(_._1.isLastUsed).map { case (d, name) => shownName(d, name) })
@@ -522,26 +522,14 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
                 refreshDevices()
                 onApplied()
                 true
-            case Left(error) =>
-                error match {
-                    case Remap.ApplyError.Refused(_) => updateState()
-                    case Remap.ApplyError.DevicesNotStored(e) =>
-                        notSaved = Some(DEVICES_NOT_SAVED)
-                        writesThen = DeviceSettings.getWrites
-                        updateState()
-                        showError(DEVICES_NOT_SAVED, e, "Nothing was applied.")
-                    case Remap.ApplyError.CommonNotStored(e, hasAppliedDevices) =>
-                        notSaved = Some(REMAP_NOT_SAVED)
-                        // Those of the devices are done: what is left is the common mapping, and the switch
-                        if (hasAppliedDevices) drafts.clear()
-                        updateState()
-                        refreshDevices()
-                        showError(REMAP_NOT_SAVED, e,
-                            if (hasAppliedDevices)
-                                "The mappings of the devices were saved and applied, but not the common mapping nor whether remapping is enabled."
-                            else "Nothing was applied.")
-                        if (hasAppliedDevices) onApplied()
-                }
+            case Left(Remap.ApplyError.Refused(_)) =>
+                updateState()
+                false
+            case Left(Remap.ApplyError.NotStored(e)) =>
+                notSaved = true
+                writesThen = Settings.getWrites
+                updateState()
+                showError(NOT_SAVED, e, "Nothing was applied.")
                 false
         }
     }
@@ -561,7 +549,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     private def confirmAndClose(): Unit = {
         // What is asked about
         tabs.setSelectedIndex(Tab.Remapping.ordinal)
-        if (draftErrors.isEmpty)
+        if (draftErrors.isEmpty && isChangeable)
             Dialog.choose(frame, conv("Do you want to save your changes?"), None,
                           Seq(conv("Apply and Close"), conv("Discard and Close"), conv("Cancel")), 0) match {
                 case Some(0) => if (tryApply()) hide()
@@ -771,6 +759,20 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
         frame.requestFocus()
     }
 
+    // After the settings file has been read again: what was not applied is dropped, compared with what has
+    // been read it would look changed where it was not touched
+    def showLoaded(): Unit =
+        if (isOpen) {
+            notSaved = false
+            loadFromApplied()
+            refreshDevices()
+        }
+
+    // Whether something is being done in the dialog (any thread), and what is open over it (e.g. a
+    // question) brought to the front
+    def isBusy: Boolean = frame.isBusy
+    def showPopup(): Unit = frame.showPopup()
+
     // The state shown again (e.g. the trigger changed: paused or not; the restart grayed). The
     // edits are kept. Any thread.
     def refreshLater(): Unit =
@@ -805,10 +807,10 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
         def deviceTip: Option[String] = Option(deviceCombo.getToolTipText)
         def selectedTab: Tab = Tab.fromOrdinal(tabs.getSelectedIndex)
         def selectTab(tab: Tab): Unit = tabs.setSelectedIndex(tab.ordinal)
-        def deviceComboEnabled: Boolean = deviceCombo.isEnabled
         def mappingComboEnabled: Boolean = mappingCombo.isEnabled
         def combosEnabled: Seq[Boolean] = combos.map(_.isEnabled)
         def enabledCheckEnabled: Boolean = enabledCheck.isEnabled
+        def enabledCheckSelected: Boolean = enabledCheck.isSelected
         def clear(): Unit = clearButton.doClick()
         def clearEnabled: Boolean = clearButton.isEnabled
         def applyEnabled: Boolean = applyButton.isEnabled

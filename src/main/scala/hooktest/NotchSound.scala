@@ -161,7 +161,7 @@ object NotchSound {
         buf.array
     }
 
-    // The settings (of the properties, set by Context), read by the player when it plays
+    // The settings (of the profile, set by Context), read by the player when it plays
     @volatile private var enabled = false
     @volatile private var kind = Kind.Ratchet
     @volatile private var volume = 50

@@ -9,7 +9,6 @@ package hooktest
 // DeviceRemapDialogTests.fs), but for what is of its windows.
 
 import java.awt.Component
-import java.nio.file.{ Files, Path }
 import javax.swing.{ JComponent, JTabbedPane }
 
 import win32ex.User32Ex._
@@ -19,6 +18,7 @@ import DeviceDialogs._
 import DeviceFiles._
 import Harness._
 import Harness.Button._
+import SettingsFiles._
 
 class DeviceRemapDialogSuite extends munit.FunSuite {
     private val Seq(left, right, middle, x1) = Seq(0, 1, 2, 3): @unchecked
@@ -93,8 +93,8 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                 assert(!d.isDirty)
                 // Still shown
                 assertEquals(d.rows, Seq("", "", "Left", "Middle", ""))
-                assertEquals(devicesFile, List(section(BALL_ID), "remap=own", "middle=Left", "x1=Middle", "",
-                                               section(MOUSE_ID), "remap=none"))
+                assertEquals(storedDevices, List(section(BALL_ID), "remap=own", "middle=Left", "x1=Middle",
+                                                 section(MOUSE_ID), "remap=none"))
                 assertEquals(Remap.getConfig.targets, targets())
                 // Its own is kept while another is selected, and dropped once applied
                 d.choose(Remap.Choice.Common)
@@ -105,7 +105,7 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                 d.select(MOUSE_ID)
                 d.choose(Remap.Choice.Common)
                 assert(d.apply())
-                assert(!Files.exists(devicesPath))
+                assertEquals(storedDevices, Nil)
             }
         }
     }
@@ -193,7 +193,7 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
         }
     }
 
-    private val INVALID = "The devices file contains invalid settings: this device is not remapped"
+    private val INVALID = "The settings file contains invalid settings: this device is not remapped"
 
     test("a device not valid in the file is changed once a value is set or cleared, not when it is shown") {
         val lines = List(section(BALL_ID), "remap=own", "right=Midle", "middle=Right")
@@ -210,7 +210,7 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                 d.select(MOUSE_ID)
                 d.choose(OFF)
                 assert(d.apply())
-                assertEquals(devicesFile, lines ++ List("", section(MOUSE_ID), "remap=none"))
+                assertEquals(storedDevices, lines ++ List(section(MOUSE_ID), "remap=none"))
                 d.select(BALL_ID)
                 assertEquals(d.status, INVALID)
                 // As shown, but changed
@@ -218,7 +218,7 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                 d.set(middle, to(right))
                 assertEquals(d.status, APPLY_TEXT)
                 assert(d.apply())
-                assertEquals(devicesFile.take(3), List(section(BALL_ID), "remap=own", "middle=Right"))
+                assertEquals(storedDevices.take(3), List(section(BALL_ID), "remap=own", "middle=Right"))
                 assert(Remap.getDevices.head.isActive)
             }
         }
@@ -227,12 +227,12 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                 // Turned on: it stays stopped, and does not hold it back
                 d.setEnabled(true)
                 assert(d.apply())
-                assert(devicesFile.contains("right=Midle"))
+                assert(storedDevices.contains("right=Midle"))
                 d.select(BALL_ID)
                 assertEquals(d.status, INVALID)
                 d.clear()
                 assert(d.apply())
-                assertEquals(devicesFile, List(section(BALL_ID), "remap=own"))
+                assertEquals(storedDevices, List(section(BALL_ID), "remap=own"))
             }
         }
     }
@@ -281,7 +281,6 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
         withFiles(DataID.LR, ON, ballOwn) {
             setAdmin(false)
             withDialog() { d =>
-                assert(d.isDeviceEnabled)
                 d.select(BALL_ID)
                 assertEquals(d.rows, Seq("", "Middle", "Right", "", ""))
                 assert(!(d.isChoiceEnabled || d.areRowsEnabled || d.isClearEnabled || d.applyEnabled))
@@ -289,17 +288,93 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
         }
     }
 
-    test("only the common mapping can be changed if the file of the devices could not be read") {
+    // The buttons of the questions asked (their texts), answered with the last one (Cancel)
+    private def asked(test: scala.collection.mutable.ListBuffer[List[String]] => Unit): Unit = {
+        val questions = scala.collection.mutable.ListBuffer.empty[List[String]]
+        val show = Dialog.showPane
+        Dialog.showPane = (_, pane, _) => {
+            questions += pane.getOptions.map {
+                case b: javax.swing.AbstractButton => b.getText
+                case o => o.toString
+            }.toList
+            pane.setValue(pane.getOptions.last)
+        }
+        try test(questions) finally Dialog.showPane = show
+    }
+
+    test("nothing can be changed or applied while the file cannot be read, what was not applied is kept") {
         withFiles(DataID.LR, ON, ballOwn) {
-            locked(devicesPath) {
-                Context.loadDevices()
-                withDialog() { d =>
-                    assert(!d.isDeviceEnabled)
-                    assertEquals(d.devices, Seq(COMMON))
-                    assertEquals(d.status, "The devices file could not be read: only the common mapping can be changed")
-                    d.set(x1, to(right))
-                    assert(d.apply())
+            withDialog() { d =>
+                d.set(x1, to(right))
+                assert(d.applyEnabled)
+                locked(settingsPath)(onEdt(Context.ForTests.loadDevices()))
+                d.refresh()
+                assertEquals(d.status, NOT_READ)
+                assert(d.isDirty)
+                assertEquals(d.rows(x1), "Right")
+                assert(!(d.applyEnabled || d.isEnabledEnabled || d.areRowsEnabled || d.isClearEnabled))
+                // The devices can be looked at
+                d.select(BALL_ID)
+                assertEquals(d.rows, Seq("", "Middle", "Right", "", ""))
+                assert(!(d.isChoiceEnabled || d.areRowsEnabled))
+                // Closed: nothing to be saved with
+                asked { questions =>
+                    d.requestClose()
+                    assertEquals(questions.toList, List(List("Discard and Close", "Cancel")))
+                    onEdt(Context.ForTests.loadDevices())
+                    d.refresh()
+                    assert(d.applyEnabled)
+                    d.requestClose()
+                    assertEquals(questions(1), List("Apply and Close", "Discard and Close", "Cancel"))
                 }
+            }
+        }
+    }
+
+    test("what was read again is shown, what was not applied dropped with its error") {
+        withFiles(DataID.LR, ON, ballOwn) {
+            withBoxes() { _ =>
+                withDialog() { d =>
+                    d.select(BALL_ID)
+                    d.choose(OFF)
+                    d.selectCommon()
+                    d.set(x1, to(right))
+                    setSettingsReadOnly(true)
+                    assert(!d.apply())
+                    setSettingsReadOnly(false)
+                    assertEquals(d.status, NOT_SAVED)
+                    writeRemap("enabled=true", "x1=Middle")
+                    writeDevices(section(MOUSE_ID), "remap=none")
+                    onEdt(Context.ForTests.loadDevices())
+                    d.showLoaded()
+                    assert(!d.isDirty)
+                    assertEquals(d.status, APPLY_TEXT)
+                    assertEquals(d.rows, Seq("", "", "", "Middle", ""))
+                    d.select(BALL_ID)
+                    assertEquals(d.choice, Some(Remap.Choice.Common))
+                    d.select(MOUSE_ID)
+                    assertEquals(d.choice, Some(OFF))
+                }
+            }
+        }
+    }
+
+    test("a common mapping that is not valid is told until it is applied again") {
+        withFiles(DataID.LR, List("enabled=true", "x1=Rihgt"), List(section(BALL_ID), "remap=own", "x1=what")) {
+            withDialog() { d =>
+                val INVALID_COMMON = "Invalid remapping in the settings file: remapping is disabled"
+                assert(!d.isEnabledSelected)
+                assertEquals(d.status, INVALID_COMMON)
+                d.select(BALL_ID)
+                assertEquals(d.status, INVALID)
+                d.choose(Remap.Choice.Common)
+                assert(d.apply())
+                d.selectCommon()
+                assertEquals(d.status, INVALID_COMMON)
+                d.setEnabled(true)
+                assert(d.apply())
+                assertEquals(d.status, APPLY_TEXT)
+                assert(storedRemap.contains("x1=NoChange"))
             }
         }
     }
@@ -311,27 +386,20 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                     d.set(x1, to(right))
                     d.select(BALL_ID)
                     d.choose(OFF)
-                    setReadOnly(devicesPath, true)
+                    setSettingsReadOnly(true)
                     assert(!d.apply())
-                    assert(shown(0).startsWith(DEVICES_NOT_SAVED), shown)
+                    assert(shown(0).startsWith(NOT_SAVED), shown)
                     assert(shown(0).endsWith("Nothing was applied."), shown)
+                    assertEquals(d.status, NOT_SAVED)
                     assertEquals(d.choice, Some(OFF))
-                    assert(d.applyEnabled)
-                    setReadOnly(devicesPath, false)
-                    // Only the common one is not written
-                    setReadOnly(Remap.getFilePath, true)
-                    assert(!d.apply())
-                    assert(shown(1).startsWith(REMAP_NOT_SAVED), shown)
-                    assert(shown(1).contains("The mappings of the devices were saved and applied"), shown)
-                    assertEquals(Remap.getDevices.head.choice, OFF)
+                    assertEquals(Remap.getDevices.head.choice, OWN)
                     assertEquals(Remap.getConfig.targets(x1), Remap.Target.NoChange)
-                    d.selectCommon()
-                    assertEquals(d.rows(x1), "Right")
                     assert(d.applyEnabled)
-                    setReadOnly(Remap.getFilePath, false)
+                    setSettingsReadOnly(false)
                     assert(d.apply())
                     assertEquals(d.status, APPLY_TEXT)
-                    assertEquals(shown.length, 2)
+                    assertEquals(Remap.getDevices.head.choice, OFF)
+                    assertEquals(shown.length, 1)
                 }
             }
         }
@@ -399,7 +467,7 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
 
     test("the dialog is as wide in a language chosen later as opened in it") {
         withFiles(DataID.LR, ON, Nil) {
-            def long(msg: String) = if (msg.startsWith("The remap file")) msg + "x" * 60 else msg
+            def long(msg: String) = if (msg.startsWith("Invalid remapping")) msg + "x" * 60 else msg
             var width = 0
             withDialog(conv = Some(long))(d => width = d.width)
             var conv: String => String = identity
@@ -413,73 +481,36 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
         }
     }
 
-    // The file cannot be written while f runs: a folder in its place
-    private def failing(path: Path)(f: => Unit): Unit = {
-        Files.deleteIfExists(path)
-        Files.createDirectory(path)
-        try f finally Files.delete(path)
-    }
-
-    test("an error of a file is told no more once nothing is left to be saved in it, or it was written") {
+    test("an error is told no more once nothing is left to be saved, or the file was written") {
         withFiles(DataID.LR, Nil, Nil) {
-            withDialog() { d =>
-                // Changed back: the common mapping, then that of a device
-                failing(Remap.getFilePath) {
+            withBoxes() { _ =>
+                withDialog() { d =>
+                    setSettingsReadOnly(true)
+                    // Changed back
                     d.setEnabled(true)
                     d.set(x1, to(right))
                     assert(!d.apply())
-                    assertEquals(d.status, REMAP_NOT_SAVED)
-                    d.clear()
+                    assertEquals(d.status, NOT_SAVED)
+                    d.set(x1, Remap.Target.NoChange)
+                    assertEquals(d.status, NOT_SAVED)
                     d.setEnabled(false)
                     assert(!d.isDirty)
                     assertEquals(d.status, APPLY_TEXT)
-                }
-                d.select(BALL_ID)
-                d.setEnabled(true)
-                d.choose(OFF)
-                failing(devicesPath) {
+                    d.select(BALL_ID)
+                    d.setEnabled(true)
+                    d.choose(OFF)
                     assert(!d.apply())
-                    assertEquals(d.status, DEVICES_NOT_SAVED)
                     // Switched off and on again by the other tab: as stored, but nothing was written
                     d.selectTab(Tab.Devices)
                     for (isOn <- Seq(false, true)) {
                         d.flip(BALL_ID)
                         assertEquals(d.listed.head._2, isOn)
-                        assertEquals(d.status, DEVICES_NOT_SAVED)
+                        assertEquals(d.status, NOT_SAVED)
                     }
-                }
-                // Not applied yet, but the file can be written: by the other tab
-                d.flip(BALL_ID)
-                assertEquals(devicesFile.count(_ == "scroll=false"), 1)
-                assert(d.isDirty)
-                assertEquals(d.status, APPLY_TEXT)
-            }
-        }
-    }
-
-    test("an error of one file is told no more with its changes undone, those of the other left") {
-        for (ofDevices <- Seq(true, false)) {
-            withFiles(DataID.LR, ON, Nil) {
-                withDialog() { d =>
-                    d.set(x1, to(right))
-                    // Not written: the devices first, the common one with them left as they are
-                    if (ofDevices) {
-                        d.select(BALL_ID)
-                        d.choose(OWN)
-                        d.set(x1, to(middle))
-                    }
-                    failing(if (ofDevices) devicesPath else Remap.getFilePath)(assert(!d.apply()))
-                    val message = if (ofDevices) DEVICES_NOT_SAVED else REMAP_NOT_SAVED
-                    assertEquals(d.status, message)
-                    if (ofDevices)
-                        d.choose(Remap.Choice.Common)
-                    else {
-                        d.select(BALL_ID)
-                        d.choose(OFF)
-                        assertEquals(d.status, message)
-                        d.selectCommon()
-                        d.set(x1, Remap.Target.NoChange)
-                    }
+                    // Not applied yet, but the file can be written: by the other tab
+                    setSettingsReadOnly(false)
+                    d.flip(BALL_ID)
+                    assertEquals(storedDevices, List(section(BALL_ID), "scroll=false"))
                     assert(d.isDirty)
                     assertEquals(d.status, APPLY_TEXT)
                 }
@@ -573,7 +604,7 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                 d.select(ids(1))
                 assertEquals(d.choice, Some(OWN))
                 assert(d.apply())
-                assertEquals(devicesFile.filter(_.startsWith("[")), List(section(ids(1))))
+                assertEquals(storedDevices.filter(_.startsWith("[")), List(section(ids(1))))
             }
         }
     }

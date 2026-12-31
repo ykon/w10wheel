@@ -5,7 +5,6 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
 
 import com.sun.jna.{ Memory, Pointer }
@@ -47,15 +46,17 @@ import win32ex.User32Ex
 //     PAUSE_TOGGLE 0x0FC8C5C1 (off if W10Wheel is paused when it runs the command, else on). A version
 //                 without it refuses it. Not a bit of PAUSE: that version would read it as on.
 //   lParam: 0 (reserved: a message with another lParam, or another wParam, is refused).
-// - LOAD_PROP (switch to the properties of a name) is sent as WM_COPYDATA instead, to the same
+// - LOAD_PROP (switch to the profile of a name) is sent as WM_COPYDATA instead, to the same
 //   windows: its text does not fit in the message above (refused with this number).
 //     dwData: 0x0FC8C5C0, all its 64 bits compared
 //     lpData: the name in UTF-16LE, without a NUL at its end
 //     cbData: the bytes of the name, 2 to 510, even
 //   wParam: 0 (not read). A version without it does not handle WM_COPYDATA: it returns 0.
-//   The receiver looks the name up in the list of its files only (no path is made of it, see
-//   Properties.findListed): refused if there are none of that name, or if W10Wheel cannot switch now
+//   The receiver looks the name up in the profiles it has read only (no path is made of it, see
+//   Context.findProperties): refused if there is none of that name, or if W10Wheel cannot switch now
 //   (Context.isSwitchBlocked). Checked again when it is run: nothing is done then.
+// - RELOAD_PROP is refused, and checked again, as LOAD_PROP: if W10Wheel cannot read its settings again
+//   now (Context.isReloadBlocked).
 // - Sent with SendMessageTimeout (SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 5000 ms). The receiver
 //   returns 1 if it has taken the command, else 0. It does not run it while answering: it runs it
 //   later on its own thread, the commands in the order they are received. The sender exits with 0
@@ -207,34 +208,17 @@ object W10Message {
         sendMessage(W10_MESSAGE_RELOAD_PROP, false)
     }
 
-    // The commands gone on to the Swing thread (laterOnSwing) and not done yet
-    private val swingWaiting = new AtomicInteger(0)
-
     // On the hook thread: f run later on the Swing thread, in the order given. An exception is logged.
-    private def laterOnSwing(f: () => Unit): Unit = {
-        swingWaiting.incrementAndGet()
+    private def laterOnSwing(f: () => Unit): Unit =
         SwingUtilities.invokeLater(() => {
             try f()
             catch { case e: Exception => logger.warn(s"command: $e") }
-            finally swingWaiting.decrementAndGet()
         })
-    }
 
-    private def reload(): Unit =
-        if (!Context.isExitRequested) Context.reloadProperties
-
-    // At once, on this thread (the hook thread), unless a switch taken before it is not done yet, or a
-    // reload after one: it would overtake the switch, and drop the changes that the switch was to
-    // store. It goes then through the queue of the Swing thread too, still read and applied on the
-    // hook thread (the Swing thread waits for it). Not always: the Swing thread may be busy (e.g. more
-    // than a second at startup, as it makes its first window), and the settings would be the old ones
-    // until then.
+    // On the Swing thread, as by the settings dialog: after a switch taken before it
     private def recvReloadProp(): Unit = {
         logger.debug("recv W10_MESSAGE_RELOAD_PROP")
-        if (swingWaiting.get == 0)
-            reload()
-        else
-            laterOnSwing(() => HookThread.call(reload()))
+        laterOnSwing(() => Context.reloadProperties())
     }
 
     // The switch runs on the Swing thread, as by the settings dialog
@@ -290,16 +274,15 @@ object W10Message {
     }
 
     // What a WM_COPYDATA has W10Wheel do later, None if it is refused. The name as in the list of the
-    // properties (its case may differ), listed here: the sender waits for the answer. Switched on the
-    // Swing thread, as by the settings dialog. Whether they are those selected is seen when it is
-    // run: a switch taken before may not be done yet.
+    // profiles (its case may differ). Switched on the Swing thread, as by the settings dialog. Whether it
+    // is the selected one is seen when it is run: a switch taken before may not be done yet.
     private[hooktest] def takeLoadProp(lParam: Long): Option[() => Unit] = {
         if (Context.isExitRequested)
             None
         else
             decodeLoadProp(lParam)
                 .filter(_ => !Context.isSwitchBlocked)
-                .flatMap(Properties.findListed)
+                .flatMap(Context.findProperties)
                 .map(name => () => recvLoadProp(name))
     }
 
@@ -336,10 +319,9 @@ object W10Message {
     }
 
     // Run after the message has been answered, on the hook thread (HookThread.post), in the order
-    // received (a switch goes on to the Swing thread, and a reload after it: recvReloadProp): the
-    // sender waits for the answer. A load reads the file and installs the keyboard hook again (an
-    // error shown if it fails). After the message loop has ended (W10Wheel is exiting), the command is
-    // dropped. An exception is logged, not thrown out of the task.
+    // received (a switch and a reload go on to the Swing thread): the sender waits for the answer. After
+    // the message loop has ended (W10Wheel is exiting), the command is dropped. An exception is logged,
+    // not thrown out of the task.
     private def later(f: () => Unit): Unit = {
         HookThread.post(() => {
             try {
@@ -365,6 +347,9 @@ object W10Message {
                         logger.debug(s"W10Message: refused (exiting): ${wParam.longValue}")
                         new LRESULT(0)
                     }
+                case Some(Command.ReloadProp) if Context.isReloadBlocked =>
+                    logger.debug("W10Message: refused (cannot reload now)")
+                    new LRESULT(0)
                 case Some(command) =>
                     later(() => run(command))
                     new LRESULT(1)
@@ -379,6 +364,10 @@ object W10Message {
                 new LRESULT(0)
         }
     }
+
+    // For the tests: as Windows calls it with a command (wParam)
+    private[hooktest] def receive(command: Long): Long =
+        procMessage(new WPARAM(command), new LPARAM(0)).longValue
 
     // WM_COPYDATA, on the hook thread too
     private def procCopyData(lParam: LPARAM): LRESULT = {
