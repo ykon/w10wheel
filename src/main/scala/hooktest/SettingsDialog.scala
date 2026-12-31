@@ -309,6 +309,15 @@ private[hooktest] def hideToolTip(): Unit =
 // once (hideToolTip is called for each move of a scroll).
 private lazy val toolTipPress = new MouseEvent(new JPanel, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, 1, false)
 
+// The tooltip of c (null: none) changed: that shown until now ends, it would stay as it was
+private[hooktest] def changeToolTip(c: JComponent, tip: String): Unit = {
+    val before = c.getToolTipText
+    if (before != tip) {
+        c.setToolTipText(tip)
+        if (before != null) hideToolTip()
+    }
+}
+
 // The tooltip ends when what is in scroll moves (by a key, the wheel...)
 private[hooktest] def hideToolTipByScroll(scroll: JScrollPane): Unit =
     scroll.getViewport.addChangeListener(_ => hideToolTip())

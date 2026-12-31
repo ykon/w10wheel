@@ -148,10 +148,8 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     private def draftErrors: Seq[(Option[String], String)] =
         if (isDirty) Remap.validateChanges(draftConfig, draftChanges) else Seq.empty
 
-    private def setTip(c: JComponent, whole: Option[String]): Unit = {
-        val tip = whole.map(tipText(_, None)).orNull
-        if (c.getToolTipText != tip) c.setToolTipText(tip)
-    }
+    private def setTip(c: JComponent, whole: Option[String]): Unit =
+        changeToolTip(c, whole.map(tipText(_, None)).orNull)
 
     private def nameOf(id: String): String =
         items.find(_.id.exists(DeviceSettings.sameId(_, id))).map(_.name).getOrElse(id)

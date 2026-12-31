@@ -604,6 +604,42 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
         }
     }
 
+    // The mouse stays on it: the tooltip would tell the device before
+    private def withLongNames(test: Driver => Unit): Unit =
+        withFiles(DataID.LR, ON, Nil) {
+            for ((device, id) <- Seq(BALL -> BALL_ID, MOUSE -> MOUSE_ID)) {
+                disconnect(device)
+                connectNamed(device, Some(id), s"Wireless $device" + "-" * 100 + "Receiver")
+            }
+            withDialog()(test)
+        }
+
+    test("the tooltip of the box of the devices ends when another device is selected") {
+        withLongNames { d =>
+            d.select(BALL_ID)
+            val box = onEdt(all(d.d.frame).collectFirst {
+                case c: PlainComboBox[?] if c.getToolTipText != null => c
+            }.get)
+            ToolTips.assertEnds(d.d.frame, box)(d.d.ForTests.selectDevice(Some(MOUSE_ID)))
+            assert(d.deviceTip.exists(_.contains(s"Wireless $MOUSE")), d.deviceTip)
+        }
+    }
+
+    test("the tooltip of the last device used ends when another one is used") {
+        withLongNames { d =>
+            moveOf(d, BALL)
+            val label = onEdt(all(d.d.frame).collectFirst {
+                case l: ShortLabel if l.getText.startsWith("Last used") => l
+            }.get)
+            ToolTips.assertEnds(d.d.frame, label) {
+                queueRaw(rawOf(MOUSE, 0, 1, 1), 2000)
+                deliverRaw()
+                d.d.ForTests.refresh()
+                assert(label.getToolTipText.contains(s"Wireless $MOUSE"), label.getToolTipText)
+            }
+        }
+    }
+
     test("a mapping of the mouse of Remote Desktop in conflict with the trigger can be changed") {
         val RDP = """ROOT\RDP_MOU"""
         withFiles(DataID.Middle, List("enabled=false", "x1=Right"),

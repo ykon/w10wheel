@@ -53,8 +53,7 @@ private[hooktest] final class ShortLabel(fills: Boolean = false) extends PlainLa
             }
         val text = format(shown)
         if (getText != text) setText(text)
-        val tip = if (shown == whole) null else SettingsUI.tipText(format(whole), None)
-        if (getToolTipText != tip) setToolTipText(tip)
+        changeToolTip(this, if (shown == whole) null else SettingsUI.tipText(format(whole), None))
     }
 }
 
