@@ -5,7 +5,6 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import java.awt.FlowLayout
 import javax.swing._
 
 import com.formdev.flatlaf.FlatClientProperties
@@ -111,7 +110,7 @@ private[hooktest] final class DeviceList(set: (String, Boolean) => Unit, remove:
         card.addText(name)
         card.addText(detail)
         card.addText(wrapped)
-        private val right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0)) {
+        private val right = new JPanel(null) {
             setOpaque(false)
             // The middle of each on one line
             setLayout(new BoxLayout(this, BoxLayout.X_AXIS))
@@ -156,6 +155,7 @@ private[hooktest] final class DeviceList(set: (String, Boolean) => Unit, remove:
     // enabled: whether they can be changed.
     def show(rows: Seq[Row], enabled: Boolean): Unit = {
         val ids = DeviceSettings.idSet(rows.map(_.id))
+        val before = panel.getComponents.toSeq
         cards.keys.toList.filterNot(ids.contains).foreach(id => cards.remove(id).foreach(c => panel.remove(c.card)))
         rows.zipWithIndex.foreach { case (row, i) =>
             val c = cards.getOrElseUpdate(row.id, {
@@ -166,6 +166,8 @@ private[hooktest] final class DeviceList(set: (String, Boolean) => Unit, remove:
             if (panel.getComponentZOrder(c.card) != i) panel.setComponentZOrder(c.card, i)
             c.show(row, enabled)
         }
+        // The rows may have moved under the mouse
+        if (panel.getComponents.toSeq != before) hideToolTip()
         panel.revalidate()
         panel.repaint()
     }

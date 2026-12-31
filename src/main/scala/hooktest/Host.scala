@@ -144,13 +144,13 @@ object Host {
             else if (count.getValue == 0)
                 Some(Seq.empty)
             else {
-                val list = new com.sun.jna.Memory(count.getValue.toLong * itemSize)
-                val n = u32ex.GetRawInputDeviceList(list, count, itemSize)
-                if (n >= 0)
-                    Some((0 until n).map(_.toLong * itemSize)
+                val mice = Using.resource(new com.sun.jna.Memory(count.getValue.toLong * itemSize)) { list =>
+                    val n = u32ex.GetRawInputDeviceList(list, count, itemSize)
+                    Option.when(n >= 0)((0 until n).map(_.toLong * itemSize)
                         .filter(at => list.getInt(at + 8) == WinUser.RIM_TYPEMOUSE).map(list.getLong))
-                else if (tries > 1) read(tries - 1)
-                else None
+                }
+                if (mice.isEmpty && tries > 1) read(tries - 1)
+                else mice
             }
         }
         read(3)

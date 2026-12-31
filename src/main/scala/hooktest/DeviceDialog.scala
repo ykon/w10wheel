@@ -305,7 +305,11 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     // The mapping of the device selected, in the rows
     private def showSelected(): Unit = {
         withRefreshing {
-            Seq(mappingLabel, mappingCombo).foreach(_.setVisible(selected.isDefined))
+            if (mappingCombo.isVisible != selected.isDefined) {
+                Seq(mappingLabel, mappingCombo).foreach(_.setVisible(selected.isDefined))
+                // What is under them moves
+                hideToolTip()
+            }
             if (mappingCombo.getItemCount > 0)
                 mappingCombo.setSelectedIndex(mappingChoices.indexWhere(_._1 == shownChoice))
             val targets = shownTargets
@@ -478,7 +482,9 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
             adminNote.setText(conv("Available only as administrator"))
             restartButton.setText(conv("Restart as administrator"))
             restartButton.setToolTipText(conv("Windows asks for permission (User Account Control)"))
-            shieldIcon(restartButton.getFontMetrics(restartButton.getFont).getHeight).foreach(restartButton.setIcon)
+            // Its button is not shown as administrator
+            if (!isAdmin())
+                shieldIcon(restartButton.getFontMetrics(restartButton.getFont).getHeight).foreach(restartButton.setIcon)
             enabledCheck.setText(conv("Enable button remapping"))
             deviceLabel.setText(conv("Device"))
             mappingLabel.setText(conv("Remapping"))
@@ -715,6 +721,8 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
         // In the order of Tab
         tabs.addTab("", deviceScroll)
         tabs.addTab("", remapScroll)
+        // Also by a key
+        tabs.addChangeListener(_ => hideToolTip())
 
         closeButton.addActionListener(_ => close())
         val bottom = new JPanel(new FlowLayout(FlowLayout.TRAILING, 0, 0))

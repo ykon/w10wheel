@@ -175,7 +175,7 @@ object DeviceSettings {
                     Vector.empty
             }
         storeError = None
-        setEntries(entries)
+        HookThread.call(setEntries(entries))
         stored = toLines(entries)
     }
 

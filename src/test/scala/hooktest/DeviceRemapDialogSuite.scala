@@ -8,7 +8,9 @@ package hooktest
 // The remapping in the dialog of the devices (DeviceDialog). As W10Wheel.NET tests it (W10Wheel.Tests,
 // DeviceRemapDialogTests.fs), but for what is of its windows.
 
+import java.awt.Component
 import java.nio.file.{ Files, Path }
+import javax.swing.{ JComponent, JTabbedPane }
 
 import win32ex.User32Ex._
 
@@ -572,6 +574,32 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                 assertEquals(d.choice, Some(OWN))
                 assert(d.apply())
                 assertEquals(devicesFile.filter(_.startsWith("[")), List(section(ids(1))))
+            }
+        }
+    }
+
+    // By a key, or the device removed: the mouse does not leave what the tooltip is of
+    test("the tooltip ends when the tab, the devices listed or the device selected change") {
+        withFiles(DataID.LR, ON, ballOwn) {
+            disconnect(MOUSE)
+            connectNamed(MOUSE, Some(MOUSE_ID), "Wireless" + "-" * 100 + "Receiver")
+            withDialog(Tab.Devices) { d =>
+                val t = d.d.ForTests
+                def labelIn(c: Component): JComponent =
+                    onEdt(all(c).collectFirst { case l: ShortLabel if l.isShowing || l.getToolTipText != null => l }.get)
+
+                ToolTips.assertEnds(d.d.frame, labelIn(d.cardOf(MOUSE_ID)))(t.selectTab(Tab.Remapping))
+                d.selectTab(Tab.Devices)
+                ToolTips.assertEnds(d.d.frame, labelIn(d.cardOf(MOUSE_ID))) {
+                    disconnect(MOUSE)
+                    t.refresh()
+                    assertEquals(t.list.ForTests.ids, Seq(BALL_ID))
+                }
+                connect(MOUSE, MOUSE_ID)
+                d.selectTab(Tab.Remapping)
+                moveOf(d, MOUSE)
+                ToolTips.assertEnds(d.d.frame, labelIn(d.d.frame.getContentPane.getComponent(0).asInstanceOf[JTabbedPane]
+                                                       .getComponentAt(Tab.Remapping.ordinal)))(t.selectDevice(Some(BALL_ID)))
             }
         }
     }
