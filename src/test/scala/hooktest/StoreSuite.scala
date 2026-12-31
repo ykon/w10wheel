@@ -158,7 +158,10 @@ class StoreSuite extends munit.FunSuite {
             // Not by --sendReloadProp: the dialogs tell it
             Context.reloadProperties()
             assertEquals(errors.length, 1)
-            assert(!Context.ForTests.reloadFromDialog())
+            // The change waiting is to be stored again before the error is shown
+            var shownBefore = List.empty[Int]
+            Context.ForTests.reloadFromDialog(() => shownBefore :+= errors.length)
+            assertEquals(shownBefore, List(1))
             assertEquals(errors.toList, List(errors.head, errors.head))
         }
     }

@@ -57,11 +57,11 @@ object OldSettings {
     }
 
     // key=value: the value can have spaces and "=", the key cannot. The last one of a key; "#" starts a
-    // comment.
-    private val lineReg = """^([^\s=]+)\s*=\s*(\S.*)$""".r
+    // comment. The spaces are those of W10Wheel.NET (Settings.strip, (?U)).
+    private val lineReg = """(?U)^([^\s=]+)\s*=\s*(\S.*)$""".r
 
     def parseProperties(lines: Seq[String]): Map[String, String] =
-        lines.map(_.takeWhile(_ != '#').strip).collect { case lineReg(k, v) => k -> v }.toMap
+        lines.map(l => Settings.strip(l.takeWhile(_ != '#'))).collect { case lineReg(k, v) => k -> v }.toMap
 
     // Each program in brackets (the first and the last of its line: a path can have some), then its settings
     // (key=value). Not lines of the properties: a path can have "#". A setting not valid (e.g. out of its
@@ -71,7 +71,7 @@ object OldSettings {
         import Context.ProgramList.keyOf
         val programs = mutable.LinkedHashMap.empty[String, (String, mutable.Map[String, String])]
         var current: Option[mutable.Map[String, String]] = None
-        lines.map(_.strip).foreach { l =>
+        lines.map(Settings.strip).foreach { l =>
             if (l.startsWith("[")) {
                 val entry = if (l.length > 2 && l.endsWith("]")) Apps.normalizeEntry(l.substring(1, l.length - 1)) else ""
                 val key = keyOf(entry)
@@ -86,7 +86,7 @@ object OldSettings {
             else
                 l.split("=", 2) match {
                     // The last one of a name
-                    case Array(k, v) => current.foreach(_(k.strip) = v.strip)
+                    case Array(k, v) => current.foreach(_(Settings.strip(k)) = Settings.strip(v))
                     case _ => ()
                 }
         }
@@ -127,7 +127,7 @@ object OldSettings {
     // dialog tells why). None if one has something that is not a number: it cannot be written.
     private def customTable(p: Map[String, String]): Option[(Option[Vector[Int]], Option[Vector[Double]])] = {
         def read[A](key: String, number: String => A): Option[Vector[A]] =
-            p.get(key).map(_.split(",").map(_.strip).filter(_.nonEmpty).toVector.map(number(_)))
+            p.get(key).map(_.split(",").map(Settings.strip).filter(_.nonEmpty).toVector.map(number(_)))
         try {
             val thresholds = read(DataID.customAccelThreshold, _.toInt)
             val multipliers = read(DataID.customAccelMultiplier, _.toDouble)

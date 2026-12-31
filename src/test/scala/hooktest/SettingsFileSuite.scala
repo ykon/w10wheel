@@ -455,6 +455,24 @@ class SettingsFileSuite extends munit.FunSuite {
 
     // The files of an older version
 
+    test("the spaces of the old files are those of W10Wheel.NET") {
+        inFolder { _ =>
+            val s = "\u00a0"
+            assertEquals(OldSettings.parseProperties(Seq(s"${s}a$s=${s}1$s", s"b=$s", s"c=1${s}2")),
+                         Map("a" -> "1", "c" -> s"1${s}2"))
+            // Not a space there
+            assertEquals(OldSettings.parseProperties(Seq("a=1\u001f")), Map("a" -> "1\u001f"))
+            assertEquals(OldSettings.parsePrograms(Seq(s"$s[${s}C:\\a.exe$s]$s", s"${s}verticalScrollSpeed$s=${s}50$s")),
+                         Vector("C:\\a.exe" -> ProgramSettings.Overrides(verticalScrollSpeed = Some(50))))
+            write(oldPath, s"pollTimeout=300$s\ncustomAccelThreshold=1,${s}2\ncustomAccelMultiplier=1.5$s,2.5")
+            assertLoaded(load())
+            assertEquals(timeoutIn(path), 300)
+            val settings = Settings.getProfile(Settings.getDocument, Settings.DEFAULT_PROFILE).get.getAsJsonObject("settings")
+            assertEquals(settings.get("customAccelThreshold").toString, "[1,2]")
+            assertEquals(settings.get("customAccelMultiplier").toString, "[1.5,2.5]")
+        }
+    }
+
     test("the old files are migrated once") {
         inFolder { dir =>
             write(oldPath, "pollTimeout=300")

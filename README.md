@@ -42,7 +42,7 @@ Only one of the Java, .NET and Rust versions can run at a time. To switch from a
 Run `setup.exe`. W10Wheel is installed in Program Files and added to the Start menu (administrator rights are required).
 
 - **Update**: run the new `setup.exe`. The running W10Wheel is closed automatically.
-- **Uninstall**: use Settings > Apps in Windows. The auto start registered by W10Wheel is removed too. The settings file (`.W10Wheel.json`) is kept in your user folder (`%USERPROFILE%`).
+- **Uninstall**: use Settings > Apps in Windows. The auto start registered by W10Wheel is removed too. The settings files (`.W10Wheel.*`) are kept in your user folder (`%USERPROFILE%`).
 - **Switching from the zip**: exit the zip version of W10Wheel first. If you used **Auto start** there, turn it on again on the General page of the settings in the installed W10Wheel to replace the old registration. If W10Wheel is not running as administrator, choose **Restart as administrator** on the same page first.
 
 ### Zip
@@ -50,7 +50,7 @@ Run `setup.exe`. W10Wheel is installed in Program Files and added to the Start m
 Extract it to any folder and run `W10Wheel.exe`. It needs the `app` and `runtime` folders next to it, so move the whole folder if you move it.
 
 - **Update**: exit W10Wheel, then replace the whole folder with the new one. If you use **Auto start** and extract the new version to another folder, turn it on again in the new one.
-- **Uninstall**: turn off **Auto start** if you use it, exit W10Wheel, then delete the folder. The settings file (`.W10Wheel.json`) is kept in your user folder (`%USERPROFILE%`).
+- **Uninstall**: turn off **Auto start** if you use it, exit W10Wheel, then delete the folder. The settings files (`.W10Wheel.*`) are kept in your user folder (`%USERPROFILE%`).
 
 ### SmartScreen
 

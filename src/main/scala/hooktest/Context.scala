@@ -1179,15 +1179,14 @@ object Context {
     private def onHook[T](f: => T): T =
         HookThread.call(f)
 
-    // Reload from the settings dialog: false if the file could not be read (nothing changes, why is shown)
-    private def reloadFromDialog(): Boolean = {
-        val error = tryReloadProperties()
-        error.foreach { e =>
+    // Reload from the settings dialog. If the file could not be read, nothing changes: notRead is run, then
+    // why is shown.
+    private def reloadFromDialog(notRead: () => Unit): Unit =
+        tryReloadProperties().foreach { e =>
+            notRead()
             val (heading, why) = loadErrorTexts(e)
             Dialog.errorMessage(s"$heading\n\n$why")
         }
-        error.isEmpty
-    }
 
     // The names of the profiles of the settings file, for the hook thread too (a command): replaced at each
     // load, None until the file has been read once
@@ -1775,7 +1774,7 @@ object Context {
                                    enabled = Some(() => isRead && selectedProperties != DEFAULT_DEF))
         dialog.addPropertiesButton("Open Dir", () => openPropertiesDir(), right = true)
         // The change waiting to be stored is dropped, and waits again if nothing could be loaded
-        dialog.addPropertiesButton("Reload", () => if (!reloadFromDialog()) dialog.restorePending(),
+        dialog.addPropertiesButton("Reload", () => reloadFromDialog(() => dialog.restorePending()),
                                    dropPendingIf = Some(() => canReloadFromDialog()), right = true)
         dialog.addBottomButton("Reset to defaults", () => resetSettings(owner))
         // Instead of the hint that the changes are stored (storeStatus)
@@ -2758,7 +2757,7 @@ object Context {
             applyDevices()
         }
         // Reload of the settings dialog
-        def reloadFromDialog(): Boolean = Context.reloadFromDialog()
+        def reloadFromDialog(notRead: () => Unit): Unit = Context.reloadFromDialog(notRead)
         // As by Exit (exitAction), without ending the loop
         def setExitRequested(b: Boolean): Unit = exitRequested = b
         // As before the first load (at startup)

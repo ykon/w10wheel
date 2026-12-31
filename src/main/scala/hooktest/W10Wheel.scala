@@ -123,7 +123,7 @@ object W10Wheel {
             case "--sendPause" :: rest => Some(W10Message.sendPause(getBool(rest)))
             case "--sendReloadProp" :: _ => Some(W10Message.sendReloadProp)
             case "--sendInitState" :: _ => Some(W10Message.sendInitState)
-            case "--sendLoadProp" :: name :: _ if !name.isBlank => Some(W10Message.sendLoadProp(name))
+            case "--sendLoadProp" :: name :: _ if !Settings.isBlank(name) => Some(W10Message.sendLoadProp(name))
             case "--sendLoadProp" :: _ => noPropertiesName(); None
             // Not a command for the users: the old instance is exiting (see lockInstance)
             case Admin.RESTART_ADMIN_ARG :: rest =>
