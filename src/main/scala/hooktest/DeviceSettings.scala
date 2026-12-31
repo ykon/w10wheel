@@ -45,7 +45,8 @@ object DeviceSettings {
         settingOf(line).exists(_._1 == name)
 
     // The sections as those of the programs (ProgramSettings.parse): the lines after a device already
-    // in, a line in brackets that is not valid, or before the first device, are dropped
+    // in, a line in brackets that is not valid, or before the first device, are dropped. A device with
+    // nothing set is not kept.
     def parse(lines: Seq[String]): Entries = {
         import scala.collection.mutable
         val entries = mutable.ArrayBuffer.empty[(String, mutable.ArrayBuffer[String])]
@@ -66,7 +67,7 @@ object DeviceSettings {
             else if (l.nonEmpty)
                 current.foreach(_ += l)
         }
-        entries.map { case (id, ls) => Entry(id, ls.toVector) }.toVector
+        entries.collect { case (id, ls) if ls.nonEmpty => Entry(id, ls.toVector) }.toVector
     }
 
     // An empty line between the devices. A device with nothing set is not written.

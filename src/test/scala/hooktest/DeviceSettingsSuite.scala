@@ -32,7 +32,7 @@ class DeviceSettingsSuite extends munit.FunSuite {
     }
 
     test("a device is used for scrolling unless its scroll is false") {
-        def scrolls(lines: String*) = isScroll(parse(section(A) +: lines).head)
+        def scrolls(lines: String*) = parse(section(A) +: lines).forall(isScroll)
         assert(!scrolls("scroll=false"))
         assert(!scrolls(" scroll = FALSE "))
         assert(!scrolls("scroll=true", "scroll=false"))
@@ -74,7 +74,10 @@ class DeviceSettingsSuite extends munit.FunSuite {
     test("a device with nothing set is not kept") {
         assert(withScroll(A, true, Vector.empty).isEmpty)
         assert(withScroll(A, true, withScroll(A, false, Vector.empty)).isEmpty)
-        assert(toLines(parse(Seq(section(A), section(B)))).isEmpty)
+        // Nor read: it would be listed, and its deletion would change nothing to store
+        assertEquals(parse(Seq(section(A), section(B))), Vector.empty)
+        // The lines of the same device after it are dropped still
+        assertEquals(parse(Seq(section(A), section(B), section(A), "scroll=false")), Vector.empty)
     }
 
     test("the file is written when a device is changed, and deleted when none is set") {

@@ -144,6 +144,12 @@ class DeviceListSuite extends munit.FunSuite {
         }
     }
 
+    test("a device with nothing set in the file is not listed") {
+        withList(writeLines(devicesPath, List(section(BALL_ID), "") ++ mouseOff)) { d =>
+            assertEquals(d.listed, Seq((List("Not connected", MOUSE_ID), false)))
+        }
+    }
+
     test("the settings of a device not connected are deleted by its button, once confirmed") {
         val ball = List(section(BALL_ID), "remap=none")
         val old = ball ++ List("", section(MOUSE_ID), "scroll=false", "remap=own", "right=Middle", "middle=Right")
