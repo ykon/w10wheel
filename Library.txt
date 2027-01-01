@@ -9,3 +9,6 @@ https://www.formdev.com/flatlaf/
 
 Gson
 https://github.com/google/gson
+
+Error Prone Annotations
+https://github.com/google/error-prone
