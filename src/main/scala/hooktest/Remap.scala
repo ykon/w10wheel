@@ -35,9 +35,12 @@ object Remap {
     }
 
     // Why the mapping of a device does not work: the trigger takes one of its buttons (it works again
-    // with another trigger), or what is in the file is not valid (until it is applied again)
+    // with another trigger), it leaves no left or right button (applied while it was not checked, or
+    // changed in the file: the message of validate), or a value of it in the file is not valid (both until
+    // it is applied again)
     enum Stopped {
         case ByTrigger(button: Int)
+        case NoButton(msg: String)
         case InvalidFile
     }
 
@@ -137,12 +140,18 @@ object Remap {
     def conflictMessage(button: Int): String =
         s"${buttonLabel(button)} conflicts with the trigger"
 
-    def pausedMessage(button: Int): String =
-        s"Remapping is paused: ${conflictMessage(button)}"
+    private def pausedFor(reason: String): String = s"Remapping is paused: $reason"
+    def pausedMessage(button: Int): String = pausedFor(conflictMessage(button))
 
-    // The same for the mapping of a device
-    def devicePausedMessage(button: Int): String =
-        s"The mapping of a device is paused: ${conflictMessage(button)}"
+    // The same for the mapping of a device, not that of which
+    private def devicePausedFor(reason: String): String = s"The mapping of a device is paused: $reason"
+
+    // Why the mapping of the device shown does not work
+    def stoppedMessage(stopped: Stopped): String = stopped match {
+        case Stopped.ByTrigger(button) => pausedMessage(button)
+        case Stopped.NoButton(msg) => pausedFor(msg)
+        case Stopped.InvalidFile => "The settings file contains invalid settings: this device is not remapped"
+    }
 
     // Why the targets cannot be applied (an English text), None if they can: Left and Right must
     // each come from some button. consumed: the button the scroll trigger takes (it scrolls, it is
@@ -207,26 +216,26 @@ object Remap {
 
     // The mappings in use, and whether each works: replaced whole. suspendedBy: the button the trigger
     // takes while it suspends the common mapping (None: not suspended), kept so that the paused message
-    // names the button that suspended it.
+    // names the button that suspended it. excluded: the devices that W10Wheel is not used with
+    // (DeviceSettings.isExcluded), in upper case (idsOf): no mapping works on them.
     private final case class Maps(common: Config, isCommonActive: Boolean, suspendedBy: Option[Int],
-                                  devices: Vector[DeviceMap]) {
+                                  devices: Vector[DeviceMap], excluded: Set[String]) {
         val byId: TreeMap[String, DeviceMap] = DeviceSettings.idMap(devices.map(d => d.id -> d))
         val isAnyActive: Boolean = isCommonActive || devices.exists(_.isActive)
-        // Which mappings work: the common one, and those of the devices
-        def active: (Boolean, Set[String]) =
-            (isCommonActive, devices.filter(_.isActive).map(_.id.toUpperCase(java.util.Locale.ROOT)).toSet)
+        // Which mappings work: the common one, and on which devices it does not, and those of the devices
+        def active: (Boolean, Set[String], Set[String]) =
+            (isCommonActive, if (isCommonActive) excluded else Set.empty, idsOf(devices.filter(_.isActive).map(_.id)))
     }
+
+    private def upperId(id: String): String = id.toUpperCase(java.util.Locale.ROOT)
+    private def idsOf(ids: Vector[String]): Set[String] = ids.map(upperId).toSet
 
     // The mappings are changed on the hook thread (applyInternal, setScrollTrigger, devicesChanged), and
     // read there by the hooks and on the Swing thread by the dialogs: with no lock (HookThread).
     private object State {
-        @volatile var maps = Maps(defaultConfig, false, None, Vector.empty)
+        @volatile var maps = Maps(defaultConfig, false, None, Vector.empty, Set.empty)
         @volatile var consumedButton: Option[Int] = None
     }
-
-    // The button the trigger takes on a device: none on one not used for scrolling
-    private def consumedOf(id: String): Option[Int] =
-        if (DeviceSettings.isExcluded(id)) None else State.consumedButton
 
     def validate(targets: Seq[Target]): Option[String] =
         validateWithConsumed(State.consumedButton, targets)
@@ -245,19 +254,21 @@ object Remap {
 
     private def hasMapping(targets: Seq[Target]): Boolean = targets.exists(_ != Target.NoChange)
 
+    // That of a device that W10Wheel is not used with is kept, but does not work. Left and Right are looked
+    // for only while remapping is on, and W10Wheel is used with the device.
     private[hooktest] def deviceMapOf(enabled: Boolean, d: DeviceSettings.Device): Option[DeviceMap] = {
         val (choice, targets, hasInvalidValue) = readDevice(d)
         if (choice == Choice.Common)
             None
         else {
-            // Left and Right are looked for only while remapping is on, as in the common mapping
-            val isInvalid = hasInvalidValue || (enabled && validateWithConsumed(None, targets).isDefined)
+            val works = enabled && d.isScroll
             val stopped =
-                if (isInvalid) Some(Stopped.InvalidFile)
-                else consumedOf(d.id).filter(b => enabled && validateWithConsumed(Some(b), targets).isDefined)
-                    .map(Stopped.ByTrigger(_))
+                if (hasInvalidValue) Some(Stopped.InvalidFile)
+                else if (!works) None
+                else validateWithConsumed(None, targets).map(Stopped.NoButton(_)).orElse(
+                    State.consumedButton.filter(_ => validate(targets).isDefined).map(Stopped.ByTrigger(_)))
             Some(DeviceMap(d.id, choice, targets, hasInvalidValue, stopped,
-                           enabled && stopped.isEmpty && hasMapping(targets)))
+                           works && stopped.isEmpty && hasMapping(targets)))
         }
     }
 
@@ -269,7 +280,8 @@ object Remap {
         val maps = Maps(common,
                         isCommonActive = hasCommon && !conflict,
                         suspendedBy = if (conflict) State.consumedButton else None,
-                        devices = DeviceSettings.getDevices.flatMap(deviceMapOf(common.enabled, _)))
+                        devices = DeviceSettings.getDevices.flatMap(deviceMapOf(common.enabled, _)),
+                        excluded = idsOf(DeviceSettings.getDevices.filterNot(_.isScroll).map(_.id)))
         val changed = maps.active != State.maps.active
         State.maps = maps
         changed
@@ -301,7 +313,7 @@ object Remap {
         recompute()
     }
 
-    // A device used for scrolling or not any more, or its settings removed (on the hook thread)
+    // W10Wheel used with a device or not any more, or its settings removed (on the hook thread)
     def devicesChanged(): Unit = recompute()
 
     def isSuspendedByTriggerConflict: Boolean =
@@ -313,7 +325,24 @@ object Remap {
 
     // The same for the mappings of the devices, not that of which: None if the trigger suspends none
     def getDevicePausedMessage: Option[String] =
-        State.maps.devices.flatMap(_.stopped).collectFirst { case Stopped.ByTrigger(b) => devicePausedMessage(b) }
+        State.maps.devices.flatMap(_.stopped).collectFirst {
+            case Stopped.ByTrigger(b) => devicePausedFor(conflictMessage(b))
+        }
+
+    // The same for whatever stops one of them, while remapping is on and W10Wheel is used with the device.
+    // With several stopped, that of the device of an ID first.
+    def getDeviceStoppedMessage(first: Option[String]): Option[String] = {
+        val maps = State.maps
+        def reasonOf(d: DeviceMap): Option[String] =
+            d.stopped.filterNot(_ => maps.excluded.contains(upperId(d.id))).map {
+                case Stopped.ByTrigger(b) => devicePausedFor(conflictMessage(b))
+                case Stopped.NoButton(msg) => devicePausedFor(msg)
+                case Stopped.InvalidFile => devicePausedFor("The settings file contains invalid settings")
+            }
+        if (!maps.common.enabled) None
+        else first.flatMap(maps.byId.get).flatMap(reasonOf)
+            .orElse(maps.devices.flatMap(reasonOf).headOption)
+    }
 
     // Fast path for the hook thread: no allocation when inactive or not administrator. Any of the
     // mappings.
@@ -324,9 +353,12 @@ object Remap {
     def needsDevices: Boolean =
         State.maps.devices.nonEmpty && isActive
 
-    // The target of a button of a device (its ID, None if not known: the common mapping)
+    // The target of a button of a device (its ID, None if not known: the common mapping): none on one that
+    // W10Wheel is not used with
     def getTargetOf(id: Option[String], button: Int): Target = {
         if (button < 0 || button >= BUTTON_COUNT || !isActive)
+            Target.NoChange
+        else if (id.exists(DeviceSettings.isExcluded))
             Target.NoChange
         else {
             val maps = State.maps
@@ -385,7 +417,7 @@ object Remap {
     // Why changes cannot be applied, each with the ID of its device (None: the common mapping). Those not
     // changed are not looked at (one may be stopped by the trigger: it stays so), but when remapping is
     // turned on: all of them then, except a device whose values in the file are not valid (it stays
-    // stopped).
+    // stopped). Nor is a device that W10Wheel is not used with: its mapping does not work.
     def validateChanges(config: Config, changes: Seq[DeviceChange]): Seq[(Option[String], String)] = {
         if (!config.enabled)
             Seq.empty
@@ -403,8 +435,8 @@ object Remap {
                     maps.devices.filter(d => d.choice == Choice.Own && !d.hasInvalidValue && !isChanged(d.id))
                         .map(d => d.id -> d.targets)
                  else Seq.empty)
-            ofCommon ++ own.flatMap { case (id, targets) =>
-                validateWithConsumed(consumedOf(id), targets).map(Some(id) -> _)
+            ofCommon ++ own.filterNot(d => DeviceSettings.isExcluded(d._1)).flatMap { case (id, targets) =>
+                validate(targets).map(Some(id) -> _)
             }
         }
     }

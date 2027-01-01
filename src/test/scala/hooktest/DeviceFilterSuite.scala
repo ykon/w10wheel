@@ -5,8 +5,8 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-// The input of two devices, a trackball used for scrolling and a mouse that is not (Devices,
-// DeviceFilter), as it comes from the hook and from RawInput. As W10Wheel.NET tests it
+// The input of two devices, a trackball that W10Wheel is used with and a mouse turned off
+// (Devices, DeviceFilter), as it comes from the hook and from RawInput. As W10Wheel.NET tests it
 // (W10Wheel.Tests, DeviceFilterTests.fs).
 
 import com.sun.jna.platform.win32.WinUser.INPUT
@@ -23,12 +23,18 @@ class DeviceFilterSuite extends munit.FunSuite {
     private val MIDDLE = "MiddleTrigger"
     private val LR = "LRTrigger"
 
-    // Both connected, the mouse not used for scrolling
+    // Both connected, the mouse turned off
     private def setup(trigger: String): Unit = {
         reset(trigger, DataID.None)
         connect(BALL, BALL_ID)
         connect(MOUSE, MOUSE_ID)
         setExcluded(MOUSE_ID)
+    }
+
+    // Both used, still told apart: by a third one that is not
+    private def useBoth(): Unit = {
+        connect(303, """HID\VID_0003&PID_0003&REV_0100""")
+        setExcluded("""HID\VID_0003&PID_0003&REV_0100""")
     }
 
     private def is(expected: Decision, actual: Decision)(using munit.Location): Unit = assertEquals(actual, expected)
@@ -59,7 +65,7 @@ class DeviceFilterSuite extends munit.FunSuite {
         assertEquals(rawTaken, 0)
     }
 
-    test("RawInput is received always while a device is not used, not while paused") {
+    test("RawInput is received always while a device is turned off, not while paused") {
         setup(MIDDLE)
         assertEquals(rawRegistered, always)
         // Scroll mode does not change it
@@ -128,7 +134,7 @@ class DeviceFilterSuite extends munit.FunSuite {
         assertEquals(takeAppLog().filter(_._1 == Middle), List((Middle, true), (Middle, false), (Middle, true), (Middle, false)))
     }
 
-    test("a device not known is used for scrolling") {
+    test("a device not known is taken to be turned on") {
         setup(MIDDLE)
         // Its ID cannot be read, or its input has no device (a touchpad)
         connectNamed(303L, None, "")
@@ -227,12 +233,15 @@ class DeviceFilterSuite extends munit.FunSuite {
         is(Pass, upBy(MOUSE, Left, 10, 10, 1400))
     }
 
-    test("the mapping is applied to the buttons of the mouse") {
+    test("the mapping is not applied to the buttons of the mouse") {
         setup(MIDDLE)
         Remap.ForTests.setConfig(Remap.Config(true, Vector(Remap.Target.NoChange, Remap.Target.NoChange, Remap.Target.NoChange, Remap.Target.Button(1), Remap.Target.NoChange)))
         try {
-            is(Suppress, downBy(MOUSE, X1, 10, 10, 1000))
-            is(Suppress, upBy(MOUSE, X1, 10, 10, 1100))
+            is(Pass, downBy(MOUSE, X1, 10, 10, 1000))
+            is(Pass, upBy(MOUSE, X1, 10, 10, 1100))
+            noButtonSent()
+            is(Suppress, downBy(BALL, X1, 10, 10, 2000))
+            is(Suppress, upBy(BALL, X1, 10, 10, 2100))
             assertButtonsSent(List((Right, true), (Right, false)))
         }
         finally {
@@ -588,7 +597,7 @@ class DeviceFilterSuite extends munit.FunSuite {
 
     // The devices
 
-    test("the ID of a device is looked up on another thread, the device used for scrolling until then") {
+    test("the ID of a device is looked up on another thread, the device taken to be turned on until then") {
         reset(MIDDLE, DataID.None)
         keepApart = true
         connect(MOUSE, MOUSE_ID)
@@ -760,6 +769,7 @@ class DeviceFilterSuite extends munit.FunSuite {
 
     test("a remapped button is released when its device is removed, those of the other are not") {
         setup(MIDDLE)
+        useBoth()
         Remap.ForTests.setConfig(Remap.Config(true, Vector(Remap.Target.NoChange, Remap.Target.NoChange, Remap.Target.NoChange, Remap.Target.Button(1), Remap.Target.Button(0))))
         try {
             is(Suppress, downBy(MOUSE, X1, 10, 10, 1000))
@@ -777,6 +787,7 @@ class DeviceFilterSuite extends munit.FunSuite {
 
     test("only the button of the press now is released when its device is removed, not that of an earlier one") {
         setup("LX1Trigger")
+        useBoth()
         // Resent alone, the state initialized before its up, which passes: nothing is left of it
         is(Suppress, downBy(BALL, X1, 10, 10, 1000))
         assert(waitTimesOut())
@@ -785,7 +796,8 @@ class DeviceFilterSuite extends munit.FunSuite {
         is(Pass, receive(sent.head))
         Context.initState
         is(Pass, upBy(BALL, X1, 10, 10, 1500))
-        // The same button of the mouse, remapped
+        // The same button of the mouse, remapped (not held back by the trigger)
+        Context.ForTests.setTrigger(DataID.LR)
         Remap.ForTests.setConfig(Remap.Config(true, Vector(Remap.Target.NoChange, Remap.Target.NoChange, Remap.Target.NoChange, Remap.Target.Button(1), Remap.Target.NoChange)))
         try {
             is(Suppress, downBy(MOUSE, X1, 10, 10, 2000))
@@ -801,8 +813,7 @@ class DeviceFilterSuite extends munit.FunSuite {
     test("the scroll mode of the double trigger pressed on two devices ends when either is removed") {
         for ((removed, left) <- List((BALL, MOUSE), (MOUSE, BALL))) {
             setup(LR)
-            connect(303, """HID\VID_0003&PID_0003&REV_0100""")
-            setExcluded("""HID\VID_0003&PID_0003&REV_0100""")
+            useBoth()
             is(Suppress, downBy(BALL, Left, 10, 10, 1000))
             is(Suppress, downBy(MOUSE, Right, 10, 10, 1050))
             scrolling()
@@ -853,7 +864,7 @@ class DeviceFilterSuite extends munit.FunSuite {
             try {
                 is(Suppress, downBy(BALL, X1, 10, 10, 1000))
                 assertButtonsSent(List((Right, true)))
-                // The last device not used is used
+                // The last device turned off is turned on
                 setExcluded()
                 if (reopened) Devices.setShown(false)
                 is(Suppress, upBy(BALL, X1, 10, 10, 1500))

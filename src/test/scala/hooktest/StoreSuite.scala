@@ -431,7 +431,7 @@ class StoreSuite extends munit.FunSuite {
     }
 
     test("a Reload applies the devices and the profile in one step: no press is handled with a part of them") {
-        // A device used for scrolling from now on, and no LR trigger any more: a left press in between
+        // A device turned on from now on, and no LR trigger any more: a left press in between
         // would wait for the LR trigger, and be lost with it
         import DeviceFiles._
         import Harness.Button.Left

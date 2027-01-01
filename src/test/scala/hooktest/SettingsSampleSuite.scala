@@ -189,7 +189,7 @@ class SettingsSampleSuite extends munit.FunSuite {
         val devices = DeviceSettings.read(root).map { device =>
             val (choice, targets) = Remap.deviceMapOf(isOn, device) match {
                 case None => ("common", Vector.empty)
-                case Some(d) if d.stopped.contains(Stopped.InvalidFile) => ("invalid", Vector.empty)
+                case Some(Remap.DeviceMap(stopped = Some(Stopped.InvalidFile | Stopped.NoButton(_)))) => ("invalid", Vector.empty)
                 case Some(d) if d.choice == Choice.Off => ("none", Vector.empty)
                 case Some(d) => ("own", targetNodes(d.targets))
             }
