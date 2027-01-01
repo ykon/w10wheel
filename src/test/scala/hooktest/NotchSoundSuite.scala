@@ -8,10 +8,8 @@ package hooktest
 // The notch sound (NotchSound): its clicks as synthesized, and the notches of Real Wheel Mode played
 // (Host.playNotches, recorded by the harness: nothing is played). As W10Wheel.NET's NotchSoundTests.
 
-import java.io.File
 import java.nio.{ ByteBuffer, ByteOrder }
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 
 import com.sun.jna.platform.win32.WinUser.INPUT
 
@@ -20,6 +18,7 @@ import win32ex.User32Ex._
 import Harness._
 import Harness.Button._
 import NotchSound.Kind
+import SettingsFiles._
 
 class NotchSoundSuite extends munit.FunSuite {
     private val kinds = Kind.values.toSeq
@@ -131,23 +130,9 @@ class NotchSoundSuite extends munit.FunSuite {
             assertEquals(scroll(Seq((d, d))), (256, 256))
     }
 
-    // The Default properties loaded from the folder of the tests emptied (see StoreSuite): the
-    // default values
-    private def loadEmpty(): Unit = {
-        reset(DataID.Middle, DataID.None)
-        Option(new File(Properties.USER_DIR).listFiles()).getOrElse(Array.empty[File]).foreach { f =>
-            f.setWritable(true)
-            f.delete()
-        }
-        Context.setSelectedProperties(Properties.DEFAULT_DEF)
-        Context.loadProperties
-    }
-
-    private def propertiesPath = Properties.getPath(Properties.DEFAULT_DEF)
-
-    // Their file written with these lines, then reloaded (the settings before are not reset)
+    // The file written with these settings, then reloaded (the settings before are not reset)
     private def reloadLines(lines: Seq[String]): Unit = {
-        Files.writeString(propertiesPath, lines.mkString("\r\n") + "\r\n")
+        writeProfile(DEFAULT, lines*)
         assert(Context.ForTests.reloadProperties())
     }
 
@@ -156,11 +141,8 @@ class NotchSoundSuite extends munit.FunSuite {
     private val NOT_DEFAULTS = Seq("notchSound=true", "notchSoundType=Plastic", "notchSoundVolume=80")
 
     test("the notch sound settings are loaded, an invalid one is its default, and Reset sets them back") {
+        reset(DataID.Middle, DataID.None)
         loadEmpty()
-        // The defaults kept at the start (Harness), before the tests changed any setting
-        assertEquals(Context.ForTests.defaultSetting(DataID.notchSound), Some("false"))
-        assertEquals(Context.ForTests.defaultSetting(DataID.notchSoundType), Some(DataID.Ratchet))
-        assertEquals(Context.ForTests.defaultSetting(DataID.notchSoundVolume), Some("50"))
         assertEquals(settings, (false, Kind.Ratchet, 50))
 
         reloadLines(NOT_DEFAULTS)
@@ -179,10 +161,10 @@ class NotchSoundSuite extends munit.FunSuite {
         Context.ForTests.setBoolean(DataID.notchSound, true)
         Context.ForTests.setNumber(DataID.notchSoundVolume, 1)
         Context.storeProperties
-        val text = Files.readString(propertiesPath)
-        assert(text.contains("notchSound=true"), text)
-        assert(text.contains("notchSoundType=Click"), text)
-        assert(text.contains("notchSoundVolume=1"), text)
+        val stored = storedSettings(DEFAULT)
+        assert(stored.contains("notchSound=true"), stored)
+        assert(stored.contains("notchSoundType=Click"), stored)
+        assert(stored.contains("notchSoundVolume=1"), stored)
         assert(Context.ForTests.reloadProperties())
         assertEquals(settings, (true, Kind.Click, 1))
 

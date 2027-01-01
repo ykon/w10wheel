@@ -11,15 +11,12 @@ package hooktest
 
 import java.awt.{ Component, Container, Dimension, Window }
 import java.awt.event.ActionEvent
-import java.io.File
-import java.nio.file.{ Files, Path }
 import javax.swing._
-
-import scala.jdk.CollectionConverters._
 
 import com.formdev.flatlaf.{ FlatClientProperties, FlatLightLaf }
 
 import ProgramSettings._
+import SettingsFiles._
 
 class ProgramSettingsDialogSuite extends munit.FunSuite {
     private var before: LookAndFeel = null
@@ -49,11 +46,6 @@ class ProgramSettingsDialogSuite extends munit.FunSuite {
     private def set(programs: (String, Overrides)*): Unit = Context.ForTests.setProgramSettings(programs*)
     private def programs: Programs = Context.programSettings.programs
     private def ownOf(entry: String): Overrides = ProgramSettings.find(entry, programs)
-
-    private def fileOf(name: String): Path = Properties.getPath(name)
-    private def programsOf(name: String): Path = Properties.getListPath(Properties.PROGRAMS_EXT, name)
-    private def deleteFiles(): Unit =
-        Option(new File(Properties.USER_DIR).listFiles()).getOrElse(Array.empty[File]).foreach(_.delete())
 
     private val PAGE = "Program Settings"
     private val HINT = "Select one program to change its settings"
@@ -141,11 +133,12 @@ class ProgramSettingsDialogSuite extends munit.FunSuite {
     private def load(language: String): Unit = {
         Harness.reset(DataID.RightDrag, DataID.None)
         deleteFiles()
-        Files.writeString(fileOf(Properties.DEFAULT_DEF), s"uiLanguage=$language\n")
-        Context.setSelectedProperties(Properties.DEFAULT_DEF)
-        Context.loadProperties
-        deleteFiles()
+        writeProfile(DEFAULT, s"uiLanguage=$language")
+        loadProfile(DEFAULT)
         Harness.reset(DataID.RightDrag, DataID.None)
+        deleteFiles()
+        // Read with no file: the changes are stored
+        Context.ForTests.loadDevices()
     }
 
     // The settings dialog in English, in the folder of the tests, with the settings made by prepare, a
@@ -207,7 +200,7 @@ class ProgramSettingsDialogSuite extends munit.FunSuite {
             assertEquals(d.names, Nil)
             // Nothing set by showing them
             assertEquals(programs, Vector(A -> NoOverrides, B -> Overrides(verticalScrollSpeed = Some(50))))
-            assert(!Files.exists(fileOf(Properties.DEFAULT_DEF)))
+            assertEquals(storedSettings(DEFAULT), Nil)
             // The last ones removed
             onEdt(d.components.collect { case b: JButton if b.getText == "Remove" && d.isShown(b) => b }.head.doClick(0))
             d.pump()
@@ -231,7 +224,7 @@ class ProgramSettingsDialogSuite extends munit.FunSuite {
                                              horizontalScroll = Some(false)))
             assertEquals(ownOf(B), NoOverrides)
             // Stored at once
-            assertEquals(parse(Files.readAllLines(programsOf(Properties.DEFAULT_DEF)).asScala.toSeq), programs)
+            assertEquals(storedPrograms(DEFAULT), programs)
             // Its own value until the global one is chosen
             d.choose(H, 0)
             assertEquals(ownOf(A).horizontalScroll, None)
@@ -322,8 +315,11 @@ class ProgramSettingsDialogSuite extends munit.FunSuite {
     test("the settings shown follow a load with the same programs, and change nothing") {
         withPrograms(A -> Overrides(verticalScrollSpeed = Some(50)), B -> NoOverrides) { d =>
             val other = Vector(A -> Overrides(verticalScrollSpeed = Some(150), realWheelMode = Some(true)), B -> NoOverrides)
-            Files.writeString(fileOf("Test"), "uiLanguage=en\nverticalScrollSpeed=80\npollTimeout=300\n")
-            Files.write(programsOf("Test"), toLines(other).asJava)
+            onEdt(Context.storeProperties)
+            writeProfile("Test", "uiLanguage=en", "verticalScrollSpeed=80", "pollTimeout=300")
+            writePrograms("Test", other*)
+            assert(onEdt(Context.ForTests.reloadProperties()))
+            d.pump()
             d.select(0)
             onEdt(Context.switchPropertiesTo("Test"))
             d.refresh()
@@ -379,9 +375,7 @@ class ProgramSettingsDialogSuite extends munit.FunSuite {
 
     test("each text of the page has its translation") {
         for (text <- Seq(PAGE, "Settings by Program", HINT, "Settings of {0}", "Global setting ({0})", "On", "Off", "Custom",
-                         "Speed", "Select windows to add", "Select programs to add",
-                         "The program settings file could not be read: changes are not saved",
-                         "The changes could not be saved to the program settings file") ++ NAMES)
+                         "Speed", "Select windows to add", "Select programs to add") ++ NAMES)
             assertNotEquals(Locale.convLang(DataID.Japanese, text), text)
     }
 

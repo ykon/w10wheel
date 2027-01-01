@@ -5,16 +5,15 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import java.nio.file.{ NoSuchFileException, NotDirectoryException, Path, Paths }
-
 import scala.collection.immutable.TreeMap
 
+import com.google.gson.JsonObject
+
 // The mouse buttons replaced with other buttons (as X-Mouse Button Control assigns them), as in
-// W10Wheel.NET (Remap.fs). The buttons: 0 left, 1 right, 2 middle, 3 X1, 4 X2. The mapping common
-// to the devices is saved in a file of its own (.W10Wheel.remap in Properties.USER_DIR, shared with
-// W10Wheel.NET and by all the properties), read at startup and written by Apply in the dialog of the
-// devices. A device can have its own mapping, or none (DeviceSettings). It works only
-// as administrator (isActive): otherwise a button replaced over the window of a program running as
+// W10Wheel.NET (Remap.fs). The buttons: 0 left, 1 right, 2 middle, 3 X1, 4 X2. The mapping common to the
+// devices is in the settings file (Settings), common to all the profiles too, and written by Apply in the
+// dialog of the devices. A device can have its own mapping, or none (DeviceSettings). It works only as
+// administrator (isActive): otherwise a button replaced over the window of a program running as
 // administrator would be lost (Windows does not pass the input sent to it).
 object Remap {
     private val logger = Logger.getLogger()
@@ -29,11 +28,6 @@ object Remap {
 
     // targets: one for each button (BUTTON_COUNT)
     final case class Config(enabled: Boolean, targets: Vector[Target])
-
-    enum LoadError {
-        case ReadError(e: Throwable)
-        case InvalidFile(msg: String)
-    }
 
     // The mapping that a device uses: that common to all, its own, or none (its buttons as they are)
     enum Choice {
@@ -55,17 +49,13 @@ object Remap {
     // A change of the mapping of a device, to be applied (targets: only for its own)
     final case class DeviceChange(id: String, choice: Choice, targets: Vector[Target])
 
-    // What could not be applied: refused (validateChanges), nothing done as the file of the devices
-    // could not be written, or only the changes of the devices done, if any (hasAppliedDevices)
+    // Why nothing was applied: refused (validateChanges), or the settings file could not be written
     enum ApplyError {
         case Refused(msg: String)
-        case DevicesNotStored(e: Throwable)
-        case CommonNotStored(e: Throwable, hasAppliedDevices: Boolean)
+        case NotStored(e: Throwable)
     }
 
-    private val KEY_ENABLED = "enabled"
-
-    private val buttonKeys = Vector("left", "right", "middle", "x1", "x2")
+    private val buttonKeys = Settings.BUTTONS
     private val buttonNames = Vector("Left", "Right", "Middle", "X1", "X2")
     private val buttonLabels = Vector("Left Button", "Right Button", "Middle Button", "X1 Button", "X2 Button")
     private val targetLabels = Vector("Left", "Right", "Middle", "X1 (Back)", "X2 (Forward)")
@@ -103,8 +93,8 @@ object Remap {
         case Target.Disabled => "Disable"
     }
 
-    private def tryParseTarget(raw: String): Option[Target] = {
-        val s = raw.trim
+    // Not valid with spaces at its ends (the files of an older version are read without them: OldSettings)
+    private def tryParseTarget(s: String): Option[Target] = {
         if (s.equalsIgnoreCase("NoChange")) Some(Target.NoChange)
         else if (s.equalsIgnoreCase("Disabled")) Some(Target.Disabled)
         else buttonNames.indexWhere(_.equalsIgnoreCase(s)) match {
@@ -186,17 +176,13 @@ object Remap {
     def validateForTrigger(trigger: Trigger, targets: Seq[Target]): Option[String] =
         validateWithConsumed(consumedButtonOfTrigger(trigger), targets)
 
-    def getFilePath: Path =
-        Paths.get(Properties.USER_DIR, s"${Properties.PROP_NAME}.remap")
-
-    // The settings of a device (DeviceSettings) that are its mapping
+    // The setting of a device (DeviceSettings) that is the choice of its mapping
     private val KEY_REMAP = "remap"
-    private val deviceKeys = KEY_REMAP +: buttonKeys
 
-    // The mapping of a device as it is in its entry: its choice, its targets, and whether a value is not
-    // valid. The common one if it is not set, or not valid.
-    private def readDevice(e: DeviceSettings.Entry): (Choice, Vector[Target], Boolean) = {
-        val choice = DeviceSettings.valueOf(KEY_REMAP, e) match {
+    // The mapping of a device: its choice, its targets, and whether a value is not valid. The common one if
+    // it is not set, or not valid.
+    private def readDevice(d: DeviceSettings.Device): (Choice, Vector[Target], Boolean) = {
+        val choice = d.remap.get(KEY_REMAP) match {
             case Some(v) if v.equalsIgnoreCase("own") => Choice.Own
             case Some(v) if v.equalsIgnoreCase("none") => Choice.Off
             case _ => Choice.Common
@@ -205,17 +191,17 @@ object Remap {
             (choice, noTargets, false)
         else {
             // None: not set, Some(None): not valid
-            val read = buttonKeys.map(k => DeviceSettings.valueOf(k, e).map(tryParseTarget))
+            val read = buttonKeys.map(k => d.remap.get(k).map(tryParseTarget))
             (choice, normalizeTargets(read.map(_.flatten.getOrElse(Target.NoChange))), read.contains(Some(None)))
         }
     }
 
-    private def linesOfDevice(c: DeviceChange): Vector[String] = c.choice match {
+    private def valuesOfDevice(c: DeviceChange): Vector[(String, String)] = c.choice match {
         case Choice.Common => Vector.empty
-        case Choice.Off => Vector(s"$KEY_REMAP=none")
+        case Choice.Off => Vector(KEY_REMAP -> "none")
         case Choice.Own =>
-            s"$KEY_REMAP=own" +: normalizeTargets(c.targets).zipWithIndex.collect {
-                case (t, i) if t != Target.NoChange => s"${buttonKey(i)}=${targetValue(t)}"
+            (KEY_REMAP -> "own") +: normalizeTargets(c.targets).zipWithIndex.collect {
+                case (t, i) if t != Target.NoChange => buttonKey(i) -> targetValue(t)
             }
     }
 
@@ -231,9 +217,8 @@ object Remap {
             (isCommonActive, devices.filter(_.isActive).map(_.id.toUpperCase(java.util.Locale.ROOT)).toSet)
     }
 
-    // The mappings are changed on the hook thread (applyInternal, setScrollTrigger, devicesChanged; the
-    // load at startup, before the mouse hook), and read there by the hooks and on the Swing thread by
-    // the dialogs: with no lock (HookThread).
+    // The mappings are changed on the hook thread (applyInternal, setScrollTrigger, devicesChanged), and
+    // read there by the hooks and on the Swing thread by the dialogs: with no lock (HookThread).
     private object State {
         @volatile var maps = Maps(defaultConfig, false, None, Vector.empty)
         @volatile var consumedButton: Option[Int] = None
@@ -249,7 +234,8 @@ object Remap {
     def validateConfig(config: Config): Option[String] =
         if (!config.enabled) None else validate(config.targets)
 
-    @volatile private var loadError: Option[LoadError] = None
+    // Whether the common mapping of the settings file is not valid: it is off then
+    @volatile private var invalidConfig = false
 
     // Releases the targets held by remapping and ends their presses: called when a mapping is applied,
     // or is turned on or off by a change of the trigger or of the devices. The presses in progress are
@@ -259,32 +245,31 @@ object Remap {
 
     private def hasMapping(targets: Seq[Target]): Boolean = targets.exists(_ != Target.NoChange)
 
-    private def deviceMapOf(enabled: Boolean, e: DeviceSettings.Entry): Option[DeviceMap] = {
-        val (choice, targets, hasInvalidValue) = readDevice(e)
+    private[hooktest] def deviceMapOf(enabled: Boolean, d: DeviceSettings.Device): Option[DeviceMap] = {
+        val (choice, targets, hasInvalidValue) = readDevice(d)
         if (choice == Choice.Common)
             None
         else {
-            // Left and Right are looked for only while remapping is on, as in the file of the common
-            // mapping
+            // Left and Right are looked for only while remapping is on, as in the common mapping
             val isInvalid = hasInvalidValue || (enabled && validateWithConsumed(None, targets).isDefined)
             val stopped =
                 if (isInvalid) Some(Stopped.InvalidFile)
-                else consumedOf(e.id).filter(b => enabled && validateWithConsumed(Some(b), targets).isDefined)
+                else consumedOf(d.id).filter(b => enabled && validateWithConsumed(Some(b), targets).isDefined)
                     .map(Stopped.ByTrigger(_))
-            Some(DeviceMap(e.id, choice, targets, hasInvalidValue, stopped,
+            Some(DeviceMap(d.id, choice, targets, hasInvalidValue, stopped,
                            enabled && stopped.isEmpty && hasMapping(targets)))
         }
     }
 
-    // The mappings made again from the common one and the entries of the devices: whether another set of
-    // them works
+    // The mappings made again from the common one and the settings of the devices: whether another set
+    // of them works
     private def setCommon(common: Config): Boolean = {
         val hasCommon = common.enabled && hasMapping(common.targets)
         val conflict = hasCommon && validate(common.targets).isDefined
         val maps = Maps(common,
                         isCommonActive = hasCommon && !conflict,
                         suspendedBy = if (conflict) State.consumedButton else None,
-                        devices = DeviceSettings.getEntries.flatMap(deviceMapOf(common.enabled, _)))
+                        devices = DeviceSettings.getDevices.flatMap(deviceMapOf(common.enabled, _)))
         val changed = maps.active != State.maps.active
         State.maps = maps
         changed
@@ -293,14 +278,11 @@ object Remap {
     private def normalizeConfig(cfg: Config): Config =
         Config(cfg.enabled, normalizeTargets(cfg.targets))
 
-    private def setConfigInternal(cfg: Config): Unit =
-        setCommon(normalizeConfig(cfg))
-
-    // The mappings applied (Apply in the dialog; entries: those of the devices, if changed): the state of
+    // The mappings applied, with the settings of the devices (a load, Apply in the dialog): the state of
     // remapping is reset, whatever changed. On the hook thread: no button event is handled in between.
-    private def applyInternal(cfg: Config, entries: Option[DeviceSettings.Entries]): Unit = HookThread.call {
-        entries.foreach(DeviceSettings.apply)
-        setConfigInternal(cfg)
+    private def applyInternal(cfg: Config, devices: Vector[DeviceSettings.Device]): Unit = HookThread.call {
+        DeviceSettings(devices)
+        setCommon(normalizeConfig(cfg))
         resetHeld()
         Devices.settingsChanged()
     }
@@ -319,8 +301,7 @@ object Remap {
         recompute()
     }
 
-    // The settings of the devices loaded, or a device used for scrolling or not any more (on the hook
-    // thread)
+    // A device used for scrolling or not any more, or its settings removed (on the hook thread)
     def devicesChanged(): Unit = recompute()
 
     def isSuspendedByTriggerConflict: Boolean =
@@ -361,66 +342,45 @@ object Remap {
     // The devices that do not use the common mapping, connected or not
     def getDevices: Vector[DeviceMap] = State.maps.devices
 
-    def getLoadError: Option[LoadError] = loadError
+    def isConfigInvalid: Boolean = invalidConfig
 
-    private def setLoaded(cfg: Config, err: Option[LoadError]): Unit = {
-        setConfigInternal(cfg)
-        loadError = err
-    }
-
-    // At startup (before the mouse hook): no file is no mapping. A file that cannot be read, or has
-    // an invalid value, turns remapping off (why is shown in the dialog).
-    def load(): Unit = {
-        val path = getFilePath
-        try {
-            val p = new Properties.SProperties
-            p.load(path)
-
-            val enabled: Either[String, Boolean] = p.getOption(KEY_ENABLED) match {
-                case None => Right(false)
-                case Some(s) => s.trim.toLowerCase(java.util.Locale.ROOT) match {
-                    case "true" => Right(true)
-                    case "false" => Right(false)
-                    case _ => Left(s"Invalid $KEY_ENABLED value: $s")
-                }
-            }
-
-            val targets: Either[String, Vector[Target]] =
-                (0 until BUTTON_COUNT).foldLeft[Either[String, Vector[Target]]](Right(Vector.empty)) { (acc, i) =>
-                    acc.flatMap(ts => p.getOption(buttonKey(i)) match {
-                        case None => Right(ts :+ Target.NoChange)
-                        case Some(s) => tryParseTarget(s) match {
-                            case Some(t) => Right(ts :+ normalizeTarget(i, t))
-                            case None => Left(s"Invalid ${buttonKey(i)} value: $s")
-                        }
-                    })
-                }
-
-            (enabled, targets) match {
-                case (Left(msg), _) =>
-                    logger.warn(s"Remap.load invalid: $msg")
-                    setLoaded(defaultConfig, Some(LoadError.InvalidFile(msg)))
-                case (_, Left(msg)) =>
-                    logger.warn(s"Remap.load invalid: $msg")
-                    setLoaded(defaultConfig, Some(LoadError.InvalidFile(msg)))
-                case (Right(en), Right(ts)) =>
-                    (if (en) validateWithConsumed(None, ts) else None) match {
-                        case Some(err) =>
-                            logger.warn(s"Remap.load invalid mapping: $err")
-                            setLoaded(defaultConfig, Some(LoadError.InvalidFile(err)))
-                        case None =>
-                            setLoaded(Config(en, ts), None)
-                    }
+    // The common mapping of the document (Settings), or why a value of it is not valid
+    private[hooktest] def readCommonIn(root: JsonObject): Either[String, Config] = {
+        val targets = buttonKeys.zipWithIndex.map { case (key, i) =>
+            Settings.getRemapText(root, key) match {
+                case None => Right(Target.NoChange)
+                case Some(s) => tryParseTarget(s).map(normalizeTarget(i, _)).toRight(s"Invalid $key value: $s")
             }
         }
-        catch {
-            case _: NoSuchFileException | _: NotDirectoryException =>
-                setLoaded(defaultConfig, None)
-            case e: Exception =>
-                logger.warn(s"Remap.load error: $e")
-                setLoaded(defaultConfig, Some(LoadError.ReadError(e)))
+        for {
+            enabled <- Settings.getRemapEnabled(root).left.map(s => s"Invalid enabled value: $s")
+            ts <- targets.collectFirst { case Left(msg) => msg }.toLeft(targets.collect { case Right(t) => t })
+            _ <- (if (enabled) validateWithConsumed(None, ts) else None).toLeft(())
+        } yield Config(enabled, ts)
+    }
+
+    // The mappings and the settings of the devices of the document (Settings) read, on the Swing thread:
+    // what is returned applies them. Remapping is off if the common mapping is not valid.
+    def load(root: JsonObject): () => Unit = {
+        val config = readCommonIn(root)
+        val devices = DeviceSettings.read(root)
+        config.left.foreach(msg => logger.warn(s"Remap.load invalid: $msg"))
+        () => {
+            invalidConfig = config.isLeft
+            applyInternal(config.getOrElse(defaultConfig), devices)
         }
     }
+
+    // All the values of the common mapping, and those of a device: what was not valid is replaced
+    private[hooktest] def writeCommonIn(root: JsonObject, config: Config): Unit = {
+        Settings.setRemapEnabled(root, config.enabled)
+        normalizeTargets(config.targets).zipWithIndex.foreach { case (t, i) =>
+            Settings.setRemapText(root, buttonKey(i), targetValue(t))
+        }
+    }
+
+    private[hooktest] def writeDeviceIn(root: JsonObject, change: DeviceChange): Unit =
+        Settings.setDeviceRemap(root, change.id, valuesOfDevice(change))
 
     // Why changes cannot be applied, each with the ID of its device (None: the common mapping). Those not
     // changed are not looked at (one may be stopped by the trigger: it stays so), but when remapping is
@@ -449,77 +409,49 @@ object Remap {
         }
     }
 
-    private def storeCommon(config: Config): Either[Throwable, Unit] = {
-        val p = new Properties.SProperties
-        p.setBoolean(KEY_ENABLED, config.enabled)
-        for (i <- 0 until BUTTON_COUNT)
-            p.setProperty(buttonKey(i), targetValue(config.targets(i)))
-        try {
-            p.store(getFilePath)
-            Right(())
-        }
-        catch {
-            case e: Exception =>
-                logger.warn(s"Remap.storeCommon error: $e")
-                Left(e)
-        }
-    }
-
-    // The changes stored, and in use once they are (Apply in the dialog, on the Swing thread): what is in
-    // use is always what is in the files. The file of the devices first: the common one first could turn
-    // remapping on with the mappings of the devices as they were before. If only it could be written, the
-    // changes of the devices are used with the common mapping as it was.
+    // The changes stored in the settings file, all at once, and in use once they are (Apply in the dialog,
+    // on the Swing thread): nothing is done if it cannot be written. The common mapping is not written if
+    // only the devices have changed: what is not valid in it stays.
     def apply(config: Config, changes: Seq[DeviceChange]): Either[ApplyError, Unit] = {
         val normalized = normalizeConfig(config)
         validateChanges(normalized, changes).headOption match {
             case Some((_, msg)) => Left(ApplyError.Refused(msg))
             case None =>
-                val entries = Option.when(changes.nonEmpty)(
-                    changes.foldLeft(DeviceSettings.getEntries)((entries, c) =>
-                        DeviceSettings.withSettings(deviceKeys, c.id, linesOfDevice(c), entries)))
-                entries.map(DeviceSettings.tryStore) match {
-                    case Some(Left(e)) => Left(ApplyError.DevicesNotStored(e))
-                    case _ =>
-                        val current = State.maps.common
-                        // Not written if only the devices have changed
-                        if (entries.isDefined && normalized == current) {
-                            applyInternal(current, entries)
-                            Right(())
-                        }
-                        else storeCommon(normalized) match {
-                            case Right(()) =>
-                                applyInternal(normalized, entries)
-                                loadError = None
-                                Right(())
-                            case Left(e) =>
-                                if (entries.isDefined) applyInternal(current, entries)
-                                Left(ApplyError.CommonNotStored(e, entries.isDefined))
-                        }
+                val isCommonChanged = changes.isEmpty || normalized != State.maps.common
+                Settings.tryStore { root =>
+                    if (isCommonChanged) writeCommonIn(root, normalized)
+                    changes.foreach(writeDeviceIn(root, _))
+                } match {
+                    case Right(()) =>
+                        applyInternal(normalized, DeviceSettings.read(Settings.getDocument))
+                        if (isCommonChanged) invalidConfig = false
+                        Right(())
+                    case Left(e) => Left(ApplyError.NotStored(e))
                 }
         }
     }
 
     private[hooktest] object ForTests {
+        // As at a start (Harness.reset then releases what an earlier test held: inputLost)
         def reset(): Unit = {
             State.consumedButton = None
-            // As at a start (Harness.reset then releases what an earlier test held: inputLost)
-            setConfigInternal(defaultConfig)
-            loadError = None
+            DeviceSettings(Vector.empty)
+            setCommon(defaultConfig)
+            invalidConfig = false
         }
 
-        // As Apply in the dialog, without the file
+        // As Apply in the dialog, but in use only
         def setConfig(config: Config): Unit = {
             val normalized = normalizeConfig(config)
             validateConfig(normalized).foreach(err => throw new IllegalArgumentException(err))
-            applyInternal(normalized, None)
-            loadError = None
+            applyInternal(normalized, DeviceSettings.getDevices)
+            invalidConfig = false
         }
 
         // Only the common mapping
         def applyAndSave(config: Config): Either[Throwable, Unit] = Remap(config, Nil).left.map {
             case ApplyError.Refused(msg) => new IllegalArgumentException(msg)
-            case ApplyError.DevicesNotStored(e) => e
-            case ApplyError.CommonNotStored(e, _) => e
+            case ApplyError.NotStored(e) => e
         }
     }
 }

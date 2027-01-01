@@ -15,13 +15,9 @@ import scala.collection.mutable.ArrayBuffer
 
 import com.formdev.flatlaf.FlatClientProperties
 import com.formdev.flatlaf.util.{ ScaledEmptyBorder, UIScale }
-import com.sun.jna.Native
-import com.sun.jna.platform.win32.{ User32, WinUser }
-import com.sun.jna.platform.win32.WinDef.HWND
-import com.sun.jna.platform.win32.WinUser.GUITHREADINFO
 
 // The settings dialog (Swing), built in code as in W10Wheel.NET (SettingsForm). A control changes
-// its setting at once (then the dialog's changed is called, e.g. to store the properties), and
+// its setting at once (then the dialog's changed is called, e.g. to store the settings), and
 // shows the setting again when the dialog is refreshed. The texts are English (as in the menu)
 // converted by conv to the current language. On the Swing thread.
 
@@ -333,8 +329,8 @@ final class ListDetails(val title: (String, String) => String, val hint: String,
 // English text, converted as the other texts) on the left, its control on the right (a switch for
 // an on/off setting). A change by the user sets the setting and calls changed (changedLater for a
 // number); a change by refresh (isRefreshing) does not. isReloading: the settings have been loaded
-// (Reload, a switch of the properties): a number being typed is dropped. key: the name of the
-// setting in the properties file, shown as the tooltip of the card (to find it in the file and the
+// (Reload, a switch of the profile): a number being typed is dropped. key: the name of the
+// setting in the settings file, shown as the tooltip of the card (to find it in the file and the
 // Readme). grid: the panel of the page (its layout is set here). withRefreshing: runs what sets the
 // controls from the settings (isRefreshing meanwhile).
 final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel, register: Binding => Unit,
@@ -419,7 +415,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
 
     // A card and its parts that are enabled and disabled with its setting (texts). What the search
     // finds it by: words, its texts (English, converted when they are searched); keys, its names in
-    // the properties file.
+    // the settings file.
     private final class CardParts(val card: Card, val title: Option[JLabel], val desc: Option[WrapLabel]) {
         val words = ArrayBuffer.empty[String]
         val keys = ArrayBuffer.empty[String]
@@ -1250,7 +1246,7 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
         })
         register(Binding(
             // Only if they have changed: the selection is kept. The details refreshed after it (their
-            // bindings), also if the items have not changed (e.g. their settings: other properties).
+            // bindings), also if the items have not changed (e.g. their settings: another profile).
             () => {
                 val items = get()
                 if (items != shown) show(items)
@@ -1326,23 +1322,20 @@ final class SettingsPage private[hooktest] (conv: String => String, grid: JPanel
     }
 }
 
-// The dialog: the properties at the top (addPropertiesComboBox, addPropertiesButton), the pages
+// The dialog: the profile at the top (addPropertiesComboBox, addPropertiesButton), the pages
 // (addPage) with their list and the search of the settings on the left, and Close. Closing hides it:
 // it is made once, and shown again (show).
 final class SettingsDialog(conv: String => String) {
-    private val u32 = User32.INSTANCE
     private val bindings = ArrayBuffer.empty[Binding]
     private var refreshing = false
-    // Set by refreshAll: the list of the properties is read again (the files may have been added or
+    // Set by refreshAll: the list of the profiles is read again (some may have been added or
     // deleted), not at every change of a setting; a number being typed is dropped
     private var readLists = false
     private val spinners = ArrayBuffer.empty[JSpinner]
     // Set by refreshAllLater (from the thread that has loaded the settings) until they are shown
     @volatile private var loadWaiting = false
-    // The window of frame for Windows, null while it has none: read from any thread (isBusy)
-    @volatile private var hwnd: HWND = null
 
-    // Called to store after a setting has been changed in the dialog (not after a properties switch),
+    // Called to store after a setting has been changed in the dialog (not after a switch of the profile),
     // once the dialog shows it
     var changed: () => Unit = () => ()
     // Why the changes are not stored (its kind and its text, converted), None if they are: shown at
@@ -1402,25 +1395,15 @@ final class SettingsDialog(conv: String => String) {
         storeChanged()
     }
 
-    // A change waiting to be stored, dropped by the button being clicked (dropPending): it waits
+    // A change waiting to be stored, dropped by the button being clicked (dropPendingIf): it waits
     // again if restorePending is called (e.g. Reload could not read the file)
     private var dropped = false
 
-    val frame = new JFrame() {
-        override def addNotify(): Unit = {
-            super.addNotify()
-            hwnd = new HWND(Native.getWindowPointer(this))
-        }
-
-        override def removeNotify(): Unit = {
-            hwnd = null
-            super.removeNotify()
-        }
-    }
-    // The properties on the left of the bar (addTop): the box of their names is narrower if there is
+    val frame = new DialogFrame()
+    // The profile on the left of the bar (addTop): the box of their names is narrower if there is
     // not the width for all (a long name in a narrow dialog), the others keep theirs
     private val top = new JPanel()
-    // The buttons of the properties on the right of the bar (Open Dir, Reload)
+    // The buttons on the right of the bar (Open Dir, Reload)
     private val topRight = new JPanel(new FlowLayout(FlowLayout.TRAILING, UIScale.scale(6), 0))
     private val navModel = new DefaultListModel[String]()
     // In the color of the window (not of the lists): the pages are chosen as in the settings of Windows
@@ -1629,7 +1612,7 @@ final class SettingsDialog(conv: String => String) {
         register(Binding(ignore, () => closeButton.setText(conv("Close"))))
         closeButton.addActionListener(_ => close())
 
-        // The bars at the top (the properties) and at the bottom, lines between them and the pages
+        // The bars at the top (the profile) and at the bottom, lines between them and the pages
         val bottom = new JPanel(new BorderLayout(UIScale.scale(12), 0))
         bottom.add(bottomLeft, BorderLayout.WEST)
         bottom.add(hint, BorderLayout.CENTER)
@@ -1792,8 +1775,8 @@ final class SettingsDialog(conv: String => String) {
         addTop(l)
     }
 
-    // getItems: the names of the properties and their texts, read again when the list opens (the
-    // files may have been added or deleted); switchTo: switch to the name. Not changed: no setting
+    // getItems: the names of the profiles and their texts, read again when the list opens (some
+    // may have been added or deleted); switchTo: switch to the name. Not changed: no setting
     // has been changed by the user.
     def addPropertiesComboBox(getItems: () => Seq[(String, String)], isCurrent: String => Boolean,
                               switchTo: String => Unit): Unit = {
@@ -1830,7 +1813,7 @@ final class SettingsDialog(conv: String => String) {
             val i = cb.getSelectedIndex
             if (!refreshing && i >= 0 && !isCurrent(ids(i))) {
                 // Taken first: storing a number waiting (flushChanged) refreshes the dialog, which
-                // selects the current properties again
+                // selects the current profile again
                 val id = ids(i)
                 flushChanged()
                 switchTo(id)
@@ -1838,33 +1821,36 @@ final class SettingsDialog(conv: String => String) {
         })
         register(Binding(
             // Read again after a load, Add, Delete or Reload (refreshAll): a deleted name left in
-            // the list could be chosen, and its file written again. After a change of a setting,
+            // the list could be chosen. After a change of a setting,
             // only for a name not in the list.
             () => if (readLists || !ids.exists(isCurrent)) reload() else selectCurrent(),
             () => reload()))
         addTop(cb)
     }
 
-    // dropPending: the change waiting to be stored is not stored (Reload: storing would write the
+    // dropPendingIf: the change waiting to be stored is not stored (Reload: storing would write the
     // settings over the file edited outside W10Wheel, which is about to be read); onClick makes it
-    // wait again if nothing could be read (restorePending)
-    // right: on the right of the bar (e.g. Open Dir, Reload: not of the properties chosen)
+    // wait again if nothing could be read (restorePending). If it is false when the button is pressed,
+    // nothing is done, and the change waits as it did.
+    // right: on the right of the bar (e.g. Open Dir, Reload: not of the profile chosen)
     def addPropertiesButton(engText: String, onClick: () => Unit, enabled: Option[() => Boolean] = None,
-                            dropPending: Boolean = false, right: Boolean = false): Unit = {
+                            dropPendingIf: Option[() => Boolean] = None, right: Boolean = false): Unit = {
         val b = new JButton()
-        b.addActionListener(_ => {
-            if (dropPending) {
-                // Another change, still to be stored once painted, is not dropped: stored before
-                storeChanged()
-                commitNumbers()
-                dropped = changedTimer.isRunning
-                changedTimer.stop()
-            }
-            else {
+        def click(): Unit = try onClick() finally dropped = false
+        b.addActionListener(_ => dropPendingIf match {
+            case None =>
                 commitNumbers()
                 flushChanged()
-            }
-            try onClick() finally dropped = false
+                click()
+            case Some(canDrop) =>
+                if (canDrop()) {
+                    // Another change, still to be stored once painted, is not dropped: stored before
+                    storeChanged()
+                    commitNumbers()
+                    dropped = changedTimer.isRunning
+                    changedTimer.stop()
+                    click()
+                }
         })
         register(Binding(() => enabled.foreach(f => b.setEnabled(f())), () => b.setText(conv(engText))))
         if (right) topRight.add(b) else addTop(b)
@@ -1886,8 +1872,8 @@ final class SettingsDialog(conv: String => String) {
     def refreshValues(): Unit =
         refresh()
 
-    // Shows the settings and the list of the properties again (after a load, Add, Delete...): later,
-    // a switch is made by the box of the properties in its handler. From any thread. after: run once
+    // Shows the settings and the list of the profiles again (after a load, Add, Delete...): later,
+    // a switch is made by the box of the profiles in its handler. From any thread. after: run once
     // they are shown (also if the dialog is not made yet: show refreshes it).
     // A change waiting to be stored is dropped now (it is not the setting any more), not by the
     // refresh: one made in between, after the load, is stored.
@@ -1911,29 +1897,15 @@ final class SettingsDialog(conv: String => String) {
     }
 
     // The settings have been loaded, and are not shown yet: a number typed before is not to be set,
-    // whatever sets it before they are (e.g. the dialog closed, a switch of the properties). Its box
+    // whatever sets it before they are (e.g. the dialog closed, a switch of the profile). Its box
     // shows the setting then.
     def isLoadWaiting: Boolean = loadWaiting
 
-    // Whether another window is open over the dialog (a question, an error, the choice of a file...:
-    // Windows has the dialog disabled then, not Swing), or a mouse button is held in it (it has
-    // captured the mouse, e.g. the drag of a slider, a button of a number): what is being done would
-    // go on with other properties if they were switched meanwhile. Not a list open (e.g. that of the
-    // languages: a window of its own). Any thread: does not wait for the Swing thread.
-    def isBusy: Boolean = {
-        val h = hwnd
-        h != null && (!u32.IsWindowEnabled(h) || isMouseHeld(h))
-    }
+    // Whether something is being done in the dialog (DialogFrame): it would go on with another profile if it
+    // were switched meanwhile. Any thread.
+    def isBusy: Boolean = frame.isBusy
 
-    // GetCapture tells only of the thread that calls it: the window is of another (that of AWT)
-    private def isMouseHeld(h: HWND): Boolean = {
-        val info = new GUITHREADINFO
-        info.cbSize = info.size
-        u32.GetGUIThreadInfo(u32.GetWindowThreadProcessId(h, null), info) &&
-        info.hwndCapture != null && u32.GetAncestor(info.hwndCapture, WinUser.GA_ROOT) == h
-    }
-
-    // From the onClick of a button that drops the change waiting to be stored (dropPending): it waits
+    // From the onClick of a button that drops the change waiting to be stored (dropPendingIf): it waits
     // again, stored as it would have been (nothing if there was none)
     def restorePending(): Unit = {
         if (dropped) {
@@ -1942,7 +1914,7 @@ final class SettingsDialog(conv: String => String) {
         }
     }
 
-    // Shows the settings again later, without reading the list of the properties again, nor
+    // Shows the settings again later, without reading the list of the profiles again, nor
     // dropping a number being typed (e.g. after a Reload that could not read the file). Any thread.
     def refreshLater(): Unit = SwingUtilities.invokeLater(() => if (frame.isDisplayable) refresh())
 
@@ -1991,7 +1963,7 @@ final class SettingsDialog(conv: String => String) {
         if ((frame.getExtendedState & Frame.ICONIFIED) != 0)
             frame.setExtendedState(frame.getExtendedState & ~Frame.ICONIFIED)
         frame.toFront()
-        // Opened: the focus on the list of the pages, not on the properties (the first control). Shown
+        // Opened: the focus on the list of the pages, not on the profile (the first control). Shown
         // already: on the control that had it. Not on the frame itself: no control would have the
         // focus.
         val last = if (opening) None else Option(frame.getMostRecentFocusOwner).filter(_ ne frame)

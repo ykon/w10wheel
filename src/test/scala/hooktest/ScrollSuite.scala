@@ -8,15 +8,13 @@ package hooktest
 // The deltas sent for the moves (Windows.sendVWheel, sendHWheel): the scroll speeds, and the reverse
 // scrolls. As W10Wheel.NET's ScrollTests.
 
-import java.io.File
-import java.nio.file.{ Files, Path }
-
 import com.sun.jna.platform.win32.WinUser.INPUT
 
 import win32ex.User32Ex._
 
 import Harness._
 import Harness.Button._
+import SettingsFiles._
 
 class ScrollSuite extends munit.FunSuite {
     private def deltasOf(flag: Int, inputs: List[INPUT]): List[Int] =
@@ -165,7 +163,7 @@ class ScrollSuite extends munit.FunSuite {
 
     test("a custom table with large multipliers keeps the direction") {
         start()
-        Context.ForTests.setCustomTable(Array(1, 5), Array(100.0, 1e12))
+        Context.ForTests.setCustomTable(Seq(1, 5), Seq(100.0, 1e12))
         Context.ForTests.setBoolean(DataID.customAccelTable, true)
         setSpeeds(200, 200)
         for (d <- Seq(1, -1); way <- ways)
@@ -192,33 +190,22 @@ class ScrollSuite extends munit.FunSuite {
         }
     }
 
-    // The settings: the Default properties of the folder of the tests emptied (see StoreSuite)
+    // The settings of Default, in the folder of the tests emptied
 
-    private def propertiesPath: Path = Properties.getPath(Properties.DEFAULT_DEF)
-
-    private def loadEmpty(): Unit = {
+    private def startEmpty(): Unit = {
         reset(DataID.Middle, DataID.None)
-        Option(new File(Properties.USER_DIR).listFiles()).getOrElse(Array.empty[File]).foreach { f =>
-            f.setWritable(true)
-            f.delete()
-        }
-        Context.setSelectedProperties(Properties.DEFAULT_DEF)
-        Context.loadProperties
+        loadEmpty()
     }
 
     private def reloadLines(lines: String*): Unit = {
-        Files.writeString(propertiesPath, lines.mkString("", "\r\n", "\r\n"))
+        writeProfile(DEFAULT, lines*)
         assert(Context.ForTests.reloadProperties())
     }
-
-    private def fileText: String = Files.readString(propertiesPath)
 
     private def speeds = (Context.getVerticalScrollSpeed, Context.getHorizontalScrollSpeed)
 
     test("the speeds are loaded, an invalid one is its default, and Reset sets them back") {
-        loadEmpty()
-        for (id <- Seq(DataID.verticalScrollSpeed, DataID.horizontalScrollSpeed))
-            assertEquals(Context.ForTests.defaultSetting(id), Some("100"))
+        startEmpty()
         assertEquals(speeds, (100, 100))
 
         // Not only the tens of the slider
@@ -234,8 +221,7 @@ class ScrollSuite extends munit.FunSuite {
         // Stored as set, read back
         setSpeeds(40, 150)
         Context.storeProperties
-        assert(fileText.contains("verticalScrollSpeed=40"), fileText)
-        assert(fileText.contains("horizontalScrollSpeed=150"), fileText)
+        assertEquals(storedSettings(DEFAULT), List("verticalScrollSpeed=40", "horizontalScrollSpeed=150"))
         assert(Context.ForTests.reloadProperties())
         assertEquals(speeds, (40, 150))
 
@@ -245,48 +231,32 @@ class ScrollSuite extends munit.FunSuite {
 
     private def reverses = (Context.isReverseVerticalScroll, Context.isReverseHorizontalScroll)
 
-    test("a file with reverseScroll only reverses both, as before there were two") {
-        loadEmpty()
-        for (id <- Seq(DataID.reverseScroll, DataID.reverseHorizontalScroll))
-            assertEquals(Context.ForTests.defaultSetting(id), Some("false"))
+    test("the reverse scrolls are each their own setting") {
+        startEmpty()
         assertEquals(reverses, (false, false))
-
+        // Without the other one, or with one not valid: not reversed (OldSettings has made it as the vertical
+        // one of a file of before there were two)
         for ((lines, expected) <- Seq(
-                 Seq("reverseScroll=true") -> (true, true),
-                 // An invalid one too
-                 Seq("reverseHorizontalScroll=yes", "reverseScroll=true") -> (true, true),
-                 Seq("reverseHorizontalScroll=") -> (false, false),
-                 // Whatever their order
-                 Seq("reverseHorizontalScroll=false", "reverseScroll=true") -> (true, false),
-                 Seq("reverseHorizontalScroll=true") -> (false, true))) {
+                 Seq("reverseScroll=true") -> (true, false),
+                 Seq("reverseHorizontalScroll=true") -> (false, true),
+                 Seq("reverseHorizontalScroll=yes", "reverseScroll=true") -> (true, false),
+                 Seq("reverseHorizontalScroll=true", "reverseScroll=true") -> (true, true))) {
             reloadLines(lines*)
             assertEquals(reverses, expected, lines)
         }
-    }
-
-    test("one of them changed in a file with reverseScroll only stays so when it is read again") {
-        for (before <- Seq(true, false);
-             (vertical, horizontal) <- Seq((!before, before), (before, !before), (!before, !before))) {
-            loadEmpty()
-            reloadLines("# mine", s"reverseScroll=$before")
-            // Nothing written for the one not in the file as long as they are not changed
-            Context.storeProperties
-            assert(!fileText.contains("reverseHorizontalScroll"), fileText)
-
-            setReverse(vertical, horizontal)
-            Context.storeProperties
-            assert(fileText.contains(s"reverseScroll=$vertical"), fileText)
-            assert(fileText.contains(s"reverseHorizontalScroll=$horizontal"), fileText)
-            // Set to others meanwhile: read from the file
-            setReverse(!vertical, !horizontal)
-            assert(Context.ForTests.reloadProperties())
-            assertEquals(reverses, (vertical, horizontal))
-        }
-    }
-
-    test("Reset sets back both reverse scrolls of a file with reverseScroll only") {
-        loadEmpty()
+        // Only the one changed is written
         reloadLines("reverseScroll=true")
+        setReverse(true, true)
+        Context.storeProperties
+        assertEquals(storedSettings(DEFAULT), List("reverseScroll=true", "reverseHorizontalScroll=true"))
+        setReverse(false, false)
+        assert(Context.ForTests.reloadProperties())
+        assertEquals(reverses, (true, true))
+    }
+
+    test("Reset sets back both reverse scrolls") {
+        startEmpty()
+        reloadLines("reverseScroll=true", "reverseHorizontalScroll=true")
         Context.ForTests.resetToDefaults()
         assertEquals(reverses, (false, false))
         assert(Context.ForTests.reloadProperties())

@@ -141,7 +141,7 @@ object Dialog {
         if (i >= 0) Some(i) else None
     }
 
-    // A text asked in a small dialog modal to owner (e.g. the name of new properties). None if
+    // A text asked in a small dialog modal to owner (e.g. the name of a new profile). None if
     // canceled or empty. validate: why the text cannot be used (an English text), checked as it is
     // typed: shown under the box, and OK disabled (also while the box is empty). On the Swing thread.
     def askText(owner: Window, title: String, prompt: String, validate: String => Option[String]): Option[String] = {

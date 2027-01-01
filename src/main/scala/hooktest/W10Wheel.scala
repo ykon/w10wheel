@@ -87,31 +87,22 @@ object W10Wheel {
         }
     }
 
-    // The errors of the arguments are shown in the language of the properties (Default: no other
-    // is selected then)
-    private def setSelectedProperties(name: String): Unit = {
-        // Selected by the name of their file (the case may differ)
-        Properties.findName(name) match {
-            case Some(n) => Context.setSelectedProperties(n)
-            case None =>
-                ctx.readStartupProperties()
-                Dialog.errorMessage(s"${convLang("Properties does not exist")}: $name")
-        }
-    }
-
+    // The errors of the commands are shown in the language of Default
     private def unknownCommand(name: String): Unit = {
-        ctx.readStartupProperties()
+        ctx.peekLanguage(None)
         Dialog.errorMessage(s"${convLang("Unknown Command")}: $name", "Command Error")
         System.exit(1)
     }
 
     // --sendLoadProp without a name: not taken for Default (an argument forgotten would not be noticed)
     private def noPropertiesName(): Unit = {
-        ctx.readStartupProperties()
-        Dialog.errorMessage(convLang("Specify the name of the properties"), "Command Error")
+        ctx.peekLanguage(None)
+        Dialog.errorMessage(convLang("Specify the name of the profile"), "Command Error")
         System.exit(1)
     }
 
+    // The name of the profile given as the argument
+    private var profileArg: Option[String] = None
     // Started by a restart as administrator (Admin.RESTART_ADMIN_ARG): the old instance is exiting
     private var waitForLock = false
     // Restarted from the settings dialog (Admin.OPEN_SETTINGS_ARG): it is opened again once running
@@ -132,7 +123,7 @@ object W10Wheel {
             case "--sendPause" :: rest => Some(W10Message.sendPause(getBool(rest)))
             case "--sendReloadProp" :: _ => Some(W10Message.sendReloadProp)
             case "--sendInitState" :: _ => Some(W10Message.sendInitState)
-            case "--sendLoadProp" :: name :: _ if !name.isBlank => Some(W10Message.sendLoadProp(name))
+            case "--sendLoadProp" :: name :: _ if !Settings.isBlank(name) => Some(W10Message.sendLoadProp(name))
             case "--sendLoadProp" :: _ => noPropertiesName(); None
             // Not a command for the users: the old instance is exiting (see lockInstance)
             case Admin.RESTART_ADMIN_ARG :: rest =>
@@ -146,10 +137,10 @@ object W10Wheel {
                         r
                     case r => r
                 }
-                names.headOption.foreach(setSelectedProperties)
+                profileArg = names.headOption
                 None
             case name :: _ if name.startsWith("--") => unknownCommand(name); None
-            case name :: _ => setSelectedProperties(name); None
+            case name :: _ => profileArg = Some(name); None
             case _ => None
         }
 
@@ -157,7 +148,7 @@ object W10Wheel {
     }
 
     // The lock of the old instance is waited for after a restart (30 s at most): it is released when
-    // the old one has exited (it stored the properties before starting this one, which then loads
+    // the old one has exited (it stored the settings before starting this one, which then loads
     // them: Context.restartAsAdmin). Another error is told as it is, at once: no other instance may be
     // running.
     private def lockInstance(): Unit = {
@@ -173,11 +164,18 @@ object W10Wheel {
         }
     }
 
+    // After the lock: the old instance may have stored a change until then (e.g. a number of the settings
+    // dialog, stored 300 ms after it), and one of an older version is not running any more when its files
+    // are read
+    private def readSettings(): Unit =
+        if (!ctx.readSettings(profileArg))
+            Dialog.errorMessage(s"${convLang("The profile does not exist")}: ${profileArg.getOrElse("")}")
+
     // Not as administrator: asked whether to restart as administrator (unless "Do not ask again"
     // was chosen, adminCheck). Before the hooks and the tray icon: this instance exits at once if
     // the new one has been started (it waits for the lock). Not without the launcher (sbt run).
     private def checkAdmin(): Unit = {
-        if (!Admin.isAdmin && Admin.canRestart && ctx.isAdminCheckAtStartup) {
+        if (!Admin.isAdmin && Admin.canRestart && ctx.isAdminCheckStored) {
             val (restart, dontAsk) = Dialog.askRestartAsAdmin()
             if (dontAsk)
                 ctx.storeNoAdminCheck()
@@ -206,15 +204,9 @@ object W10Wheel {
         // restored already: nothing done).
         Runtime.getRuntime.addShutdownHook(new Thread(() => Windows.closeCursor(), "W10Wheel cursor"))
 
-        // If the file cannot be read, the default settings are used, and not stored
-        // (Context.storeProperties). The error (or that of the keyboard hook) is shown from the
-        // message loop, once the hooks are installed: they do not wait for the user to close it.
-        ctx.loadProperties.foreach(err => ctx.showStartupLoadError(err))
-        // The mapping of the buttons (a file of its own, for all the properties): after the trigger
-        // (a conflict with it pauses remapping), before the mouse hook
-        Remap.load()
-        // The devices: which are used for scrolling, and their mappings
-        ctx.loadDevices()
+        // If the file could not be read, the default settings are used, and not stored. The mappings of the
+        // buttons and the devices too, before the mouse hook.
+        ctx.applySettings()
 
         Hook.setMouseHook match {
             case Some(err) =>
@@ -229,7 +221,11 @@ object W10Wheel {
         // The hooks are installed again after a resume or an unlock (see Context.reinstallHooks)
         SessionEvents.start()
 
-        // The UI runs on the Swing thread from now on
+        // The error of the settings file (or that of the keyboard hook) is shown from the message loop,
+        // once the hooks are installed: they do not wait for the user to close it
+        ctx.showStartupErrors()
+
+        // The UI, and the document of the settings, are on the Swing thread from now on
         javax.swing.SwingUtilities.invokeLater(() => {
             Tray.setup()
             // Restarted from the settings dialog: opened again. Not if Exit was asked already (e.g.
@@ -253,10 +249,11 @@ object W10Wheel {
         Theme.setup()
         // The mode of the apps followed while running
         Theme.watch()
-        // The language of the dialogs before the load, and whether to ask for administrator rights
-        ctx.readStartupProperties()
+        // The language of the dialogs before the load
+        ctx.peekLanguage(profileArg)
 
         lockInstance()
+        readSettings()
         checkAdmin()
 
         HookThread.run(() => init(), () => closeInput())

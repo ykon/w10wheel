@@ -77,7 +77,7 @@ class AutoStartSuite extends munit.FunSuite {
     }
 
     // Restarted as administrator: W10Wheel starts (as W10Wheel.main reads it)
-    test("no arguments, properties or a restart as administrator start W10Wheel") {
+    test("no arguments, a profile or a restart as administrator start W10Wheel") {
         Seq("", "Left", "\"My Properties\"", null, "--restartAdmin", "--restartAdmin --openSettings Left",
             "\"--restartAdmin\" Left")
             .foreach(a => assert(!AutoStart.isCommandArguments(a), a))
@@ -203,7 +203,7 @@ class AutoStartSuite extends munit.FunSuite {
         assertEquals(value("Settings", "MultipleInstancesPolicy"), "IgnoreNew")
         assertEquals(value("Actions", "Exec", "Command"), "\"" + exe + "\"")
         assertEquals(value("Actions", "Exec", "WorkingDirectory"), "C:\\Program Files\\W10Wheel")
-        // No arguments: the Default properties
+        // No arguments: the Default profile
         assertEquals(child(Seq("Actions", "Exec", "Arguments"))(root), null)
     }
 

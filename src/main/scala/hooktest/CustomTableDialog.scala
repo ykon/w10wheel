@@ -28,7 +28,7 @@ import SettingsUI.NoteIcon
 // marked (why in their tooltips), and checked again by OK. A number is read as in the file, else in
 // the format of the user's locale (e.g. a decimal comma).
 object CustomTableDialog {
-    // A multiplier of an accel table as it is shown and written in the properties: with its decimal
+    // A multiplier of an accel table as it is shown and written in the settings file: with its decimal
     // point (1.0, as the tables in the Readme), read back as the same number
     def multiplierText(d: Double): String =
         java.lang.Double.toString(d)

@@ -192,7 +192,7 @@ object EventWaiter {
     def isWaitingAt(me: MouseEvent): Boolean =
         waiting.exists(w => Mouse.samePoint(w.down, me))
 
-    // The excluded programs changed (a load: Context.selectProperties): a wait for a down at a point
+    // The excluded programs changed (a load: Context.applyProfile): a wait for a down at a point
     // excluded now ends as a move ends it (its down resent, its up passes or is resent), as the
     // trigger pressed there would have passed (EventHandler.passExcludedWindowDouble). Else the other
     // button pressed there would start scroll mode over the program excluded.

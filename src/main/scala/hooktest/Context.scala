@@ -5,15 +5,14 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-import java.nio.file.NoSuchFileException
 import java.io.File
 
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 import com.sun.jna.platform.win32.WinUser.{ KBDLLHOOKSTRUCT => KHookInfo }
 
 import com.formdev.flatlaf.util.SystemFileChooser
+import com.google.gson.JsonObject
 
-import java.util.NoSuchElementException
 import java.util.concurrent.atomic.{ AtomicInteger, AtomicReferenceArray }
 
 object Context {
@@ -28,10 +27,10 @@ object Context {
     val README_JA_URL = PROJECT_URL + "/blob/master/README.ja.md"
     private val logger = Logger.getLogger()
 
-    @volatile private var selectedProperties = Properties.DEFAULT_DEF // default
+    @volatile private var selectedProperties = Settings.DEFAULT_PROFILE // default
 
     // The default mouse trigger: RightDrag (easy to tell, and the left button is left as it is), as
-    // in W10Wheel.NET. LR until 2.8.1: a trigger stored in the properties file is kept.
+    // in W10Wheel.NET. LR until 2.8.1: a trigger stored in the settings file is kept.
     @volatile private var firstTrigger: Trigger = RightDragTrigger // default
     @volatile private var pollTimeout = 200 // default
     @volatile private var processPriority: Windows.Priority = Windows.Priority.AboveNormal //default
@@ -50,6 +49,8 @@ object Context {
     @volatile private var reinstallHooksAfterResume = true // default
 
     @volatile private var keyboardHook = false // default
+    // Turned off as it could not be installed, not by the user: not stored (writeChanges)
+    @volatile private var keyboardHookFailed = false
     @volatile private var targetVKCode = Keyboard.getVKCode(DataID.VK_NONCONVERT) // default
     @volatile private var uiLanguage = Locale.getLanguage() // default
     // Asked at startup to restart as administrator when not running as administrator
@@ -145,10 +146,9 @@ object Context {
         def ofApp(appId: String): Option[A] = apps.get(keyOf(appId))
     }
 
-    // A list of programs (e.g. those in whose windows the triggers do nothing), each in a file of
-    // its own (see ProgramListFile): their entries (Apps: the full paths of their .exe, and the apps
-    // by their AUMID) in the order they were added (as the settings dialog shows them). Replaced as a
-    // whole. Set on the hook thread, which looks them up (onHook).
+    // A list of programs (e.g. those in whose windows the triggers do nothing): their entries (Apps:
+    // the full paths of their .exe, and the apps by their AUMID) in the order they were added (as the
+    // settings dialog shows them). Replaced as a whole. Set on the hook thread, which looks them up (onHook).
     final class ProgramList(name: String) {
         @volatile private var __programs = Vector.empty[String]
         @volatile private var __lookup = new ProgramLookup[Unit](Nil)
@@ -228,14 +228,11 @@ object Context {
     // Two entries of the same program, as the lists compare them (the settings dialog)
     private def isSameProgram(a: String, b: String): Boolean = ProgramList.keyOf(a) == ProgramList.keyOf(b)
 
-    def setSelectedProperties(name: String) =
-        selectedProperties = name
-
     def isKeyboardHook = keyboardHook
     def getTargetVKCode = targetVKCode
     def isTriggerKey(ke: KeyboardEvent) = ke.vkCode == targetVKCode
     def isNoneTriggerKey = targetVKCode == 0
-    // A key that starts scroll mode: the setting on and a key (not None, from old properties:
+    // A key that starts scroll mode: the setting on and a key (not None, from old settings:
     // Keyboard is shown unchecked then, and checking it sets the default key)
     def isKeyboardTrigger = keyboardHook && !isNoneTriggerKey
 
@@ -815,23 +812,17 @@ object Context {
     // its up, KEventHandler.hookInstalled, the other keys pass anyway). Installed again when the
     // pause ends (reinstallKeyboardHook). The mouse hook is removed too (see Pause.mode). The error
     // if it could not be installed, not shown here: a load shows it once all its settings are applied
-    // (selectProperties).
+    // (loadProfile).
     private def tryKeyboardHookOf(on: Boolean): Option[String] = {
         import Hook.KeyboardHookResult._
         val b = needsKeyboardHook(on)
         Hook.setOrUnsetKeyboardHook(b) match {
             case Failed(err) =>
-                // Not installed (there was none): off, and the settings dialog shows it. Not stored
-                // (as stored too: the file keeps it, it is tried again at the next start or load),
-                // as at a load, under the lock of the stores: a store on another thread (the
-                // settings dialog) sees both or neither, and does not write it off.
-                storeLock.synchronized {
-                    keyboardHook = false
-                    val stored = new Properties.SProperties
-                    stored.copyFrom(storedSettings)
-                    stored.setBoolean(DataID.keyboardHook, false)
-                    storedSettings = stored
-                }
+                // Not installed (there was none): off, and the settings dialog shows it. Not stored: the
+                // file keeps it, it is tried again at the next start or load. Told first: the Swing
+                // thread reads it after the setting (writeChanges).
+                keyboardHookFailed = true
+                keyboardHook = false
 
                 KEventHandler.changeTrigger(targetVKCode, false)
                 Some(keyboardHookMessage(err))
@@ -847,7 +838,7 @@ object Context {
                 KEventHandler.hookInstalled()
                 None
             // Replaced seamlessly, the old one still installed: nothing was missed, nothing is
-            // changed (a keyboard scroll goes on, unless a load ends it: applyProperties). Not
+            // changed (a keyboard scroll goes on, unless a load ends it: applyProfile). Not
             // replaced (it could not be): the old one stays.
             case _ if b => None
             case _ =>
@@ -966,46 +957,56 @@ object Context {
             resetState(RESET_INPUT_LOST)
     }
 
-    private val DEFAULT_DEF = Properties.DEFAULT_DEF
+    private val DEFAULT_DEF = Settings.DEFAULT_PROFILE
 
     def getSelectedProperties: String = selectedProperties
 
-    // The characters not allowed in a Windows file name (as .NET's Path.GetInvalidFileNameChars)
-    private val InvalidFileNameChars: Set[Char] = "\"<>|:*?\\/".toSet ++ (0 until 32).map(_.toChar)
-
-    // Why a name cannot be a part of a file name (see Properties.getPath), None if it can: one
-    // reason, on a line under the box of Dialog.askText. Not Default whatever its case (a name only
-    // differing in case would be confused with it), nor a command (--). An empty name too.
-    private def whyNotFileName(name: String): Option[String] = {
-        if (name.isBlank || name.strip != name)
+    // Why a name cannot be that of a profile (Settings.isProfileName), None if it can: one reason, on a
+    // line under the box of Dialog.askText. An empty name too.
+    private def whyNotProfileName(name: String): Option[String] = {
+        if (Settings.isBlank(name.take(1)) || Settings.isBlank(name.takeRight(1)))
             Some("Spaces at either end cannot be used")
         else if (name.startsWith("--"))
             Some("Cannot start with --")
-        else if (name.equalsIgnoreCase(DEFAULT_DEF))
+        else if (Settings.isDefaultName(name))
             Some("Default cannot be used")
-        else if (name.exists(InvalidFileNameChars.contains))
-            Some("Contains characters not allowed in file names")
+        else if (Settings.hasBadChar(name))
+            Some("Contains characters that cannot be used")
+        else if (name.length > Settings.NAME_MAX)
+            Some("The name is too long")
         else
             None
     }
 
-    private def isValidPropertiesName(name: String) =
-        whyNotFileName(name).isEmpty
-
-    // Why a name cannot be used for new properties, checked as it is typed (and again after OK)
+    // Why a name cannot be used for a new profile, checked as it is typed (and again after OK)
     private def whyInvalidPropertiesName(name: String): Option[String] =
-        whyNotFileName(name).orElse(
-            if (Properties.exists(name)) Some("Properties of this name already exist") else None)
+        whyNotProfileName(name).orElse(
+            Settings.findProfile(Settings.getDocument, name).map(_ => "A profile of this name already exists"))
 
-    // --sendReloadProp: the file of the selected properties read again (true if it has been). If it
-    // cannot be (e.g. locked), nothing changes: the settings stay as they are (still stored, if they
-    // were loaded). No box is shown (it would come over the program of the user, e.g. for a command
-    // of a script): the settings dialog tells it (storeStatus).
-    private def tryReloadProperties(): Boolean =
-        loadPropertiesOf(selectedProperties, startup = false).isRight
+    // Reload, --sendReloadProp: the settings file read again, the selected profile looked up in it
+    // (Default if it is not there any more), and the dialog of the devices showing what was read. If it
+    // cannot be read, the settings stay as they are, with a number being typed, a change waiting to be
+    // stored, and what was not applied in the dialog of the devices, and nothing is stored until it can
+    // (Settings.load): why is returned. The dialogs tell it at their bottom; only Reload shows it
+    // (--sendReloadProp: a box would come over the program of the user). On the Swing thread.
+    private def tryReloadProperties(): Option[Settings.LoadError] =
+        Settings.load(migrate) match {
+            case Right(()) =>
+                val name = Settings.findProfile(Settings.getDocument, selectedProperties).getOrElse(DEFAULT_DEF)
+                loadProfile(name, devicesChange())
+                // The texts of another language are set after it (retextLater)
+                Option(deviceDialog).foreach(_.showLoaded())
+                None
+            case Left(e) =>
+                refreshSettingsLater()
+                refreshDeviceDialog()
+                Some(e)
+        }
 
-    def reloadProperties: Unit =
-        tryReloadProperties()
+    // On the Swing thread
+    def reloadProperties(): Unit =
+        if (!isExitRequested && !isReloadBlocked)
+            tryReloadProperties()
 
     // The settings dialog: made when it is opened first, then kept (closing hides it). On the Swing
     // thread; the settings are changed on the hook thread (HookThread.call), which refreshes it
@@ -1028,9 +1029,8 @@ object Context {
     private def retextSettingsDialog(): Unit =
         Option(settingsDialog).foreach(_.retextLater())
 
-    // The questions and the errors of a switch of the properties being shown, and the errors of a load
-    // (the keyboard hook, the file not read at startup) shown or to be: the properties are not
-    // switched from outside the settings dialog meanwhile (isSwitchBlocked). Counted: they may
+    // The errors of a load (the keyboard hook, the file not read at startup) shown or to be: the profile
+    // is not switched from outside the settings dialog meanwhile (isSwitchBlocked). Counted: they may
     // overlap (e.g. the errors of two loads). Not the switch itself: the Swing thread does nothing
     // else during it, and a command received meanwhile (on the hook thread) is run after it.
     private val switchHolds = new AtomicInteger(0)
@@ -1069,21 +1069,45 @@ object Context {
         }
     }
 
-    // The error of the load at startup (loadProperties): shown from the message loop, once the hooks
-    // are installed (W10Wheel.init)
-    def showStartupLoadError(msg: String): Unit =
-        showLoadError(msg)(run => HookThread.post(() => javax.swing.SwingUtilities.invokeLater(() => run())))
+    // At startup, once the hooks are installed (W10Wheel.init): the errors of the load, shown from the
+    // message loop. If the settings file could not be read (readSettings), W10Wheel runs with the default
+    // settings, and does not store them: nothing else would tell it until the settings dialog is opened.
+    def showStartupErrors(): Unit = {
+        def show(msg: String): Unit =
+            showLoadError(msg)(run => HookThread.post(() => javax.swing.SwingUtilities.invokeLater(() => run())))
+        startupHookError.foreach(show)
+        startupHookError = None
+        Settings.getLoadError.foreach { e =>
+            val (heading, why) = loadErrorTexts(e)
+            show(s"$heading\n\n$why")
+        }
+    }
 
-    // A question or an error of a switch, or the error of a load, is shown (switchHolds)
+    // The error of a load is shown (switchHolds), or the dialog of Windows that chooses programs
     def isSwitchHeld: Boolean = switchHolds.get > 0
 
-    // Whether the properties cannot be switched from outside the settings dialog now (the tray menu,
+    // Whether the profile cannot be switched from outside the settings dialog now (the tray menu,
     // --sendLoadProp): something is being done with the selected ones, which would go on with the
     // others (e.g. the question of Reset to defaults, the drag of a slider). Also while UAC is
     // answered: the new instance is started with their name. Any thread: does not wait for the Swing
     // thread.
     def isSwitchBlocked: Boolean =
         isSwitchHeld || restarting || Option(settingsDialog).exists(_.isBusy)
+
+    private def isDeviceDialogBusy: Boolean = Option(deviceDialog).exists(_.isBusy)
+
+    // Whether the settings file cannot be read again now (--sendReloadProp): as a switch, nor while
+    // something is being done in the dialog of the devices, whose settings are read again too. Any thread.
+    def isReloadBlocked: Boolean =
+        isSwitchBlocked || isDeviceDialogBusy
+
+    // The same for the button Reload of the settings dialog, which holds the mouse itself while it is
+    // clicked: what is open over the dialog of the devices is brought to the front then
+    private def canReloadFromDialog(): Boolean = {
+        val isBlocked = isSwitchHeld || restarting || isDeviceDialogBusy
+        if (isBlocked) Option(deviceDialog).foreach(_.showPopup())
+        !isBlocked
+    }
 
     // The dialog of the devices: as the settings dialog, made when it is opened first, then kept
     @volatile private var deviceDialog: DeviceDialog = null
@@ -1094,30 +1118,40 @@ object Context {
     private def retextDeviceDialog(): Unit =
         Option(deviceDialog).foreach(_.retextLater())
 
-    // The settings of the devices (DeviceSettings), common to all the properties: at startup only, not
-    // by a load of the properties
-    def loadDevices(): Unit = {
-        DeviceSettings.load()
-        HookThread.call(Remap.devicesChanged())
-    }
-
     // The devices connected read again, after a resume or an unlock (SessionEvents, on the hook thread)
     def refreshDevices(): Unit = Devices.refresh()
 
-    // A change of the settings of the devices by their dialog. Scroll mode and the double trigger's wait
-    // end: they were started with the devices as they were.
-    private def changeDevices(change: => Unit): Unit = HookThread.call {
+    // Scroll mode and the double trigger's wait ended, then a change of the settings of the devices made:
+    // they were started with the devices as they were
+    private def changeDevicesWith(change: () => Unit): Unit = HookThread.call {
         EventWaiter.endNow()
         exitScrollMode
-        change
+        change()
+    }
+
+    // The mappings of the buttons and the settings of the devices, common to all the profiles, as they are
+    // in the document (at startup, a Reload): read here, what is returned applies them, always as changed
+    private def devicesChange(): () => Unit = {
+        val change = Remap.load(Settings.getDocument)
+        () => changeDevicesWith(change)
+    }
+
+    private def applyDevices(): Unit = devicesChange()()
+
+    // A change of the settings of the devices by their dialog
+    private def changeDevices(devices: Vector[DeviceSettings.Device]): Unit = changeDevicesWith { () =>
+        DeviceSettings(devices)
         // The trigger takes the button of a device or not any more: its mapping may stop or work again
         // (the dialog is told: Devices.setChanged)
         Remap.devicesChanged()
     }
 
     // Whether the device of an ID is used for scrolling
-    private def setDeviceScroll(id: String, b: Boolean): Unit =
-        changeDevices(DeviceSettings.setScroll(id, b))
+    private def setDeviceScroll(id: String, b: Boolean): Unit = {
+        val root = Settings.getDocument
+        Settings.setScroll(root, id, b)
+        changeDevices(DeviceSettings.read(root))
+    }
 
     // The settings of a device not connected, deleted if the user says so: whether they were. Not if it
     // was connected meanwhile, nor if one was whose ID is not known yet: its button is still there then.
@@ -1126,262 +1160,159 @@ object Context {
         // In one step: no device arrives in between
         def remove(): Boolean = HookThread.call {
             val canRemove = !Devices.mayBeConnected(id)
-            if (canRemove) changeDevices(DeviceSettings.remove(id))
+            if (canRemove) changeDevices(DeviceSettings.getDevices.filterNot(d => DeviceSettings.sameId(d.id, id)))
             canRemove
         }
         val removed = Dialog.confirm(owner, convLang("Delete the settings of this device?"), shown, convLang("Delete")) &&
             remove()
         if (removed) {
-            DeviceSettings.store()
+            Settings.removeDevice(Settings.getDocument, id)
+            Settings.store()
             refreshSettingsLater()
         }
         removed
     }
 
-    // On the hook thread, from the Swing thread (waits for it). Not for reading or writing a file:
-    // the hook thread would wait for it (e.g. a slow network drive), and Windows removes the hooks
-    // that do not return in time. The settings dialog reads and writes the properties files on the
-    // Swing thread (storeProperties, readProperties: they take no setting being changed), then
-    // applies what it has read on the hook thread (loadRead).
+    // On the hook thread, from the Swing thread (waits for it). Not for reading or writing a file: the
+    // hook thread would wait for it (e.g. a slow network drive), and Windows removes the hooks that do not
+    // return in time.
     private def onHook[T](f: => T): T =
         HookThread.call(f)
 
-    // The properties of name, read in p, selected and applied on the hook thread (their lists of
-    // programs read here first, as p)
-    private def loadRead(name: String, p: Properties.SProperties): Unit = {
-        val lists = readLists(name)
-        onHook(selectProperties(name, p, lists))
-    }
-
-    // Reload from the settings dialog (the file read on the Swing thread, see onHook): false if it
-    // could not be read (nothing changes, why is shown)
-    private def reloadFromDialog(): Boolean = {
-        val name = selectedProperties
-        readProperties(name) match {
-            case Right(p) =>
-                loadRead(name, p)
-                true
-            case Left(e) =>
-                propertiesFile.loadError = Some(e)
-                refreshSettingsLater()
-                Dialog.errorMessage(notReadMessage(name, e))
-                false
+    // Reload from the settings dialog. If the file could not be read, nothing changes: notRead is run, then
+    // why is shown.
+    private def reloadFromDialog(notRead: () => Unit): Unit =
+        tryReloadProperties().foreach { e =>
+            notRead()
+            val (heading, why) = loadErrorTexts(e)
+            Dialog.errorMessage(s"$heading\n\n$why")
         }
-    }
 
-    private def notReadMessage(name: String, e: Throwable): String =
-        s"${convLang("The properties file could not be read")}: $name\n\n${messageOf(e)}"
+    // The names of the profiles of the settings file, for the hook thread too (a command): replaced at each
+    // load, None until the file has been read once
+    @volatile private var profileNames: Option[Vector[String]] = None
 
-    // The names of the properties to choose from (the settings dialog, the tray menu), Default first.
-    // Only it and the selected ones if the folder cannot be read. Not the selected ones if their file
-    // has been deleted outside W10Wheel.
-    def propertiesNames: Seq[String] =
-        DEFAULT_DEF +: Properties.getUserDefNames.getOrElse(Seq(selectedProperties).filter(_ != DEFAULT_DEF))
+    // The names of the profiles to choose from (the settings dialog, the tray menu), Default first. Only the
+    // selected one if the settings file has not been read yet: it cannot be told which there are, and those
+    // of a switch would run with the default values too.
+    def propertiesNames: Seq[String] = profileNames.getOrElse(Vector(selectedProperties))
 
-    // The name of properties as shown: only Default is translated (the other names are the user's)
+    // The name of a profile that can be switched to, as it is in the settings file (its case may differ),
+    // for a name got from another program (--sendLoadProp). Any thread.
+    def findProperties(name: String): Option[String] =
+        profileNames.flatMap(Settings.findProfileIn(_, name))
+
+    // The name of a profile as shown: only Default is translated (the other names are the user's)
     def shownPropertiesName(name: String) =
         if (name == DEFAULT_DEF) convLang(name) else name
 
     private def openPropertiesDir(): Unit = {
         try {
-            java.awt.Desktop.getDesktop.open(new File(Properties.USER_DIR))
+            java.awt.Desktop.getDesktop.open(new File(Settings.USER_DIR))
         }
         catch {
             case e: Exception => Dialog.errorMessageE(e)
         }
     }
 
-    // The new properties: a copy of the file of the selected ones (their other keys, e.g. the custom
-    // table) with the settings running (also those not stored), then selected and loaded as by a
-    // switch. From the settings dialog (owner), on the Swing thread (the files written there, see
-    // onHook).
-    private def addProperties(owner: java.awt.Window): Unit = {
-        Dialog.askText(owner, convLang("Add Properties"), convLang("Properties Name"), whyInvalidPropertiesName)
+    // The new profile is a copy of the selected one in the document (also what could not be stored, or
+    // applied), and selected. Nothing changes if it cannot be stored. From the settings dialog (owner).
+    private def addProperties(owner: java.awt.Window): Unit =
+        Dialog.askText(owner, convLang("Add Profile"), convLang("Profile Name"), whyInvalidPropertiesName)
             .foreach(addPropertiesOf(owner, _))
-    }
 
-    private def addPropertiesOf(owner: java.awt.Window, name: String): Unit = {
-        if (!isValidPropertiesName(name))
-            Dialog.errorMessage(s"${convLang("Invalid Name")}: $name", "Name Error")
-        else {
-            val err: Option[Throwable] = {
-                try {
-                    storeProperties
-                    // A copy of the file (its comments, its other keys) with the settings
-                    // running, those shown: also those not stored (e.g. a read-only file,
-                    // properties not loaded), or edited in the file and not reloaded (the file's
-                    // would be copied); all the settings if the selected properties have no file
-                    // (e.g. Default not stored yet). Complete before the new file is made, which
-                    // is held until the Add is done (see Properties.NewFile): made by another
-                    // program since the name was checked, it is not replaced, and the Add fails
-                    // as for a name that exists.
-                    val lines = Properties.newLines(getSelectedPropertiesPath, currentSettings)
-                    val newFile =
-                        try Properties.NewFile.create(Properties.getPath(name), lines)
-                        catch {
-                            case _: java.nio.file.FileAlreadyExistsException =>
-                                throw new java.io.IOException(s"${convLang("Properties of this name already exist")}: $name")
-                        }
-                    val lists = programListFiles.map(_.lines.toArray)
-                    try {
-                        // The lists of programs running too (the defaults: the file of earlier
-                        // properties of this name, deleted outside W10Wheel, is deleted)
-                        programListFiles.zip(lists).foreach { case (f, l) =>
-                            Properties.writeList(f.path(name), f.defaults.toArray, l)
-                        }
-                    }
-                    catch {
-                        case e: Exception =>
-                            // Not left half made (e.g. a list could not be written): the
-                            // properties file made by this Add is deleted (that file, held
-                            // since: nothing else can be at its path), they can be added again.
-                            // A list written is left: it is replaced if properties of this name
-                            // are added again.
-                            newFile.discard()
-                            throw e
-                    }
-                    newFile.close()
-
-                    // Loaded from what was written, not read again from the files (released
-                    // now: another program could have them open meanwhile, e.g. scanning the
-                    // exclusions file), as by a switch: the same settings, and the other keys of
-                    // the file (e.g. the custom table) applied
-                    val p = new Properties.SProperties
-                    p.loadLines(lines)
-                    onHook(selectProperties(name, p, lists.map(Right(_))))
-                    None
+    private def addPropertiesOf(owner: java.awt.Window, name: String): Unit =
+        whyInvalidPropertiesName(name) match {
+            case Some(why) => Dialog.errorMessage(s"${convLang(why)}: $name", "Name Error")
+            case None =>
+                storeProperties
+                Settings.tryStore(Settings.addProfile(_, selectedProperties, name)) match {
+                    case Right(()) => loadProfile(name)
+                    case Left(e) => Dialog.showError(owner, convLang("The changes could not be saved"), e)
                 }
-                catch {
-                    case e: Exception => Some(e)
-                }
-            }
-            err.foreach(e => Dialog.showError(owner, convLang("Add Properties"), e))
         }
-    }
 
-    // The selected properties (not Default) deleted, then Default selected. Default is read first:
-    // if it cannot be (e.g. locked), these properties are not deleted (their settings would run as
-    // Default, and be written again as these properties). From the settings dialog (owner).
+    // The selected profile (not Default) deleted, then Default selected. From the settings dialog (owner).
     private def deleteProperties(owner: java.awt.Window): Unit = {
         val name = selectedProperties
-        if (Dialog.confirm(owner, convLang("Delete these properties?"), s"${convLang("Properties")}: $name",
-                           convLang("Delete"))) {
-            val err: Option[(String, Throwable)] = {
-                readProperties(DEFAULT_DEF) match {
-                    case Left(e) => Some((convLang("The properties file could not be read"), e))
-                    case Right(p) =>
-                        try {
-                            Properties.delete(name)
-                            // Not an error if one cannot be: a list left without its properties is
-                            // replaced if properties of this name are added again (addProperties)
-                            programListFiles.foreach { f =>
-                                try java.nio.file.Files.deleteIfExists(f.path(name))
-                                catch { case e: Exception => logger.warn(s"delete ${f.ext}: $e") }
-                            }
-                            loadRead(DEFAULT_DEF, p)
-                            None
-                        }
-                        catch {
-                            case e: Exception => Some((convLang("Delete"), e))
-                        }
-                }
+        if (Dialog.confirm(owner, convLang("Delete this profile?"), s"${convLang("Profile")}: $name",
+                           convLang("Delete")))
+            Settings.tryStore(Settings.removeProfile(_, name)) match {
+                case Right(()) => loadProfile(DEFAULT_DEF)
+                case Left(e) => Dialog.showError(owner, convLang("The changes could not be saved"), e)
             }
-            err.foreach { case (heading, e) => Dialog.showError(owner, heading, e) }
-        }
     }
 
-    // The settings of the selected properties back to their default values (defaultProp), except the
-    // language: written into prop (the keys that are not settings stay, e.g. the custom accel table),
-    // applied as a load does, and stored. The lists of programs back to their defaults too.
+    // The settings and the lists of programs of the selected profile back to their default values, except
+    // the language and the custom table (Settings.resetProfile), applied as a load does, and stored
     private def resetToDefaults(): Unit = {
-        onHook(setDefaults())
+        // Those kept as they run
+        writeChanges()
+        Settings.resetProfile(Settings.getDocument, selectedProperties)
+        // No error of the keyboard hook: it is off by default, only removed
+        applyProfile()
         storeProperties
         refreshSettingsDialog()
     }
 
-    // The settings and the lists set to their defaults (resetToDefaults), not stored yet: on the
-    // hook thread
-    private def setDefaults(): Unit = {
-        // prop has the values of the last load: the current settings first, or the language changed
-        // since would be set back
-        setSettings(prop)
-        val keys = Seq(DataID.firstTrigger, DataID.accelMultiplier, DataID.processPriority,
-                       DataID.targetVKCode, DataID.vhAdjusterMethod, DataID.notchSoundType) ++
-                   BooleanNames ++ NumberNames
-        keys.foreach(k => prop.setProperty(k, defaultProp.getProperty(k)))
-
-        try {
-            // No error of the keyboard hook: it is off by default, only removed
-            applyProperties()
-        }
-        catch {
-            case e: Exception => logger.warn(s"reset: $e")
-        }
-        // All the settings written (not only those changed in W10Wheel: one edited in the file and
-        // not reloaded would stay), the other lines of the file kept. Not the custom table, which is
-        // kept (not a setting reset): written only if it has been set since it was stored, else the
-        // lines of the file stay (e.g. edited there and not reloaded).
-        val stored = new Properties.SProperties
-        CustomTableKeys.foreach(k => storedSettings.getOption(k).foreach(v => stored.setProperty(k, v)))
-        storedSettings = stored
-        // The lists of programs back to their defaults (no program excluded): their files deleted,
-        // also if a list was as its defaults (the file may have been made since it was read)
-        programListFiles.foreach { f =>
-            f.setLines(f.defaults)
-            f.rewrite = true
-        }
-    }
-
     private def resetSettings(owner: java.awt.Window): Unit = {
-        val text = s"${convLang("The language and the custom table are kept.")}\n${convLang("Properties")}: ${shownPropertiesName(selectedProperties)}"
+        val text = s"${convLang("The language and the custom table are kept.")}\n${convLang("Profile")}: ${shownPropertiesName(selectedProperties)}"
         if (Dialog.confirm(owner, convLang("Reset all the settings to their defaults?"), text,
                            convLang("Reset to defaults")))
             resetToDefaults()
     }
 
-    // At startup, before the lock and the load (W10Wheel.main): the file of the selected properties
-    // read for the language of the dialogs shown before the load and for adminCheck (None if it
-    // cannot be read: the load tells why)
-    private var startupProps: Option[Properties.SProperties] = None
+    private def storedValue(root: JsonObject, profile: String, name: String): Settings.Value =
+        Settings.valueOf(machine, Settings.getProfile(root, profile), Settings.items.find(_.name == name).get)
 
-    def readStartupProperties(): Unit = {
-        // The settings are still the default values (see saveDefaultsOnce)
-        saveDefaultsOnce()
-        startupProps = readProperties(selectedProperties).toOption
-        startupProps.flatMap(_.getOption(DataID.uiLanguage)).foreach(lang =>
-            if (lang == DataID.English || lang == DataID.Japanese) uiLanguage = lang)
+    // The language of the messages at startup, before the settings are applied (applySettings)
+    private def setStartupLanguage(root: JsonObject, profile: String): Unit =
+        storedValue(root, profile, DataID.uiLanguage) match {
+            case Settings.Value.Text(lang) => uiLanguage = lang
+            case _ => ()
+        }
+
+    // Before the lock of the second instance (W10Wheel.main): only the language read, nothing written.
+    // profile: the argument, None without one.
+    def peekLanguage(profile: Option[String]): Unit =
+        Settings.peek(migrate).foreach { root =>
+            setStartupLanguage(root, profile.flatMap(Settings.findProfile(root, _)).getOrElse(DEFAULT_DEF))
+        }
+
+    // At startup, after the lock (another W10Wheel exiting stores its settings until then): the settings
+    // file read, or made of the files of an older version, and the profile of the argument selected (its
+    // case may differ): Default without one, or if there is none of this name, false then. If the file could
+    // not be read, there is no telling: selected all the same, if it can be the name of one, with the
+    // default values.
+    def readSettings(profile: Option[String]): Boolean = {
+        Settings.load(migrate)
+        val root = Settings.getDocument
+        val found = profile match {
+            case None => Some(DEFAULT_DEF)
+            case Some(name) =>
+                Settings.findProfile(root, name)
+                    .orElse(Option.when(!Settings.isEverLoaded && Settings.isProfileName(name))(name))
+        }
+        val name = found.getOrElse(DEFAULT_DEF)
+        selectedProperties = name
+        updateProfileNames()
+        setStartupLanguage(root, name)
+        found.isDefined
     }
 
-    // Whether to ask at startup to restart as administrator: true if missing or invalid (the default)
-    def isAdminCheckAtStartup: Boolean =
-        startupProps.flatMap(_.getOption(DataID.adminCheck)).forall(s => !s.equalsIgnoreCase("false"))
+    // Whether to ask at startup to restart as administrator (after readSettings, before applySettings)
+    def isAdminCheckStored: Boolean =
+        storedValue(Settings.getDocument, selectedProperties, DataID.adminCheck) == Settings.Value.Bool(true)
 
-    // Do not ask again (at startup, before the load): adminCheck false written in the file of the
-    // selected properties at once, its other lines kept. A new file of Default has all the settings,
-    // as at a first store (their default values). That of other properties, deleted during the
-    // question, is not written again (see storeProperties): the load after it fails, and tells it.
-    // Not stored then, nor if the file cannot be written: asked again at the next startup.
-    def storeNoAdminCheck(): Unit = storeLock.synchronized {
-        try {
-            val path = getSelectedPropertiesPath
-            if (java.nio.file.Files.exists(path)) {
-                val file = new Properties.SProperties
-                file.setBoolean(DataID.adminCheck, false)
-                file.update(path, List(DataID.adminCheck))
-            }
-            else if (selectedProperties == DEFAULT_DEF) {
-                val file = currentSettings
-                file.setBoolean(DataID.adminCheck, false)
-                file.store(path)
-            }
-        }
-        catch {
-            case e: Exception => logger.warn(s"storeNoAdminCheck: $e")
-        }
+    // Do not ask again: stored at once. If it cannot be, it is asked again at the next startup.
+    def storeNoAdminCheck(): Unit = {
+        Settings.setValue(Settings.getDocument, selectedProperties, DataID.adminCheck, Settings.Value.Bool(false))
+        Settings.store()
     }
 
-    // Set while UAC is answered (on the Swing thread; read by isSwitchBlocked on any): the button is grayed (pressed again, it would
-    // start a second instance as administrator, which would wait for the lock and then fail)
+    // Set while UAC is answered (on the Swing thread; read by isSwitchBlocked on any): the button is
+    // grayed (pressed again, it would start a second instance as administrator, which would wait for the
+    // lock and then fail)
     @volatile private var restarting = false
 
     // The dialogs that show the restart (grayed while restarting)
@@ -1393,7 +1324,7 @@ object Context {
     // From the settings dialog or the dialog of the devices (owner; openArg: the dialog to open
     // again, Admin.OPEN_SETTINGS_ARG or OPEN_REMAPPING_ARG): W10Wheel started as administrator (with the
     // dialog opened again), then this one exits as by Exit (the hooks removed, the lock released: the
-    // new one waits for it). The properties are stored before it starts. UAC is waited for on another thread: the
+    // new one waits for it). The settings are stored before it starts. UAC is waited for on another thread: the
     // dialog is not frozen meanwhile.
     private def restartAsAdmin(owner: java.awt.Window, openArg: String): Unit = {
         if (!restarting) {
@@ -1405,11 +1336,12 @@ object Context {
             commitSettingsDialog()
             // Stored before the new instance starts: it loads them once this one has exited (no
             // store at exit). If some could not be (e.g. a read-only file), the new one would load
-            // the file without them: asked as when switching.
-            val unstored = storeAndCheckUnstored(withDevices = true)
-            val go = !unstored || {
+            // the file without them: asked.
+            storeProperties
+            val go = !Settings.isUnstored || {
+                val why = unstoredReason.map(_ + "\n").getOrElse("")
                 Dialog.confirm(owner, convLang("The changes could not be saved"),
-                               whyUnstored(withDevices = true) + convLang("Restarting loses the changes that could not be saved."),
+                               why + convLang("Restarting loses the changes that could not be saved."),
                                convLang("Restart as administrator"))
             }
 
@@ -1654,42 +1586,25 @@ object Context {
         readAutoStartStatus(turned = true)
     }
 
-    // Modal to owner (the settings dialog, null if it is not shown), on the Swing thread. The settings
-    // of the selected properties are stored first, with a number being typed in the dialog and the
-    // changes waiting in it (after the switch they would go to the other properties): if some could
-    // not be (e.g. a read-only file, or properties not loaded), switching loses them, which is asked.
-    // The properties switched to are loaded only if they can be read: else nothing changes, and why
-    // is shown. Not switched if Exit is asked during the question.
-    private def switchProperties(owner: java.awt.Window, name: String): Unit = {
+    // The settings of the selected profile are stored first, with a number being typed in the settings
+    // dialog and the changes waiting in it (after the switch they would go to the other profile). Those that
+    // cannot be stay in the document, and are stored with the next change. Only to a profile that is there:
+    // the settings file may have been read again since the names were listed. On the Swing thread.
+    private def switchProperties(name: String): Unit = {
         commitSettingsDialog()
-        val unstored = storeAndCheckUnstored(withDevices = false)
-
-        val go = !unstored || holdingSwitch {
-            Dialog.confirm(owner, convLang("The changes could not be saved"),
-                           whyUnstored(withDevices = false) + convLang("Switching loses the changes that could not be saved."), convLang("Switch"))
-        }
-
-        if (!go || isExitRequested)
-            // The current properties selected again in the list
+        storeProperties
+        if (propertiesNames.contains(name))
+            loadProfile(name)
+        else
+            // The current one selected again in the list
             refreshSettingsDialog()
-        else {
-            val err = readProperties(name) match {
-                case Right(p) => loadRead(name, p); None
-                case Left(e) => Some(e)
-            }
-            err.foreach(e => {
-                refreshSettingsDialog()
-                holdingSwitch(Dialog.showError(owner, convLang("The properties file could not be read"), e))
-            })
-        }
     }
 
-    // The properties switched from outside the settings dialog, to a name of the list
-    // (Properties.findListed), on the Swing thread. Not the selected ones: their file is not read
-    // again (Reload does).
+    // The profile switched from outside the settings dialog, to a name of the list (propertiesNames), on the
+    // Swing thread
     def switchPropertiesTo(name: String): Unit =
         if (!isExitRequested && !isSwitchBlocked && name != selectedProperties)
-            switchProperties(shownFrames.find(f => Option(settingsDialog).exists(_.frame eq f)).orNull, name)
+            switchProperties(name)
 
     // Not None: it is Mouse unchecked in the settings dialog
     private val triggerItems = Seq(
@@ -1707,7 +1622,7 @@ object Context {
         if (firstTrigger.isNone) lastMouseTrigger else firstTrigger
 
     // Not None: Keyboard unchecked turns the keyboard trigger off. (None, no trigger key, is still
-    // read from the properties: the dialog then shows no key, and the keyboard hook is not installed.)
+    // read from the settings: the dialog then shows no key, and the keyboard hook is not installed.)
     private val keyboardItems = Seq(
         DataID.VK_TAB -> " (Tab)", DataID.VK_PAUSE -> " (Pause)", DataID.VK_CAPITAL -> " (Caps Lock)",
         DataID.VK_CONVERT -> " (Henkan)", DataID.VK_NONCONVERT -> " (Muhenkan)",
@@ -1725,7 +1640,7 @@ object Context {
         DataID.M7 -> s"${DataID.M7} (1.4 ... 6.7)", DataID.M8 -> s"${DataID.M8} (1.6 ... 7.7)",
         DataID.M9 -> s"${DataID.M9} (1.8 ... 8.7)")
 
-    // The labels of the numbers (their names in the properties file are in the tooltips)
+    // The labels of the numbers (their names in the settings file are in the tooltips)
     private def numberLabel(id: String) = id match {
         case DataID.pollTimeout => "Simultaneous press time"
         case DataID.scrollLocktime => "Scroll mode lock time"
@@ -1746,33 +1661,44 @@ object Context {
     // The ID of the custom table among the choices of the table (not a value of accelMultiplier)
     private val CustomTableItem = "Custom"
 
+    // Why the custom table of the settings file is not used
+    private def whyCustomInvalid(error: Settings.CustomTableError): String = {
+        import Settings.CustomTableError._
+        error match {
+            case OneMissing => "Not used: customAccelThreshold and customAccelMultiplier are both needed"
+            case NotNumbers => "Not used: a value is not a number"
+            case LengthsDiffer => "Not used: the numbers of thresholds and multipliers differ"
+            case ThresholdsInvalid => "Not used: the thresholds must be ascending numbers of 0 or more"
+            case MultipliersInvalid => "Not used: the multipliers must be numbers of 0 or more"
+        }
+    }
+
     // The custom table edited in a dialog over the settings dialog: started from the table of the
-    // properties (its numbers as they are in the file if it is not valid, to be fixed), else from
-    // the table chosen. Set by OK, chosen (it is made to be used), and stored as the other settings.
+    // profile (its numbers as they are in the file if it is not valid, to be fixed), else from the
+    // table chosen. Set by OK, chosen (it is made to be used), and stored as the other settings.
     // On the Swing thread.
     private def editCustomTable(dialog: SettingsDialog): Unit = {
-        def texts(t: Array[Int], m: Array[Double]) =
-            (t.map(_.toString), m.map(CustomTableDialog.multiplierText))
-        val initial = customTableState match {
-            case CustomTableState.Loaded(t, m) => texts(t, m)
-            case CustomTableState.Invalid(_) =>
-                def raw(key: String) = try prop.getArray(key) catch { case _: NoSuchElementException => Array.empty[String] }
-                (raw(DataID.customAccelThreshold), raw(DataID.customAccelMultiplier))
-            case CustomTableState.NotWritten => texts(Accel.TD, Accel.multiplier.dArray)
+        def texts(t: Seq[Int], m: Seq[Double]) =
+            (t.map(_.toString).toArray, m.map(CustomTableDialog.multiplierText).toArray)
+        val initial = Settings.getCustomTable(selectedProfile) match {
+            case Settings.CustomTable.Table(t, m) => texts(t, m)
+            case Settings.CustomTable.Invalid(_) =>
+                val (t, m) = Settings.getCustomTexts(selectedProfile)
+                (t.toArray, m.toArray)
+            case Settings.CustomTable.NotWritten => texts(Accel.TD.toSeq, Accel.multiplier.dArray.toSeq)
         }
         val tables = accelItems.map { case (id, text) => (text, Accel.TD, Accel.getMultiplier(id).dArray) }
-        // As the file is checked (setCustomAccelOfProperty): the rows have both numbers
-        def validate(t: Array[Int], m: Array[Double]): Option[String] = checkCustomTable(t, m).map {
-            case CustomTableError.ThresholdsInvalid => "The thresholds must be ascending numbers of 0 or more"
-            case CustomTableError.MultipliersInvalid => "The multipliers must be numbers of 0 or more"
-            case CustomTableError.LengthsDiffer => "Not used: the numbers of thresholds and multipliers differ"
-        }
+        // As the file is checked: the rows have both numbers
+        def validate(t: Array[Int], m: Array[Double]): Option[String] =
+            Settings.checkCustomTable(t.toSeq, m.toSeq).map {
+                case Settings.CustomTableError.ThresholdsInvalid => "The thresholds must be ascending numbers of 0 or more"
+                case Settings.CustomTableError.MultipliersInvalid => "The multipliers must be numbers of 0 or more"
+                case error => whyCustomInvalid(error)
+            }
         CustomTableDialog.ask(dialog.frame, convLang, convLang("Custom Table"), initial, tables, validate).foreach {
             case (t, m) =>
-                onHook {
-                    setCustomTable(t, m)
-                    setBooleanOfName(DataID.customAccelTable, true)
-                }
+                setCustomTable(t.toSeq, m.toSeq)
+                onHook(setBooleanOfName(DataID.customAccelTable, true))
                 storeProperties
                 dialog.refreshValues()
         }
@@ -1814,7 +1740,7 @@ object Context {
         def getBool(id: String): () => Boolean = () => getBooleanOfName(id)
 
         // tip: the explanation of the setting (from the Readme), converted as the other texts; the
-        // name of the setting in the properties file (id) is shown after it
+        // name of the setting in the settings file (id) is shown after it
         def addBool(page: SettingsPage, engText: String, id: String, tip: String): Unit =
             page.addCheck(engText, getBool(id), setBool(id), tip = Some(tip), key = Some(id))
         // A setting without a use (see Windows.initScroll): not shown if it depends on a setting of its
@@ -1825,7 +1751,7 @@ object Context {
         def addBoolIf(page: SettingsPage, engText: String, id: String, shownIf: () => Boolean, tip: String): Unit =
             page.addCheck(engText, getBool(id), setBool(id), shownIf = Some(shownIf), tip = Some(tip), key = Some(id))
         val always = () => true
-        // The ranges of loadProperties
+        // The ranges of Settings.items
         def addNumberIf(page: SettingsPage, id: String, low: Int, up: Int, shownIf: () => Boolean,
                         enabled: () => Boolean, tip: String, unit: Option[String] = None): Unit =
             // Not a number typed before a load the dialog does not show yet: it would be stored over
@@ -1836,19 +1762,20 @@ object Context {
         def addTime(page: SettingsPage, id: String, low: Int, up: Int, shownIf: () => Boolean, tip: String): Unit =
             addNumberIf(page, id, low, up, shownIf, always, tip, Some("ms"))
 
-        dialog.addPropertiesLabel("Properties")
+        dialog.addPropertiesLabel("Profile")
         dialog.addPropertiesComboBox(
             () => propertiesNames.map(n => n -> shownPropertiesName(n)),
             name => name == selectedProperties,
-            name => switchProperties(owner, name))
-        dialog.addPropertiesButton("Add", () => addProperties(owner))
+            switchProperties)
+        // Nothing can be stored while the settings file cannot be read (status tells it)
+        def isRead = Settings.getLoadError.isEmpty
+        dialog.addPropertiesButton("Add", () => addProperties(owner), enabled = Some(() => isRead))
         dialog.addPropertiesButton("Delete", () => deleteProperties(owner),
-                                   enabled = Some(() => selectedProperties != DEFAULT_DEF))
+                                   enabled = Some(() => isRead && selectedProperties != DEFAULT_DEF))
         dialog.addPropertiesButton("Open Dir", () => openPropertiesDir(), right = true)
-        // The change waiting to be stored is dropped, and waits again if nothing could be loaded: not
-        // stored at once (the file may still be locked)
-        dialog.addPropertiesButton("Reload", () => if (!reloadFromDialog()) dialog.restorePending(),
-                                   dropPending = true, right = true)
+        // The change waiting to be stored is dropped, and waits again if nothing could be loaded
+        dialog.addPropertiesButton("Reload", () => reloadFromDialog(() => dialog.restorePending()),
+                                   dropPendingIf = Some(() => canReloadFromDialog()), right = true)
         dialog.addBottomButton("Reset to defaults", () => resetSettings(owner))
         // Instead of the hint that the changes are stored (storeStatus)
         dialog.status = () => storeStatus.map(text => (NoteKind.Warning, convLang(text)))
@@ -1913,7 +1840,7 @@ object Context {
                           key = Some(Seq(DataID.ignoreDragWithShift, DataID.ignoreDragWithCtrl,
                                          DataID.ignoreDragWithAlt, DataID.ignoreDragWithWin).mkString(", ")))
         trigger.addCheckComboBox("Keyboard", () => isKeyboardTrigger, b => onHook {
-                                     // Without a key (None, from old properties: not in the list), the
+                                     // Without a key (None, from old settings: not in the list), the
                                      // default key: Keyboard checked would do nothing
                                      if (b && isNoneTriggerKey) setTargetVKCode(DataID.VK_NONCONVERT)
                                      setBooleanOfName(DataID.keyboardHook, b)
@@ -2009,7 +1936,7 @@ object Context {
                        key = Some(DataID.accelTable))
         // The custom table is one of the choices of the table: chosen, it is used instead of the
         // multipliers (getAccelMultiplier), which are kept (customAccelTable and accelMultiplier stay
-        // two settings, as in the files). Only a valid one can be chosen: if it is not (e.g. edited in
+        // two settings, as in the file). Only a valid one can be chosen: if it is not (e.g. edited in
         // the file), the multipliers used are shown chosen.
         def isCurrentTable(id: String) =
             if (id == CustomTableItem) customUsed() else !customUsed() && id == Accel.multiplier.name
@@ -2029,13 +1956,13 @@ object Context {
                                   if (id == CustomTableItem)
                                       Some(("The table made with Edit... (only when it is valid)", DataID.customAccelTable))
                                   else None))
-        // The custom table as read from the properties or set: why it cannot be chosen (a warning if
+        // The custom table as read from the settings or set: why it cannot be chosen (a warning if
         // it is not valid, else a plain text: the info icon is for the note of the page), or its
         // range (the multipliers as the tables show them: 1.0)
-        accel.addStatus(() => customTableState match {
-            case CustomTableState.NotWritten => Some((NoteKind.Plain, convLang("Not made yet")))
-            case CustomTableState.Invalid(why) => Some((NoteKind.Warning, convLang(why)))
-            case CustomTableState.Loaded(t, m) =>
+        accel.addStatus(() => Settings.getCustomTable(selectedProfile) match {
+            case Settings.CustomTable.NotWritten => Some((NoteKind.Plain, convLang("Not made yet")))
+            case Settings.CustomTable.Invalid(error) => Some((NoteKind.Warning, convLang(whyCustomInvalid(error))))
+            case Settings.CustomTable.Table(t, m) =>
                 val num = CustomTableDialog.multiplierText
                 val args = Seq(t.length.toString, t.head.toString, t.last.toString, num(m.head), num(m.last))
                 val text = java.text.MessageFormat.format(
@@ -2159,7 +2086,8 @@ object Context {
                        f => javax.swing.SwingUtilities.invokeLater(() => f()))
         about.addInfo("Libraries", Seq("Scala" -> (() => "Apache-2.0"),
                                        "Java Native Access (JNA)" -> (() => "Apache-2.0 / LGPL-2.1"),
-                                       "FlatLaf" -> (() => "Apache-2.0")))
+                                       "FlatLaf" -> (() => "Apache-2.0"),
+                                       "Gson" -> (() => "Apache-2.0")))
 
         dialog
     }
@@ -2349,7 +2277,7 @@ object Context {
                                             () => !restarting && Admin.canRestart,
                                             setScroll = (id, b) => {
                                                 setDeviceScroll(id, b)
-                                                DeviceSettings.store()
+                                                Settings.store()
                                                 refreshSettingsLater()
                                             },
                                             onApplied = () => refreshSettingsLater(),
@@ -2376,47 +2304,6 @@ object Context {
         HookThread.quit()
     }
 
-    private def isInvalidValue(e: Throwable) = e match {
-        // NumberFormatException is an IllegalArgumentException (as toBoolean throws)
-        case _: NoSuchElementException | _: IllegalArgumentException | _: scala.MatchError => true
-        case _ => false
-    }
-
-    // Applies the value of name in prop. If it is missing or invalid, the default value is
-    // applied instead: otherwise the value of the previous file would be kept (Reload,
-    // switching properties).
-    private def setOrDefault(name: String)(apply: Properties.SProperties => Unit): Unit = {
-        try {
-            apply(prop)
-        }
-        catch {
-            case e if isInvalidValue(e) =>
-                logger.warn(s"Invalid value: $name ($e): use default")
-                apply(defaultProp)
-        }
-    }
-
-    private def setNumberOfProperty(name: String, low: Int, up: Int): Unit = {
-        setOrDefault(name)(p => {
-            val n = p.getInt(name)
-            if (n < low || n > up)
-                throw new IllegalArgumentException(s"Number out of bounds: $name")
-
-            setNumberOfName(name, n)
-        })
-    }
-
-    private def setBooleanOfProperty(name: String): Unit = {
-        setOrDefault(name)(p => setBooleanOfName(name, p.getBoolean(name)))
-    }
-
-    // Missing or invalid: as reverseScroll, set before (ReverseKeys)
-    private def setReverseHorizontalOfProperty(): Unit = {
-        val name = DataID.reverseHorizontalScroll
-        val b = try prop.getBoolean(name) catch { case e if isInvalidValue(e) => isReverseVerticalScroll }
-        setBooleanOfName(name, b)
-    }
-
     private def setTrigger(s: String): Unit = {
         val res = Mouse.getTrigger(s)
         logger.debug("setTrigger: " + res.name);
@@ -2426,306 +2313,11 @@ object Context {
         Remap.setScrollTrigger(res)
         if (!res.isNone) lastMouseTrigger = res
 
-        // With whether the trigger has changed (not on every properties load)
+        // With whether the trigger has changed (not on every load of a profile)
         EventHandler.changeTrigger(changed)
         // Its paused status
         if (changed) refreshDeviceDialog()
     }
-
-    private def setStringOfProperty(name: String, setFunc: String => Unit): Unit = {
-        setOrDefault(name)(p => setFunc(p.getString(name)))
-    }
-
-    private def setTriggerOfProperty: Unit = {
-        setStringOfProperty(DataID.firstTrigger, setTrigger)
-    }
-
-    // The custom accel table as read from the properties, or as set in the settings dialog
-    // (setCustomTable): shown there, and why it is not used
-    private enum CustomTableState {
-        case NotWritten
-        case Invalid(why: String)
-        case Loaded(threshold: Array[Int], multiplier: Array[Double])
-    }
-
-    @volatile private var customTableState: CustomTableState = CustomTableState.NotWritten
-
-    // The keys of the custom table in the properties
-    private val CustomTableKeys = List(DataID.customAccelThreshold, DataID.customAccelMultiplier)
-    // reverseScroll was of both directions before reverseHorizontalScroll: a file without the
-    // horizontal one has it as the vertical one (setReverseHorizontalOfProperty)
-    private val ReverseKeys = List(DataID.reverseScroll, DataID.reverseHorizontalScroll)
-
-    // Why a custom table cannot be used, as its lines are checked: the thresholds are looked up in
-    // ascending order (Windows.getNearestIndex), and a multiplier that is not a number (NaN,
-    // Infinity: parsed without error) would make the delta invalid
-    private[hooktest] enum CustomTableError {
-        case LengthsDiffer, ThresholdsInvalid, MultipliersInvalid
-    }
-
-    private[hooktest] def checkCustomTable(thresholds: Array[Int], multipliers: Array[Double]): Option[CustomTableError] = {
-        val isAscending = thresholds.sliding(2).forall(p => p.length < 2 || p(0) < p(1))
-        if (thresholds.length != multipliers.length) Some(CustomTableError.LengthsDiffer)
-        else if (!(thresholds.forall(_ >= 0) && isAscending)) Some(CustomTableError.ThresholdsInvalid)
-        else if (!multipliers.forall(d => java.lang.Double.isFinite(d) && d >= 0.0)) Some(CustomTableError.MultipliersInvalid)
-        else None
-    }
-
-    // The custom table as written in the file: numbers separated by ", " (as in the Readme), a
-    // multiplier as the settings dialog shows it (CustomTableDialog.multiplierText)
-    private[hooktest] def formatCustomTable(thresholds: Array[Int], multipliers: Array[Double]): (String, String) =
-        (thresholds.mkString(", "), multipliers.map(CustomTableDialog.multiplierText).mkString(", "))
-
-    private def setCustomAccelOfProperty: Unit = {
-        // Without a valid custom table in this file, do not keep the table of the previous file
-        Accel.customDisabled = true
-        customTableState = CustomTableState.NotWritten
-
-        val hasT = prop.containsKey(DataID.customAccelThreshold)
-        val hasM = prop.containsKey(DataID.customAccelMultiplier)
-        if (hasT != hasM)
-            customTableState = CustomTableState.Invalid("Not used: customAccelThreshold and customAccelMultiplier are both needed")
-        else if (hasT) {
-            try {
-                val cat = prop.getIntArray(DataID.customAccelThreshold)
-                val cam = prop.getDoubleArray(DataID.customAccelMultiplier)
-
-                checkCustomTable(cat, cam) match {
-                    case _ if cat.length == 0 && cam.length == 0 =>
-                        // Written without values (e.g. customAccelThreshold=,): shown as not written
-                        // (the state set above), not as numbers that differ
-                        ()
-                    case Some(CustomTableError.LengthsDiffer) =>
-                        customTableState = CustomTableState.Invalid("Not used: the numbers of thresholds and multipliers differ")
-                    case Some(CustomTableError.ThresholdsInvalid) =>
-                        customTableState = CustomTableState.Invalid("Not used: the thresholds must be ascending numbers of 0 or more")
-                    case Some(CustomTableError.MultipliersInvalid) =>
-                        customTableState = CustomTableState.Invalid("Not used: the multipliers must be numbers of 0 or more")
-                    case None =>
-                        logger.debug(s"customAccelThreshold: ${cat.toList}")
-                        logger.debug(s"customAccelMultiplier: ${cam.toList}")
-
-                        Accel.customThreshold = cat
-                        Accel.customMultiplier = cam
-                        Accel.customDisabled = false
-                        customTableState = CustomTableState.Loaded(cat, cam)
-                }
-            }
-            catch {
-                case e: NoSuchElementException =>
-                    logger.debug(s"Not found: ${e.getMessage}")
-                case e: NumberFormatException =>
-                    logger.warn(s"Parse error: ${e.getMessage}")
-                    customTableState = CustomTableState.Invalid("Not used: a value is not a number")
-            }
-        }
-    }
-
-    // The custom table set in the settings dialog (valid: checked there), in prop as its lines are
-    // read, and applied as a load applies them: then stored with the settings (setSettings). On the
-    // hook thread.
-    private def setCustomTable(thresholds: Array[Int], multipliers: Array[Double]): Unit = {
-        val (ts, ms) = formatCustomTable(thresholds, multipliers)
-        prop.setProperty(DataID.customAccelThreshold, ts)
-        prop.setProperty(DataID.customAccelMultiplier, ms)
-        setCustomAccelOfProperty
-    }
-
-    private def setAccelOfProperty: Unit = {
-        setStringOfProperty(DataID.accelMultiplier, setAccelMultiplier)
-    }
-
-    private def setPriorityOfProperty: Unit = {
-        setStringOfProperty(DataID.processPriority, setPriority)
-    }
-
-    private def setVKCodeOfProperty: Unit = {
-        setStringOfProperty(DataID.targetVKCode, setTargetVKCode)
-    }
-    
-    private def setVhAdjusterMethodOfProperty: Unit = {
-        setStringOfProperty(DataID.vhAdjusterMethod, setVhAdjusterMethod)
-    }
-    
-    private def setNotchSoundTypeOfProperty: Unit = {
-        setStringOfProperty(DataID.notchSoundType, setNotchSoundType)
-    }
-
-    private def setUILanguageOfProperty: Unit = {
-        setStringOfProperty(DataID.uiLanguage, lang => {
-            // Only the languages of the Language menu
-            if (lang != DataID.English && lang != DataID.Japanese)
-                throw new IllegalArgumentException(s"Unknown language: $lang")
-
-            setUILanguage(lang)
-        })
-    }
-
-    private val prop = new Properties.SProperties
-
-    // The settings before the first load (the default values), written as in a properties file
-    private val defaultProp = new Properties.SProperties
-
-    // Write the settings to p. The custom accel table too, if it is valid: its lines as they were
-    // read are not written again (the same numbers, as at the load: storedSettings), only when it is
-    // set (setCustomTable). Not valid or not written: the lines of the file stay as they are.
-    private def setSettings(p: Properties.SProperties): Unit = {
-        val set = (n: String, v: String) => p.setProperty(n, v)
-
-        set(DataID.firstTrigger, firstTrigger.name)
-        set(DataID.accelMultiplier, Accel.multiplier.name)
-        set(DataID.processPriority, processPriority.name)
-        set(DataID.targetVKCode, Keyboard.getName(targetVKCode))
-        set(DataID.vhAdjusterMethod, VHAdjuster.method.name)
-        set(DataID.uiLanguage, this.uiLanguage)
-        set(DataID.notchSoundType, NotchSound.getKind.name)
-
-        BooleanNames.foreach(n => p.setBoolean(n, getBooleanOfName(n)))
-        NumberNames.foreach(n => p.setInt(n, getNumberOfName(n)))
-
-        customTableState match {
-            case CustomTableState.Loaded(t, m) =>
-                val (ts, ms) = formatCustomTable(t, m)
-                set(DataID.customAccelThreshold, ts)
-                set(DataID.customAccelMultiplier, ms)
-            case _ => ()
-        }
-    }
-
-    private def getSelectedPropertiesPath =
-        Properties.getPath(selectedProperties)
-
-    // What is known of a file of the properties (the settings, or their excluded programs): whether
-    // it has been read (loaded: its changes are stored), and why it could not be read, or written,
-    // the last time. Not one of loaded or not: a Reload that fails leaves the properties loaded
-    // (still stored) with its error, and the excluded programs not read at a Reload keep their
-    // store's error.
-    private class FileState {
-        @volatile var loaded = false
-        @volatile var loadError: Option[Throwable] = None
-        @volatile var storeError: Option[Throwable] = None
-
-        // Why its changes are not stored: the store's error, else the load's
-        def unstoredReason: Option[Throwable] = storeError.orElse(loadError)
-    }
-
-    // The properties file: not loaded if it could not be read (e.g. locked), then its settings are
-    // not stored (the lists of programs, in files of their own, are). Its errors are told in the settings dialog, and cleared by a load that succeeds.
-    private val propertiesFile = new FileState
-
-    // The message of an error as shown (some have none)
-    private def messageOf(e: Throwable): String =
-        Option(e.getMessage).getOrElse(e.toString)
-
-    // The settings as they were loaded, or last stored: only those changed since are stored
-    // (storeProperties); those not stored (e.g. the file could not be written) are lost by a switch,
-    // which is asked
-    @volatile private var storedSettings = new Properties.SProperties
-
-    // The properties files are written (storeProperties, storeNoAdminCheck), and read and selected
-    // by the hook thread (loadPropertiesOf, selectProperties), under it: written on the Swing thread
-    // (the settings dialog, also at exit: commitSettingsDialog) or the main thread (at startup:
-    // storeNoAdminCheck). The hook thread waits for a write only if
-    // a load comes during it (e.g. --sendReloadProp while a setting is stored). The settings dialog
-    // reads on the Swing thread, which is the one writing: nothing is written between its read and
-    // the selection.
-    private val storeLock = new Object
-
-    private def currentSettings: Properties.SProperties = {
-        val p = new Properties.SProperties
-        setSettings(p)
-        p
-    }
-
-    // The settings changed since they were loaded or stored (current: as running). Some together, also
-    // if only one has changed: the thresholds and the multipliers of the custom table, one written
-    // alone could be of another length than the other in the file (e.g. a row added there, and the
-    // multipliers changed in W10Wheel); the two reverse scrolls, the vertical one written alone would
-    // change the horizontal one too in a file without it.
-    private def changedSettings(current: Properties.SProperties): List[String] = {
-        val changed = current.keys.filter(k => current.getOption(k) != storedSettings.getOption(k))
-        val together = List(CustomTableKeys, ReverseKeys).filter(_.exists(changed.contains)).flatten
-        changed ++ together.filter(k => !changed.contains(k) && current.containsKey(k))
-    }
-
-    private def hasUnstoredSettings: Boolean =
-        changedSettings(currentSettings).nonEmpty
-
-    // The settings, or the lists of programs
-    private def hasUnstoredChanges: Boolean =
-        hasUnstoredSettings || listsUnstored
-
-    // Why the changes left are not stored: of the settings first if some are left
-    // (settingsUnstored), else of the lists of programs (an error of the properties file may be
-    // older, e.g. a Reload that failed). The store's error of a file, else its load's.
-    private def unstoredReason(settingsUnstored: Boolean): Option[Throwable] = {
-        val ofSettings = propertiesFile.unstoredReason
-        val ofLists = listFilesUnstoredFirst.iterator.flatMap(_.file.unstoredReason).nextOption()
-        if (settingsUnstored) ofSettings.orElse(ofLists) else ofLists.orElse(ofSettings)
-    }
-
-    // unstoredReason as a line, empty if not known. withDevices: see storeAndCheckUnstored (their
-    // error if only they are left).
-    private def whyUnstored(withDevices: Boolean): String = {
-        val reason =
-            if (withDevices && !hasUnstoredChanges) DeviceSettings.getStoreError
-            else unstoredReason(hasUnstoredSettings)
-        reason.map(e => s"${messageOf(e)}\n").getOrElse("")
-    }
-
-    // What the settings dialog tells (a warning, in English) instead of the hint that the changes
-    // are stored: the properties could not be read (Reload again), or written (e.g. a read-only
-    // file: tried again at the next change). None if all is stored.
-    private def storeStatus: Option[String] = {
-        val ofLists = listFilesUnstoredFirst.iterator.flatMap(listStatus).nextOption()
-        if (!propertiesFile.loaded)
-            Some("The properties file could not be read: changes are not saved")
-        // Before a Reload that failed: the changes made after it are not stored
-        else if (propertiesFile.storeError.isDefined)
-            Some("The changes could not be saved to the properties file")
-        // The files of the lists of programs: also seen from the other pages (e.g. Reset to
-        // defaults). Before a Reload that failed too: their changes are not stored.
-        else if (ofLists.isDefined)
-            ofLists
-        else if (propertiesFile.loadError.isDefined)
-            // Reload: the settings are those before, still stored
-            Some("The properties file could not be read")
-        else
-            None
-    }
-
-    // A list of programs of the properties (ProgramList, or ProgramSettingsList), in a file of its own
-    // (Properties.getListPath with ext): getLines, the lines of the file for the list as it runs, and
-    // setLines, the list set from lines. As it was read from it, or last stored: written when they differ (storeList). Its
-    // file not found: the defaults. If the file could not be read (not loaded, e.g. locked by
-    // another program): none (kept at a Reload, see applyList), and its changes are not stored
-    // (they would replace the file), which the settings dialog tells (notRead, notSaved). Under the
-    // lock of the stores (storeLock), as the settings.
-    private final class ProgramListFile(getLines: () => Vector[String], val setLines: Seq[String] => Unit,
-                                        val ext: String, val defaults: Vector[String],
-                                        val notRead: String, val notSaved: String) {
-        val file = new FileState
-        @volatile var stored = Vector.empty[String]
-        // Set by Reset to defaults: the file is written (deleted) even if the list is as it was
-        // read, as the properties file is: it may have been edited or made outside W10Wheel since.
-        // Reset when it has been, or when other properties are loaded.
-        @volatile var rewrite = false
-        // The properties whose list runs (applyList), None before the first load
-        @volatile var name: Option[String] = None
-
-        def path(name: String): java.nio.file.Path = Properties.getListPath(ext, name)
-
-        def lines: Vector[String] = getLines()
-
-        // Its changes are not stored yet (or could not be)
-        def unstored: Boolean = rewrite || lines != stored
-    }
-
-    // The excluded programs: none by default
-    private val exclusionsFile =
-        new ProgramListFile(() => exclusions.programs, exclusions.setPrograms, Properties.EXCLUSIONS_EXT, Vector.empty,
-                            "The exclusions file could not be read: changes are not saved",
-                            "The changes could not be saved to the exclusions file")
 
     // The Windows folder (as Windows gives it, e.g. not C: on some PCs)
     private def windowsFolder: String =
@@ -2736,322 +2328,197 @@ object Context {
                 Option(System.getenv("SystemRoot")).getOrElse("""C:\Windows""")
         }
 
-    // The programs sent the horizontal scroll as WM_HSCROLL: Explorer by default (its file not
-    // found). An empty list is written (an empty file), not deleted: Explorer removed stays
-    // removed. Set as it is: the window scrolled is found when scroll mode starts
-    // (Windows.initHScroll).
-    private val hScrollFile =
-        new ProgramListFile(() => hScrollPrograms.programs, hScrollPrograms.setPrograms, Properties.HSCROLL_EXT,
-                            Vector(java.nio.file.Paths.get(windowsFolder, "explorer.exe").toString),
-                            "The H-Scroll Compatibility file could not be read: changes are not saved",
-                            "The changes could not be saved to the H-Scroll Compatibility file")
+    // What some default values depend on (Settings)
+    private lazy val machine = Settings.Machine(Locale.getLanguage(), windowsFolder)
 
-    // The settings of the programs: none by default. No scroll goes on with those of the list replaced:
-    // set by a load, or by Reset to defaults, in the same step on the hook thread as the settings
-    // (applySelected, setDefaults), which leave scroll mode (applyProperties).
-    private val programSettingsFile =
-        new ProgramListFile(() => ProgramSettings.toLines(programSettings.programs),
-                            lines => programSettings.setPrograms(ProgramSettings.parse(lines)),
-                            Properties.PROGRAMS_EXT, Vector.empty,
-                            "The program settings file could not be read: changes are not saved",
-                            "The changes could not be saved to the program settings file")
+    private val migrate: Settings.Migrate = () => OldSettings.migrate(machine)
 
-    // The lists of the properties, in this order (e.g. the lists read by readLists)
-    private val programListFiles = Seq(exclusionsFile, hScrollFile, programSettingsFile)
+    // The selected profile in the document of the settings, None if it is not there: with its default values
+    // (Default, before its first change)
+    private def selectedProfile: Option[JsonObject] =
+        Settings.getProfile(Settings.getDocument, selectedProperties)
 
-    // The lists of programs of the properties name read (on the thread that reads their properties
-    // file, see onHook), in the order of programListFiles: why if one cannot be
-    private def readLists(name: String): Seq[Either[Throwable, Array[String]]] =
-        programListFiles.map { f =>
-            try {
-                Right(Properties.readList(f.path(name), f.defaults.toArray))
-            }
-            catch {
-                case e: Exception =>
-                    logger.warn(s"Cannot read the ${f.ext} of $name: $e")
-                    Left(e)
+    // The value of a setting as it runs
+    private def runningValue(item: Settings.Item): Settings.Value = {
+        import Settings.{ Rule, Value }
+        item.name match {
+            case DataID.firstTrigger => Value.Text(firstTrigger.name)
+            case DataID.accelMultiplier => Value.Text(Accel.multiplier.name)
+            case DataID.processPriority => Value.Text(processPriority.name)
+            case DataID.targetVKCode => Value.Text(Keyboard.getName(targetVKCode))
+            case DataID.vhAdjusterMethod => Value.Text(VHAdjuster.method.name)
+            case DataID.uiLanguage => Value.Text(uiLanguage)
+            case DataID.notchSoundType => Value.Text(NotchSound.getKind.name)
+            case name => item.rule match {
+                case Rule.OnOff => Value.Bool(getBooleanOfName(name))
+                case Rule.Range(_, _) => Value.Num(getNumberOfName(name))
+                case Rule.Choice(_) => throw new IllegalArgumentException(name)
             }
         }
-
-    // With the properties of name (selectProperties, or at startup if their file could not be read:
-    // loadPropertiesOf), read (readLists). If the
-    // file could not be read (e.g. being written by an editor, or scanned), at a Reload (the same
-    // properties): the list running is kept, as Reload keeps the settings when the properties file
-    // cannot be read (they were in the list until then), and its changes are not stored until the
-    // file is read again (as stored: the same). Else none (startup, a switch: those running are of
-    // other properties).
-    private def applyList(f: ProgramListFile, name: String, read: Either[Throwable, Array[String]]): Unit = {
-        read match {
-            case Right(lines) =>
-                f.file.storeError = None
-                f.rewrite = false
-                f.setLines(lines.toSeq)
-                f.file.loaded = true
-                f.file.loadError = None
-                // As they run (e.g. the duplicates dropped): not written again until changed
-                f.stored = f.lines
-            case Left(e) =>
-                f.file.loaded = false
-                f.file.loadError = Some(e)
-                if (!f.name.contains(name)) {
-                    f.file.storeError = None
-                    f.rewrite = false
-                    f.setLines(Seq.empty)
-                    f.stored = Vector.empty
-                }
-        }
-        f.name = Some(name)
     }
 
-    // The lists read (readLists, in the order of programListFiles)
-    private def applyLists(name: String, lists: Seq[Either[Throwable, Array[String]]]): Unit =
-        programListFiles.zip(lists).foreach { case (f, read) => applyList(f, name, read) }
-
-    // The changes of a list are not stored yet (or could not be)
-    private def listsUnstored: Boolean =
-        programListFiles.exists(_.unstored)
-
-    // With the settings (storeProperties), for the properties of name: only if its file has been read
-    // (whether the settings have been or not) and it has changed. The whole file written, or deleted if the list is the defaults.
-    private def storeList(f: ProgramListFile, name: String): Unit = {
-        val current = f.lines
-        if (f.file.loaded && f.unstored) {
-            try {
-                Properties.writeList(f.path(name), f.defaults.toArray, current.toArray)
-                f.stored = current
-                f.rewrite = false
-                f.file.storeError = None
-            }
-            catch {
-                case e: Exception =>
-                    f.file.storeError = Some(e)
-                    logger.warn(s"storeList (${f.ext}): $e")
+    // On the hook thread
+    private def applyValue(item: Settings.Item, value: Settings.Value): Unit = {
+        import Settings.Value
+        value match {
+            case Value.Bool(b) => setBooleanOfName(item.name, b)
+            case Value.Num(n) => setNumberOfName(item.name, n)
+            case Value.Text(s) => item.name match {
+                case DataID.firstTrigger => setTrigger(s)
+                case DataID.accelMultiplier => setAccelMultiplier(s)
+                case DataID.processPriority => setPriority(s)
+                case DataID.targetVKCode => setTargetVKCode(s)
+                case DataID.vhAdjusterMethod => setVhAdjusterMethod(s)
+                case DataID.uiLanguage => setUILanguage(s)
+                case DataID.notchSoundType => setNotchSoundType(s)
             }
         }
-        else if (f.file.loaded)
-            // As stored (e.g. a change that could not be stored, undone): nothing is left not stored
-            f.file.storeError = None
     }
 
-    // The files of the lists of programs, whose errors are told: those whose changes are left first
-    // (not one only not read, unchanged), each in its order
-    private def listFilesUnstoredFirst: Seq[ProgramListFile] =
-        programListFiles.sortBy(f => !f.unstored)
-
-    // The warning of a list of programs: its file could not be read, or written
-    private def listStatus(f: ProgramListFile): Option[String] =
-        if (!f.file.loaded) Some(f.notRead)
-        else if (f.file.storeError.isDefined) Some(f.notSaved)
-        else None
-
-    // Before leaving the selected properties (a switch, the restart as administrator), from the
-    // settings dialog: stores the settings, then tells whether some are left not stored. Under one
-    // lock: a load in between (--sendReloadProp, see loadPropertiesOf) would be taken for changes
-    // not stored (the settings applied, not yet the stored ones). withDevices: also the settings of the
-    // devices (not those of the properties: kept by a switch of them).
-    private def storeAndCheckUnstored(withDevices: Boolean): Boolean = storeLock.synchronized {
-        storeProperties
-        hasUnstoredChanges || (withDevices && DeviceSettings.isUnstored)
+    // On the hook thread. Disabled without a valid one: the table of the previous profile is not kept.
+    private def applyCustomTable(table: Settings.CustomTable): Unit = table match {
+        case Settings.CustomTable.Table(thresholds, multipliers) =>
+            Accel.customThreshold = thresholds.toArray
+            Accel.customMultiplier = multipliers.toArray
+            Accel.customDisabled = false
+        case _ => Accel.customDisabled = true
     }
 
-    // The default values are kept (defaultProp) once, before the first read of a properties file is
-    // tried (loadPropertiesOf, at startup): the settings are the default values only then.
-    // Not after the first read that succeeds: if the one at startup fails, the settings changed
-    // before the next would be taken for the default values.
-    private var defaultSaved = false
-
-    private def saveDefaultsOnce(): Unit = {
-        if (!defaultSaved) {
-            setSettings(defaultProp)
-            defaultSaved = true
-        }
+    // The custom table set in the settings dialog (valid: checked there), on the Swing thread
+    private def setCustomTable(thresholds: Seq[Int], multipliers: Seq[Double]): Unit = {
+        Settings.setCustomTable(Settings.getDocument, selectedProperties, thresholds, multipliers)
+        val table = Settings.getCustomTable(selectedProfile)
+        onHook(applyCustomTable(table))
     }
 
-    // Reads the file of the properties name: why if it cannot be read (e.g. locked by another
-    // process, malformed, or deleted outside W10Wheel). Default may have no file yet (it is written
-    // at the first store): its settings are the default values then.
-    private def readProperties(name: String): Either[Throwable, Properties.SProperties] = {
-        val p = new Properties.SProperties
-        val path = Properties.getPath(name)
-        try {
-            p.load(path)
-            Right(p)
-        }
-        catch {
-            case _: NoSuchFileException if name == DEFAULT_DEF =>
-                logger.debug("Properties file not found (Default)")
-                Right(p)
-            case _: NoSuchFileException =>
-                logger.warn(s"Properties not found: $name")
-                Left(new NoSuchFileException(path.toString, null, s"${convLang("Properties does not exist")}: $name"))
-            case e: Exception =>
-                logger.warn(s"Cannot read the properties $name: $e")
-                Left(e)
-        }
+    // The message of an error as shown (some have none)
+    private def messageOf(e: Throwable): String =
+        Option(e.getMessage).getOrElse(e.toString)
+
+    // The settings file could not be read: what is told, and why
+    private def loadErrorTexts(error: Settings.LoadError): (String, String) = error match {
+        case Settings.LoadError.NewerVersion =>
+            (convLang("The settings file is of a newer version"), Settings.getPath.toString)
+        case Settings.LoadError.NotRead(path, e) =>
+            val msg = messageOf(e)
+            // An error of the file system has the path already
+            (convLang("The settings file could not be read"), if (msg.contains(path.toString)) msg else s"$path\n$msg")
     }
 
-    // Loads the selected properties at startup. If their file cannot be read, their lists of programs
-    // are still read and applied, each on its own, and the error to show is returned (that of the
-    // keyboard hook if they could be read): later, not here, the hooks are not installed yet
-    // (showStartupLoadError).
-    def loadProperties: Option[String] = {
-        val name = selectedProperties
-        loadPropertiesOf(name, startup = true) match {
-            case Left(e) => Some(notReadMessage(name, e))
-            case Right(hookError) => hookError
-        }
+    // Why the changes left are not stored
+    private def unstoredReason: Option[String] =
+        if (Settings.isUnstored)
+            Settings.getLoadError.map(e => loadErrorTexts(e)._2).orElse(Settings.getStoreError.map(messageOf))
+        else
+            None
+
+    // What the settings dialog tells (a warning, in English) instead of the hint that the changes are
+    // stored: the settings file could not be read (Reload again), or written (e.g. a read-only file: tried
+    // again at the next change). None if all is stored.
+    private def storeStatus: Option[String] = Settings.getLoadError match {
+        case Some(Settings.LoadError.NewerVersion) =>
+            Some("The settings file is of a newer version: changes are not saved")
+        case Some(Settings.LoadError.NotRead(_, _)) =>
+            Some("The settings file could not be read: changes are not saved")
+        case None =>
+            Option.when(Settings.getStoreError.isDefined)("The changes could not be saved to the settings file")
     }
 
-    // Loads the properties name and selects them. If their file cannot be read, nothing changes
-    // (the settings, the properties selected, and whether they can be stored, see storeProperties):
-    // why (Left). Otherwise a failed Reload would keep the settings but stop
-    // storing them, and switching to properties deleted since would apply the default values and
-    // write the file again at the next store. At startup, the lists of programs do not depend on it:
-    // nothing runs yet that would be kept (e.g. a program excluded would scroll).
-    //
-    // On the hook thread (at startup, --sendReloadProp): the file is read and applied under the lock
-    // of the stores (see storeLock). Read before, it could be read before a store in progress on the
-    // Swing thread had written it, and its older settings applied after (the store's would run
-    // until the next load, and be written over by the next store).
-    //
-    // At startup, the error of the keyboard hook is returned (Right), else it is shown (None).
-    private def loadPropertiesOf(name: String, startup: Boolean): Either[Throwable, Option[String]] = storeLock.synchronized {
-        saveDefaultsOnce()
-        readProperties(name) match {
-            case Left(e) =>
-                propertiesFile.loadError = Some(e)
-                if (startup) {
-                    // The settings running (the default values): those changed from now on are not
-                    // stored. The lists are, as their files were read (storeProperties).
-                    storedSettings = currentSettings
-                    applyLists(name, readLists(name))
-                }
-                refreshSettingsLater()
-                Left(e)
-            case Right(p) if startup =>
-                Right(applySelected(name, p, readLists(name)))
-            case Right(p) =>
-                selectProperties(name, p, readLists(name))
-                Right(None)
-        }
+    // The error of the keyboard hook of the load at startup, shown by showStartupErrors
+    private var startupHookError: Option[String] = None
+
+    // At startup, after readSettings (on the main thread): the default values if the settings file could not
+    // be read
+    def applySettings(): Unit = {
+        applyDevices()
+        startupHookError = applyProfile()
     }
 
-    // Selects the properties name, read in p, and applies them (applySelected), then shows them in the
-    // settings dialog. The error of the keyboard hook is shown at the end, once the dialog is
-    // refreshed: shown before, a number being typed in it would be set (its box loses the focus) and
-    // stored in the properties loaded.
-    private def selectProperties(name: String, p: Properties.SProperties,
-                                 lists: Seq[Either[Throwable, Array[String]]]): Unit =
-        applySelected(name, p, lists) match {
+    private def updateProfileNames(): Unit =
+        profileNames = Option.when(Settings.isEverLoaded)(Settings.profileNames(Settings.getDocument))
+
+    // A profile of the document selected and applied, then shown in the settings dialog. The error of the
+    // keyboard hook is shown at the end, once the dialog is refreshed: shown before, a number being typed in
+    // it would be set (its box loses the focus) and stored in this profile. before: see applyProfile. On the
+    // Swing thread.
+    private def loadProfile(name: String, before: () => Unit = () => ()): Unit = {
+        logger.debug(s"loadProfile: $name")
+        selectedProperties = name
+        updateProfileNames()
+        val hookError = applyProfile(before)
+        // The tip of the tray icon has the name of the profile
+        Tray.update()
+        hookError match {
             case Some(msg) => showLoadError(msg)(refreshSettingsDialogThen)
             case None => refreshSettingsDialog()
         }
+    }
 
-    // Selects the properties name, read in p (readProperties), and applies them, with their lists of
-    // programs read (readLists, in the order of programListFiles, see applyList). The error of the
-    // keyboard hook if it could not be installed, not shown here.
-    // Under the lock of the stores: a store on the Swing thread (the settings dialog) does not write
-    // the settings of other properties, or a half selected state
-    private def applySelected(name: String, p: Properties.SProperties,
-                              lists: Seq[Either[Throwable, Array[String]]]): Option[String] = storeLock.synchronized {
-        // (the default values have been kept before p was read: see saveDefaultsOnce)
-        selectedProperties = name
-
-        // The keys of the previous file (Reload, switching properties) are not kept: they would be
-        // applied. A missing or invalid value gets its default (setOrDefault).
-        prop.copyFrom(p)
-        propertiesFile.loaded = true
-        propertiesFile.loadError = None
-        propertiesFile.storeError = None
-
-        val hookError =
-            try {
-                applyProperties()
+    // The selected profile applied (a load, a switch, Reset to defaults): read here from the document, then
+    // set as one step on the hook thread (nothing is handled with a part of it). The error of the keyboard
+    // hook if it could not be installed, not shown here (tryKeyboardHookOf). before is run first in the same
+    // step (a Reload: the devices): a press handled in between would start with the new devices and the old
+    // trigger, and be lost when the trigger changes.
+    private def applyProfile(before: () => Unit = () => ()): Option[String] = {
+        val profile = selectedProfile
+        val table = Settings.getCustomTable(profile)
+        val values = Settings.items.map(item => item -> Settings.valueOf(machine, profile, item))
+        val excluded = Settings.getEntries(machine, profile, Settings.EXCLUSIONS)
+        val hScroll = Settings.getEntries(machine, profile, Settings.HSCROLL)
+        val programs = Settings.getPrograms(machine, profile)
+        onHook {
+            before()
+            applyCustomTable(table)
+            values.foreach { case (item, value) =>
+                // One that fails does not keep the others from being applied: they would run as in the
+                // profile before, and be stored in this one (writeChanges)
+                try applyValue(item, value)
+                catch { case e: Exception => logger.warn(s"applyProfile: ${item.name}: $e") }
             }
-            catch {
-                case e: Exception =>
-                    logger.warn(s"load: ${e.toString}")
-                    None
-            }
-        storedSettings = currentSettings
-        applyLists(name, lists)
-        // A double trigger's wait in progress for a down over a program excluded now ends (its down
-        // resent), as scroll mode has ended (applyProperties): the other button pressed there would
-        // start scroll mode over it
-        EventWaiter.endIfExcluded()
-
-        // The tip of the tray icon has the name of the properties
-        Tray.update()
-        hookError
+            val hookError = tryKeyboardHookOf(keyboardHook)
+            exclusions.setPrograms(excluded)
+            hScrollPrograms.setPrograms(hScroll)
+            programSettings.setPrograms(programs)
+            // The scroll settings are read when scroll mode starts (Windows.initScroll): a scroll in
+            // progress (Reload, a switch of the profile) ends once they are set, so that the new ones
+            // apply from the next. The mouse triggers' has ended already if the trigger changed
+            // (changeTrigger), and the keyboard trigger's if its key changed or its hook was turned off
+            // or lost (tryKeyboardHookOf). Their trigger's up (and the trigger key's repeats) are still
+            // suppressed.
+            exitScrollMode
+            // A double trigger's wait in progress for a down over a program excluded now ends too (its
+            // down resent): the other button pressed there would start scroll mode over it
+            EventWaiter.endIfExcluded()
+            hookError
+        }
     }
 
-    // The error of the keyboard hook if it could not be installed (tryKeyboardHookOf)
-    private def applyProperties(): Option[String] = {
-        setTriggerOfProperty
-        setAccelOfProperty
-        setCustomAccelOfProperty
-        setPriorityOfProperty
-        setVKCodeOfProperty
-        setVhAdjusterMethodOfProperty
-        setUILanguageOfProperty
-        setNotchSoundTypeOfProperty
-
-        BooleanNames.filter(_ != DataID.reverseHorizontalScroll).foreach(n => setBooleanOfProperty(n))
-        setReverseHorizontalOfProperty()
-        val hookError = tryKeyboardHookOf(keyboardHook)
-
-        val setNum = (n: String, l: Int, u: Int) => setNumberOfProperty(n, l, u)
-        setNum(DataID.pollTimeout, 50, 500)
-        setNum(DataID.scrollLocktime, 150, 500)
-        setNum(DataID.verticalThreshold , 0, 500)
-        setNum(DataID.horizontalThreshold, 0, 500)
-        setNum(DataID.verticalScrollSpeed, ProgramSettings.SPEED_LOW, ProgramSettings.SPEED_UP)
-        setNum(DataID.horizontalScrollSpeed, ProgramSettings.SPEED_LOW, ProgramSettings.SPEED_UP)
-
-        setNum(DataID.wheelDelta, 10, 500)
-        setNum(DataID.vWheelMove, 10, 500)
-        setNum(DataID.hWheelMove, 10, 500)
-
-        setNum(DataID.firstMinThreshold, 1, 10)
-        setNum(DataID.switchingThreshold, 10, 500)
-
-        setNum(DataID.notchSoundVolume, 1, 100)
-        setNum(DataID.inertialScrollStrength, 1, 10)
-        setNum(DataID.dragThreshold, 0, 500)
-
-        // The scroll settings are read when scroll mode starts (Windows.initScroll): a scroll in
-        // progress (Reload, switching properties) ends once they are set, so that the new ones
-        // apply from the next. Not if the file could not be read: the settings have not changed. The
-        // mouse triggers' has ended already if the trigger changed (changeTrigger), and the
-        // keyboard trigger's if its key changed or its hook was turned off or lost
-        // (tryKeyboardHookOf). Their trigger's up (and the trigger key's repeats) are still
-        // suppressed.
-        exitScrollMode
-        hookError
+    // The settings and the lists changed since they were applied written in the document: only those, what
+    // is not valid or not known in it stays. Not the keyboard hook turned off as it could not be installed.
+    private def writeChanges(): Unit = {
+        val root = Settings.getDocument
+        val name = selectedProperties
+        val profile = selectedProfile
+        Settings.items.foreach { item =>
+            val value = runningValue(item)
+            if (value != Settings.valueOf(machine, profile, item) &&
+                !(item.name == DataID.keyboardHook && keyboardHookFailed))
+                Settings.setValue(root, name, item.name, value)
+        }
+        Settings.setEntries(machine, root, name, Settings.EXCLUSIONS, exclusions.programs)
+        Settings.setEntries(machine, root, name, Settings.HSCROLL, hScrollPrograms.programs)
+        Settings.setPrograms(machine, root, name, programSettings.programs)
     }
 
-    private val NumberNames: Array[String] = {
-        Array(DataID.pollTimeout, DataID.scrollLocktime,
-              DataID.verticalThreshold, DataID.horizontalThreshold,
-              DataID.verticalScrollSpeed, DataID.horizontalScrollSpeed,
-              DataID.wheelDelta, DataID.vWheelMove, DataID.hWheelMove,
-              DataID.firstMinThreshold, DataID.switchingThreshold,
-              DataID.notchSoundVolume, DataID.inertialScrollStrength, DataID.dragThreshold)
-    }
-
-    private val BooleanNames: Array[String] = {
-        Array(DataID.realWheelMode, DataID.cursorChange,
-              DataID.horizontalScroll, DataID.reverseScroll, DataID.reverseHorizontalScroll,
-              DataID.quickFirst, DataID.quickTurn,
-              DataID.accelTable, DataID.customAccelTable,
-              DataID.draggedLock, DataID.swapScroll,
-              DataID.sendMiddleClick, DataID.keyboardHook,
-              DataID.vhAdjusterMode, DataID.firstPreferVertical,
-              DataID.adminCheck, DataID.notchSound, DataID.inertialScroll,
-              DataID.ignoreDragWithShift, DataID.ignoreDragWithCtrl,
-              DataID.ignoreDragWithAlt, DataID.ignoreDragWithWin,
-              DataID.reinstallHooks
-        )
+    // The changes stored in the settings file: if they cannot be, they stay in the document, and are with
+    // the next change (Settings.store). The dialog of the devices tells it too, and that a mapping of it
+    // could not be, until the file is written. On the Swing thread.
+    def storeProperties: Unit = {
+        def state = (Settings.getWrites, Settings.getStoreError.isDefined)
+        val before = state
+        writeChanges()
+        Settings.store()
+        if (state != before) refreshDeviceDialog()
     }
 
     private def setNumberOfName(name: String, n: Int): Unit = {
@@ -3107,7 +2574,9 @@ object Context {
             case DataID.draggedLock => Scroll.draggedLock = b
             case DataID.swapScroll => Scroll.swap = b
             case DataID.sendMiddleClick => sendMiddleClick = b
-            case DataID.keyboardHook => keyboardHook = b
+            case DataID.keyboardHook =>
+                keyboardHook = b
+                keyboardHookFailed = false
             case DataID.vhAdjusterMode => VHAdjuster.mode = b
             case DataID.firstPreferVertical => VHAdjuster.firstPreferVertical = b
             case DataID.adminCheck => adminCheck = b
@@ -3147,68 +2616,6 @@ object Context {
         case DataID.ignoreDragWithWin => ignoreDragWithWin
         case DataID.reinstallHooks => reinstallHooksAfterResume
         case DataID.pause => Pause.mode
-    }
-
-    def storeProperties: Unit = storeLock.synchronized {
-        logger.debug("storeProperties")
-
-        // The settings of the devices too, common to all the properties
-        val wasUnstored = DeviceSettings.getStoreError.isDefined
-        DeviceSettings.store()
-        if (wasUnstored) refreshDeviceDialog()
-
-        // Only the settings changed since they were loaded (or stored) are written, in the file as it
-        // is now: what was edited in it meanwhile (other settings too), its other keys, its comments
-        // and the order of its lines are kept (the custom table: its lines too, until it is set). A
-        // setting changed in both is written. The file of Default not found is written with all the
-        // settings once one has changed (the first store), not before (e.g. switched to other
-        // properties by a command, nothing changed). Other properties not found have been renamed or deleted outside W10Wheel
-        // since they were loaded: not written again (they would come back under the old name); if
-        // settings have changed, they are not stored, which is told. Not stored if the properties
-        // could not be loaded (the settings would be those of other properties, or defaults). The
-        // lists of programs are stored too, in their files (storeList), whether the settings could
-        // be read, or written, or not; not for other properties whose file is not found (their lists would
-        // remain without them).
-        try {
-            val name = selectedProperties
-            val path = getSelectedPropertiesPath
-            val exists = java.nio.file.Files.exists(path)
-            def notFound() =
-                new NoSuchFileException(path.toString, null, s"${convLang("Properties does not exist")}: $name")
-
-            if (exists || name == DEFAULT_DEF)
-                programListFiles.foreach(storeList(_, name))
-            else
-                // The lists changed are not stored either (not for these properties): told as their
-                // error, also if only they have changed (none if they are as stored)
-                programListFiles.foreach(f => f.file.storeError = if (f.unstored) Some(notFound()) else None)
-
-            if (!propertiesFile.loaded)
-                logger.debug("Not loaded properties")
-            else {
-                val current = currentSettings
-                val changed = changedSettings(current)
-
-                if (changed.isEmpty)
-                    logger.debug("Not changed properties")
-                else if (exists)
-                    current.update(path, changed)
-                else if (name == DEFAULT_DEF) {
-                    logger.debug("First write properties")
-                    current.store(path)
-                }
-                else
-                    throw notFound()
-
-                storedSettings = current
-                propertiesFile.storeError = None
-            }
-        }
-        catch {
-            case e: Exception =>
-                propertiesFile.storeError = Some(e)
-                logger.warn(s"store: ${e.toString}")
-        }
     }
 
     // What a reset ends of the triggers' state (resetState): each event ends what it may have left
@@ -3318,14 +2725,11 @@ object Context {
         def setHScrollPrograms(entries: Seq[String]): Unit = hScrollPrograms.setPrograms(entries)
         def setProgramSettings(programs: (String, ProgramSettings.Overrides)*): Unit =
             programSettings.setPrograms(programs.toVector)
-        // Add with a name, and Delete of the selected properties (its confirmation: Dialog.showPane)
+        // Add with a name, and Delete of the selected profile (its confirmation: Dialog.showPane)
         def addProperties(name: String): Unit = addPropertiesOf(null, name)
         def deleteProperties(): Unit = Context.deleteProperties(null)
-        // Reset to defaults, without its confirmation (on the test's thread: no hook thread runs)
-        def resetToDefaults(): Unit = {
-            setDefaults()
-            storeProperties
-        }
+        // Reset to defaults, without its confirmation
+        def resetToDefaults(): Unit = Context.resetToDefaults()
         // The mouse hook replaced after Windows removed the old one (reinstallHooks)
         def mouseHookLost(): Unit = Context.mouseHookLost()
         // The keyboard hook removed (setKeyboardHookOf), replaced after Windows removed the old
@@ -3344,29 +2748,34 @@ object Context {
         def deviceDialog: DeviceDialog = getDeviceDialog
         def setDeviceScroll(id: String, b: Boolean): Unit = Context.setDeviceScroll(id, b)
         def removeDevice(id: String): Boolean = Context.removeDevice(null, id)
-        // The properties files (in Properties.USER_DIR)
-        def reloadProperties(): Boolean = tryReloadProperties()
+        // The settings file (in Settings.USER_DIR)
+        def reloadProperties(): Boolean = tryReloadProperties().isEmpty
+        def canReloadFromDialog(): Boolean = Context.canReloadFromDialog()
+        // Only the mappings and the settings of the devices of the settings file, read as at a start
+        def loadDevices(): Unit = {
+            Settings.load(migrate)
+            applyDevices()
+        }
         // Reload of the settings dialog
-        def reloadFromDialog(): Boolean = Context.reloadFromDialog()
+        def reloadFromDialog(notRead: () => Unit): Unit = Context.reloadFromDialog(notRead)
         // As by Exit (exitAction), without ending the loop
         def setExitRequested(b: Boolean): Unit = exitRequested = b
-        // As before the first load (at startup): the properties not loaded, nor their lists
-        def forgetLoaded(): Unit = storeLock.synchronized {
-            propertiesFile.loaded = false
-            programListFiles.foreach { f =>
-                f.setLines(Seq.empty)
-                f.file.loaded = false
-                f.name = None
-            }
+        // As before the first load (at startup)
+        def forgetLoaded(): Unit = {
+            Settings.ForTests.reset()
+            selectedProperties = DEFAULT_DEF
+            profileNames = None
         }
         def storeStatus: Option[String] = Context.storeStatus
-        def unstoredReason(settingsUnstored: Boolean): Option[Throwable] = Context.unstoredReason(settingsUnstored)
-        def defaultSetting(key: String): Option[String] = defaultProp.getOption(key)
-        // The default values kept as at startup, before any setting is changed (the first load
-        // would keep the settings as they are then)
-        def saveDefaults(): Unit = saveDefaultsOnce()
+        def unstoredReason: Option[String] = Context.unstoredReason
+        def defaultSetting(key: String): Settings.Value = storedValue(Settings.newDocument(), DEFAULT_DEF, key)
+        def machine: Settings.Machine = Context.machine
+        // As it runs
+        def currentSetting(item: Settings.Item): Settings.Value = runningValue(item)
+        def isCustomTableDisabled: Boolean = Accel.customDisabled
+        def startupHookError: Option[String] = Context.startupHookError
         // The custom table set as by the settings dialog
-        def setCustomTable(thresholds: Array[Int], multipliers: Array[Double]): Unit =
+        def setCustomTable(thresholds: Seq[Int], multipliers: Seq[Double]): Unit =
             Context.setCustomTable(thresholds, multipliers)
         // A settings dialog of its own (not that of the menu, kept once made), on the Swing thread
         def newSettingsDialog(): SettingsDialog = createSettingsDialog()

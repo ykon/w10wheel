@@ -713,8 +713,7 @@ object EventHandler {
         Array.tabulate(Remap.BUTTON_COUNT)(handlersOf)
     }
 
-    // Those of the default trigger at first: also used if the properties cannot be read at startup
-    // (nothing is applied then, see Context.loadProperties), then set by changeTrigger (the whole
+    // Those of the default trigger at first: set by changeTrigger at a load (the whole
     // table at once)
     @volatile private var handlers: Array[(Handler, Handler)] = handlersOfTrigger
 
@@ -974,7 +973,7 @@ object EventHandler {
         }
     }
 
-    // changed: the trigger has changed (not on every properties load)
+    // changed: the trigger has changed (not on every load of a profile)
     def changeTrigger(changed: Boolean): Unit = {
         logger.debug("changeTrigger: EventHandler")
 

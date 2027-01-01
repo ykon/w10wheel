@@ -12,7 +12,6 @@ package hooktest
 import java.awt.{ Component, Container, Dimension, Rectangle, Window }
 import java.awt.event.{ ActionEvent, FocusEvent, InputEvent, InputMethodEvent, KeyEvent, MouseEvent, MouseWheelEvent }
 import java.awt.font.TextHitInfo
-import java.nio.file.Files
 import java.text.AttributedString
 import javax.swing._
 import javax.swing.event.{ ListDataEvent, ListDataListener }
@@ -90,7 +89,7 @@ class SettingsDialogSuite extends munit.FunSuite {
         try test(dialog)
         finally onEdt {
             // Closed first: a number changed is stored then, not by its timer after the test (dispose does
-            // not stop it), e.g. in a properties file the test has deleted
+            // not stop it), e.g. in a settings file the test has deleted
             try dialog.d.close()
             finally dialog.d.frame.dispose()
         }
@@ -541,7 +540,7 @@ class SettingsDialogSuite extends munit.FunSuite {
             page.addCheck("Switch", () => on, on = _)
             page.addNumber("Number", 10, 500, () => 120, _ => ())
             d.changed = () => stored += s"stored $on"
-            d.addPropertiesButton("Reload", () => stored += "reload", dropPending = true)
+            d.addPropertiesButton("Reload", () => stored += "reload", dropPendingIf = Some(() => true))
         }) { d =>
             def reload(): Unit = d.components.collectFirst { case b: JButton if b.getText == "Reload" => b }.get.doClick()
             onEdt {
@@ -1004,12 +1003,10 @@ class SettingsDialogSuite extends munit.FunSuite {
     test("the speeds and the reverse scrolls in the Scroll page") {
         // First: it sets the folder of the tests, or the file written would be the user's
         Harness.reset(DataID.Middle, DataID.None)
-        val path = Properties.getPath(Properties.DEFAULT_DEF)
         val language = Context.getUILanguage
         def load(language: String): Unit = {
-            Files.writeString(path, s"uiLanguage=$language\n")
-            Context.setSelectedProperties(Properties.DEFAULT_DEF)
-            Context.loadProperties
+            SettingsFiles.writeProfile(SettingsFiles.DEFAULT, s"uiLanguage=$language")
+            SettingsFiles.loadProfile(SettingsFiles.DEFAULT)
             Harness.reset(DataID.Middle, DataID.None)
         }
         load(DataID.English)
@@ -1098,7 +1095,7 @@ class SettingsDialogSuite extends munit.FunSuite {
             // The language as before for the other tests, and no file left: the dialog may have stored
             // the settings of this test in it (e.g. the trigger), which another test would load
             load(language)
-            Files.deleteIfExists(path)
+            SettingsFiles.loadEmpty()
         }
     }
 
@@ -1107,14 +1104,14 @@ class SettingsDialogSuite extends munit.FunSuite {
         FlatLaf.setup(laf)
     }
 
-    test("the buttons at the top do not overlap in a narrow dialog with a long name of properties") {
-        val name = "A long name of the properties of the user, wider than its box"
+    test("the buttons at the top do not overlap in a narrow dialog with a long name of a profile") {
+        val name = "A long name of a profile of the user, wider than its box"
         try {
             setLaf(Theme.sizes, new FlatLightLaf)
             for (conv <- Seq[String => String](identity, s => Locale.convLang(DataID.Japanese, s))) {
                 withDialog(conv) { d =>
                     d.addPage("Page")
-                    d.addPropertiesLabel("Properties")
+                    d.addPropertiesLabel("Profile")
                     d.addPropertiesComboBox(() => Seq((name, name)), _ => true, _ => ())
                     for (text <- Seq("Add", "Delete")) d.addPropertiesButton(text, () => ())
                     for (text <- Seq("Open Dir", "Reload")) d.addPropertiesButton(text, () => (), right = true)

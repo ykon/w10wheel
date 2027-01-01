@@ -6,3 +6,6 @@ https://github.com/java-native-access/jna
 
 FlatLaf
 https://www.formdev.com/flatlaf/
+
+Gson
+https://github.com/google/gson

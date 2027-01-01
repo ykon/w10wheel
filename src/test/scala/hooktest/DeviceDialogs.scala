@@ -19,8 +19,8 @@ import Harness._
 object DeviceDialogs {
     val COMMON = "Common mapping"
     val APPLY_TEXT = "Click Apply to save and activate changes"
-    val DEVICES_NOT_SAVED = "The changes could not be saved to the devices file"
-    val REMAP_NOT_SAVED = "The changes could not be saved to the remap file"
+    val NOT_SAVED = "The changes could not be saved to the settings file"
+    val NOT_READ = "The settings file could not be read: the devices cannot be changed"
 
     // Its exception thrown again here
     def onEdt[A](f: => A): A = {
@@ -77,6 +77,8 @@ object DeviceDialogs {
 
         def open(): Unit = act(t.open())
         def close(): Unit = act(t.close())
+        def refresh(): Unit = act(d.refreshLater())
+        def showLoaded(): Unit = act(d.showLoaded())
         def selectTab(tab: DeviceDialog.Tab): Unit = act(t.selectTab(tab))
         def selectedTab: DeviceDialog.Tab = onEdt(t.selectedTab)
 
@@ -101,7 +103,11 @@ object DeviceDialogs {
         def areRowsEnabled: Boolean = onEdt(t.combosEnabled.forall(identity))
         def isClearEnabled: Boolean = onEdt(t.clearEnabled)
         def isChoiceEnabled: Boolean = onEdt(t.mappingComboEnabled)
-        def isDeviceEnabled: Boolean = onEdt(t.deviceComboEnabled)
+        // The user closing it: asked about the changes
+        def requestClose(): Unit =
+            act(d.frame.dispatchEvent(new java.awt.event.WindowEvent(d.frame, java.awt.event.WindowEvent.WINDOW_CLOSING)))
+        def isEnabledSelected: Boolean = onEdt(t.enabledCheckSelected)
+        def isEnabledEnabled: Boolean = onEdt(t.enabledCheckEnabled)
         def applyEnabled: Boolean = onEdt(t.applyEnabled)
         def isDirty: Boolean = onEdt(t.isDirty)
         def status: String = onEdt(t.statusText)
@@ -119,6 +125,7 @@ object DeviceDialogs {
         def switches: Seq[Boolean] = listed.map(_._2)
         def flip(id: String): Unit = act(list.switchOf(id).doClick(0))
         def switchEnabled(id: String): Boolean = onEdt(list.switchOf(id).isEnabled)
+        def removeEnabled(id: String): Option[Boolean] = onEdt(list.removeButtonOf(id).map(_.isEnabled))
         def hasRemoveButton(id: String): Boolean = onEdt(list.removeButtonOf(id).isDefined)
         def remove(id: String): Unit = act(list.removeButtonOf(id).get.doClick(0))
         def cardOf(id: String): Component = onEdt(list.cardFor(id))
@@ -131,7 +138,7 @@ object DeviceDialogs {
                                        () => Host.isAdmin(), _ => (), () => false,
                                        setScroll = (id, b) => {
                                            Context.ForTests.setDeviceScroll(id, b)
-                                           DeviceSettings.store()
+                                           Settings.store()
                                        }))
         run(d, tab)(test)
         onEdt(d.frame.dispose())
