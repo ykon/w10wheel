@@ -1146,7 +1146,7 @@ object Context {
         Remap.devicesChanged()
     }
 
-    // Whether the device of an ID is used for scrolling
+    // Whether W10Wheel is used with the device of an ID
     private def setDeviceScroll(id: String, b: Boolean): Unit = {
         val root = Settings.getDocument
         Settings.setScroll(root, id, b)
@@ -2267,8 +2267,8 @@ object Context {
     def showRemapping(): Unit =
         getDeviceDialog.show(Some(DeviceDialog.Tab.Remapping))
 
-    // Applied, or a device used for scrolling or not any more (stored at once): the trigger's status in
-    // the settings dialog (paused or not) is shown again
+    // Applied, or a device turned on or off (stored at once): the trigger's status in the settings dialog
+    // (paused or not) is shown again
     private def getDeviceDialog: DeviceDialog = {
         if (deviceDialog == null) {
             deviceDialog = new DeviceDialog(convLang, msg => Locale.convRemapTarget(getUILanguage, msg),

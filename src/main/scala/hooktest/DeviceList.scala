@@ -83,7 +83,7 @@ private[hooktest] object ShortLabel {
 }
 
 // The devices in the dialog of the devices (DeviceDialog), a card for each with the switch of whether it
-// is used for scrolling, as the cards of the settings dialog. As W10Wheel.NET's DeviceList.
+// is used with W10Wheel, as the cards of the settings dialog. As W10Wheel.NET's DeviceList.
 //
 // set: the ID of a row and its switch, as the user sets it; remove: the ID of a row whose button is
 // pressed. On the Swing thread.

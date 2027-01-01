@@ -913,7 +913,7 @@ object EventHandler {
     // While the devices are told apart (Devices.isFiltering), the moves of scroll mode and of the double
     // trigger's wait are held back in the hook (holdMove), suppressed: whose they are is known only at
     // the WM_INPUT of the next move, which comes after the hook. Decided then, all at once
-    // (judgeHeldMoves): those of a device used for scrolling do what move does, the others nothing. Not
+    // (judgeHeldMoves): those of a device turned on do what move does, the others nothing. Not
     // one by one: several moves can come as one WM_INPUT. Kept: whether there are some, their distances
     // from the start point (addDragMove), and the scroll mode or the wait they were in: they are dropped
     // once it has ended.
@@ -944,7 +944,7 @@ object EventHandler {
         }
     }
 
-    // scrolls: they are of a device used for scrolling
+    // scrolls: they are of a device turned on
     def judgeHeldMoves(scrolls: Boolean): Unit = {
         if (isMoveHeld) {
             val (x, y) = (heldX, heldY)

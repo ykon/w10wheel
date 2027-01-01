@@ -520,7 +520,8 @@ object Settings {
             .filter(d => known.add(d._1))
     }
 
-    // Whether a device is used for scrolling: true if it is not set, or not valid
+    // Whether W10Wheel is used with a device (its triggers and its mapping work): true if it is not set, or
+    // not valid
     def isScroll(device: JsonObject): Boolean = get(device, SCROLL).flatMap(tryBool).getOrElse(true)
 
     def getDeviceText(device: JsonObject, key: String): Option[String] = get(device, key).map(anyText)

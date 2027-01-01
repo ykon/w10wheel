@@ -8,22 +8,22 @@ package hooktest
 import com.sun.jna.platform.win32.WinDef.LRESULT
 import com.sun.jna.platform.win32.WinUser.{ MSLLHOOKSTRUCT => HookInfo }
 
-// The input of the devices not used for scrolling (DeviceSettings), told apart by Devices: it does not
-// reach the triggers. Their buttons and their moves pass, but in scroll mode and during the double
-// trigger's wait, where they are dropped: the cursor would move away from the start of the scroll. The
-// wheel always passes. Called by the mouse hook (Hook) and by RawInput, on the hook thread. As
-// W10Wheel.NET's DeviceFilter.
+// The input of the devices that W10Wheel is not used with (DeviceSettings), told apart by Devices: it
+// does not reach the triggers, and is not remapped (Remap.getTargetOf). Their buttons and their moves
+// pass, but in scroll mode and during the double trigger's wait, where they are dropped: the cursor would
+// move away from the start of the scroll. The wheel always passes. Called by the mouse hook (Hook) and by
+// RawInput, on the hook thread. As W10Wheel.NET's DeviceFilter.
 object DeviceFilter {
     private val ctx = Context
     private val logger = Logger.getLogger()
 
-    // What the hook does with a button: as without the devices, passed (remapped, not seen by the
-    // triggers), or dropped
+    // What the hook does with a button: as without the devices, passed (not seen by the triggers), or
+    // dropped
     enum Action {
         case Handle, Pass, Drop
     }
 
-    // Which device has each button pressed, on either side: one used for scrolling, or one that is not,
+    // Which device has each button pressed, on either side: one that W10Wheel is used with, or not,
     // whose down passed or was dropped. An up is that of its down, whatever has changed since: a dropped
     // down with its up passed would release a button not pressed in the application. Kept when the state
     // is initialized (Esc), forgotten with the presses of the hook (forgetPresses).
@@ -118,7 +118,7 @@ object DeviceFilter {
         }
     }
 
-    // Also with no device told apart any more, while a button of one that was not used is pressed
+    // Also with no device told apart any more, while a button of one turned off is pressed
     def actionOfButton(button: Int, isDown: Boolean, info: HookInfo, device: Long): Action = {
         def isPressedByOthers = ofOthers.exists(_ != NotPressed)
         if (isInjected(info))
@@ -191,8 +191,6 @@ object DeviceFilter {
                 EventHandler.forgetButton(button)
                 Windows.releaseButton(button)
             }
-            if (ofOthers(button) == Pressed(device))
-                Windows.releaseButton(button)
             if (ofOthers(button) == Pressed(device) || ofOthers(button) == Dropped(device))
                 ofOthers(button) = NotPressed
         }

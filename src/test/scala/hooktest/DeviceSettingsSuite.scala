@@ -21,7 +21,7 @@ class DeviceSettingsSuite extends munit.FunSuite {
     private def read(devices: String): Vector[DeviceSettings.Device] =
         DeviceSettings.read(JsonParser.parseString(s"""{ "version": 1, "devices": $devices }""").getAsJsonObject)
 
-    test("a device is used for scrolling unless its scroll is false") {
+    test("a device is turned on unless its scroll is false") {
         def isScroll(value: String): Boolean = {
             val devices = read(s"""[ { "id": "A", "scroll": $value } ]""")
             assertEquals(devices.length, 1)
@@ -39,7 +39,7 @@ class DeviceSettingsSuite extends munit.FunSuite {
             DeviceSettings.Device("C", false, Map.empty)))
     }
 
-    test("the devices not used for scrolling are found by their ID in any case") {
+    test("the devices turned off are found by their ID in any case") {
         reset(DataID.Middle, DataID.None)
         assert(!DeviceSettings.hasExcluded)
         setDevices(section(A), "scroll=false", section(B), "remap=none")

@@ -154,6 +154,6 @@ object SettingsFiles {
             Remap.devicesChanged()
         }
     }
-    // The devices not used for scrolling
+    // The devices turned off
     def setExcluded(ids: String*): Unit = setDevices(ids.flatMap(id => Seq(section(id), "scroll=false"))*)
 }

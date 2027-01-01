@@ -5,7 +5,7 @@ package hooktest
  * Licensed under the MIT License.
  */
 
-// The list of the devices used for scrolling in the dialog of the devices (DeviceDialog, DeviceList), that
+// The list of the devices turned on and off in the dialog of the devices (DeviceDialog, DeviceList), that
 // of the menu (Context). As W10Wheel.NET tests it (W10Wheel.Tests, DeviceListTests.fs), but for what is of
 // its windows.
 
@@ -436,7 +436,7 @@ class DeviceListSuite extends munit.FunSuite {
         } { d =>
             // On the page of the trigger in the settings dialog too
             withSettings(PAUSED) { isTold =>
-                // Not used for scrolling: the trigger does not take its button
+                // Turned off: its mapping does not work, it is not told as paused
                 assertEquals(d.listStatus, AT_ONCE)
                 assert(!isTold())
                 d.flip(MOUSE_ID)
@@ -454,6 +454,34 @@ class DeviceListSuite extends munit.FunSuite {
                 assert(!isTold())
                 assertEquals(storedDevices, own)
             }
+        }
+    }
+
+    test("with several mappings stopped, that of the device turned on last is told") {
+        def told(reason: String) = s"The mapping of a device is paused: $reason"
+        val CONFLICT = told("Middle Button conflicts with the trigger")
+        val NO_RIGHT = told("No Right button")
+        // The ball is stopped by the trigger, the mouse is turned off
+        withList {
+            both()
+            writeRemap("enabled=true")
+            writeDevices(section(BALL_ID), "remap=own", "left=Middle", "middle=Left",
+                         section(MOUSE_ID), "remap=own", "right=Left", "scroll=false")
+        } { d =>
+            def flip(id: String, expected: String)(using munit.Location): Unit = {
+                d.flip(id)
+                assertEquals(d.listStatus, expected)
+            }
+            assertEquals(d.listStatus, CONFLICT)
+            flip(MOUSE_ID, NO_RIGHT)
+            flip(BALL_ID, NO_RIGHT)
+            flip(BALL_ID, CONFLICT)
+            // The one turned on last does not hide the other once it is turned off
+            flip(BALL_ID, NO_RIGHT)
+            flip(MOUSE_ID, AT_ONCE)
+            flip(BALL_ID, CONFLICT)
+            flip(MOUSE_ID, NO_RIGHT)
+            flip(MOUSE_ID, CONFLICT)
         }
     }
 

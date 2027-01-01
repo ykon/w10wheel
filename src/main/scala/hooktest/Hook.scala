@@ -118,7 +118,7 @@ object Hook {
                     case Some((button, isDown)) =>
                         DeviceFilter.actionOfButton(button, isDown, info, device) match {
                             // Not recorded as a press (Windows.handlingButton): the button may be pressed
-                            // on a device used for scrolling
+                            // on a device turned on
                             case DeviceFilter.Action.Drop => new LRESULT(1)
                             case action =>
                                 Windows.handlingButton(button, isDown, info, device)

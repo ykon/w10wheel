@@ -214,12 +214,22 @@ class DeviceRemapSuite extends munit.FunSuite {
         is(Pass, up(Middle, 10, 10, 2050))
     }
 
-    test("a device not used for scrolling is remapped too") {
-        setup(DataID.Middle, List(section(MOUSE_ID), "scroll=false", "remap=own", "middle=X1"))
-        is(Suppress, downBy(MOUSE, Middle, 10, 10, 1000))
-        assert(!isScrolling)
-        is(Suppress, upBy(MOUSE, Middle, 10, 10, 1100))
-        assertSent(List((X1, true), (X1, false)))
+    test("a device turned off is not remapped, by its own mapping or the common one") {
+        def off(lines: String*) = List(section(MOUSE_ID), "scroll=false") ++ lines
+        for (lines <- List(off(), off("remap=own", "middle=X1", "x1=Middle"), off("remap=none"))) {
+            setup(DataID.Middle, lines)
+            for (button <- List(X1, Middle)) {
+                is(Pass, downBy(MOUSE, button, 10, 10, 1000))
+                assert(!isScrolling)
+                is(Pass, upBy(MOUSE, button, 10, 10, 1100))
+            }
+            assertSent(Nil)
+            // The others are
+            is(Suppress, downBy(BALL, X1, 10, 10, 1500))
+            is(Suppress, upBy(BALL, X1, 10, 10, 1600))
+            assertSent(List((Right, true), (Right, false)))
+        }
+        setup(DataID.Middle, off("remap=own", "middle=X1"))
         is(Suppress, downBy(BALL, Middle, 10, 10, 2000))
         assert(isScrolling)
         // Dropped, not remapped
@@ -228,6 +238,26 @@ class DeviceRemapSuite extends munit.FunSuite {
         is(Suppress, upBy(BALL, Middle, 10, 10, 2900))
         assert(!isScrolling)
         assertSent(Nil)
+    }
+
+    test("what a device holds is released when it is turned off, its mapping works again when it is turned on") {
+        for ((lines, button, target) <- List((Nil, X1, Right), (ballOwn, Middle, Right))) {
+            setup(DataID.LR, lines)
+            is(Suppress, downBy(BALL, button, 10, 10, 1000))
+            assertSent(List((target, true)))
+            Context.ForTests.setDeviceScroll(BALL_ID, false)
+            assertSent(List((target, false)))
+            is(Suppress, upBy(BALL, button, 10, 10, 1100))
+            assertSent(Nil)
+            // Pressed while it is off, released after: as it was pressed
+            is(Pass, downBy(BALL, button, 10, 10, 2000))
+            Context.ForTests.setDeviceScroll(BALL_ID, true)
+            is(Pass, upBy(BALL, button, 10, 10, 2100))
+            assertSent(Nil)
+            is(Suppress, downBy(BALL, button, 10, 10, 3000))
+            is(Suppress, upBy(BALL, button, 10, 10, 3100))
+            assertSent(List((target, true), (target, false)))
+        }
     }
 
     // The conflicts with the trigger
@@ -267,14 +297,13 @@ class DeviceRemapSuite extends munit.FunSuite {
         assertSent(List((Right, true), (Right, false)))
     }
 
-    test("the button of the trigger is left to a device not used for scrolling") {
+    test("the trigger does not stop the mapping of a device turned off, but when it is turned on") {
         setup(DataID.Middle, List(section(BALL_ID), "scroll=false", "remap=own", "left=Middle", "middle=Left"))
         assertEquals(stopped(BALL_ID), None)
-        is(Suppress, downBy(BALL, Middle, 10, 10, 1000))
-        assertSent(List((Left, true)))
-        // Used for scrolling again
+        is(Pass, downBy(BALL, Middle, 10, 10, 1000))
+        is(Pass, upBy(BALL, Middle, 10, 10, 1100))
+        assertSent(Nil)
         Context.ForTests.setDeviceScroll(BALL_ID, true)
-        assertSent(List((Left, false)))
         assertEquals(stopped(BALL_ID), Some(Remap.Stopped.ByTrigger(2)))
         Context.ForTests.setDeviceScroll(BALL_ID, false)
         assertEquals(stopped(BALL_ID), None)
@@ -315,7 +344,7 @@ class DeviceRemapSuite extends munit.FunSuite {
                        section("ID3"), "remap=own", "left=Right")) {
             assertEquals(stopped(BALL_ID), Some(Remap.Stopped.InvalidFile))
             assert(deviceMap(BALL_ID).hasInvalidValue)
-            assertEquals(stopped("ID3"), Some(Remap.Stopped.InvalidFile))
+            assertEquals(stopped("ID3"), Some(Remap.Stopped.NoButton("No Left button")))
             assert(!deviceMap("ID3").hasInvalidValue)
             // The choice not valid: as if not set
             assertEquals(Remap.getDevices.length, 2)
@@ -485,7 +514,7 @@ class DeviceRemapSuite extends munit.FunSuite {
         }
     }
 
-    test("a reload ends the wait of a double trigger, its device not used for scrolling any more") {
+    test("a reload ends the wait of a double trigger, its device turned off") {
         withReload(DataID.LR, Nil, Nil) {
             is(Suppress, downBy(BALL, Left, 10, 10, 1000))
             assert(waitTimerRunning)
@@ -534,6 +563,13 @@ class DeviceRemapSuite extends munit.FunSuite {
             Context.ForTests.setTrigger(DataID.Middle)
             check(true, common)(Some(BALL_ID) -> "Middle Button conflicts with the trigger")
             check(true, common, choose(BALL_ID, Remap.Choice.Off))()
+            // Nor one turned off, changed or not
+            Context.ForTests.setDeviceScroll(BALL_ID, false)
+            check(true, common)()
+            check(true, common, own(BALL_ID, 0 -> to(1)))()
+            ok(Remap(Remap.Config(true, common), Nil))
+            Context.ForTests.setDeviceScroll(BALL_ID, true)
+            assertEquals(stopped(BALL_ID), Some(Remap.Stopped.ByTrigger(2)))
         }
     }
 

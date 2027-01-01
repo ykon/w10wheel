@@ -9,9 +9,10 @@ import scala.collection.immutable.{ TreeMap, TreeSet }
 
 import com.google.gson.JsonObject
 
-// The settings of the devices (mice, trackballs...), common to all the profiles: which ones are not used
-// for scrolling, and their mappings (Remap). Those in use, made of the settings file (Settings.getDevices:
-// only the devices with some settings are in it).
+// The settings of the devices (mice, trackballs...), common to all the profiles: which ones are
+// turned off, W10Wheel not used with them (neither their triggers nor their mappings work), and their
+// mappings (Remap). Those in use, made of the settings file (Settings.getDevices: only the devices with
+// some settings are in it).
 object DeviceSettings {
     // remap: the texts of its mapping (Settings.DEVICE_REMAP_KEYS), only those that are set
     final case class Device(id: String, isScroll: Boolean, remap: Map[String, String])
@@ -32,8 +33,8 @@ object DeviceSettings {
         }
 
     // The settings in use: replaced whole, on the hook thread (HookThread), which reads them for each
-    // event; the Swing thread reads them too. The IDs of the devices not used for scrolling, kept with
-    // them.
+    // event; the Swing thread reads them too. The IDs of the devices that W10Wheel is not used
+    // with, kept with them.
     @volatile private var current: Vector[Device] = Vector.empty
     @volatile private var excluded: TreeSet[String] = idSet(Nil)
 
@@ -45,7 +46,7 @@ object DeviceSettings {
 
     def getDevices: Vector[Device] = current
 
-    // Whether some device is not used for scrolling, and whether that of an ID is not
+    // Whether there is a device that W10Wheel is not used with, and whether that of an ID is one
     def hasExcluded: Boolean = excluded.nonEmpty
     def isExcluded(id: String): Boolean = excluded.contains(id)
 }

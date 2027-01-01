@@ -26,6 +26,7 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
     private val OFF = Remap.Choice.Off
     private val ON = List("enabled=true")
     private val X1_RIGHT = List("enabled=true", "x1=Right")
+    private val TURNED_OFF = "Turned off in Target Devices"
     private val CONFLICT = "Middle Button conflicts with the trigger"
 
     test("the devices are listed after the common mapping, and the last one used is told while the dialog is shown") {
@@ -405,21 +406,106 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
         }
     }
 
-    test("a device not used for scrolling any more is shown at once") {
+    private def turn(d: Driver, isOn: Boolean): Unit = {
+        Context.ForTests.setDeviceScroll(BALL_ID, isOn)
+        d.pump()
+    }
+
+    test("a device turned off is told at once, its mapping only looked at") {
         withFiles(DataID.Middle, ON, List(section(BALL_ID), "remap=own", "left=Middle", "middle=Left")) {
             withDialog() { d =>
-                def scroll(b: Boolean): Unit = {
-                    Context.ForTests.setDeviceScroll(BALL_ID, b)
-                    d.pump()
-                }
                 d.select(BALL_ID)
                 assert(d.status.startsWith("Remapping is paused"), d.status)
-                scroll(false)
+                assert(d.areRowsEnabled)
+                turn(d, false)
+                def assertOff()(using munit.Location): Unit = {
+                    assertEquals(d.status, TURNED_OFF)
+                    assert(!d.isChoiceEnabled)
+                    assert(!d.isClearEnabled)
+                    assert(onEdt(d.d.ForTests.combosEnabled.forall(!_)))
+                }
+                assertOff()
+                // Its mapping is kept
+                assertEquals(d.choice, Some(OWN))
+                assertEquals(d.rows, Seq("Middle", "", "Left", "", ""))
+                // The others are changed
+                d.select(MOUSE_ID)
                 assertEquals(d.status, APPLY_TEXT)
-                scroll(true)
+                assert(d.isChoiceEnabled)
+                d.select(BALL_ID)
+                assertOff()
+                turn(d, true)
                 assert(d.status.startsWith("Remapping is paused"), d.status)
+                assert(d.isChoiceEnabled && d.areRowsEnabled)
+                turn(d, false)
+                Settings.store()
+                assertEquals(storedDevices, List(section(BALL_ID), "remap=own", "left=Middle", "middle=Left", "scroll=false"))
             }
         }
+    }
+
+    test("an error of a device turned off does not hold back the changes of the others") {
+        withFiles(DataID.LR, ON, Nil) {
+            withDialog() { d =>
+                d.select(BALL_ID)
+                d.choose(OWN)
+                d.set(left, to(right))
+                assertEquals(d.status, "No Left button")
+                assert(!d.applyEnabled)
+                turn(d, false)
+                assertEquals(d.status, TURNED_OFF)
+                assert(d.applyEnabled)
+                turn(d, true)
+                assertEquals(d.status, "No Left button")
+                assert(!d.applyEnabled)
+            }
+        }
+    }
+
+    test("why the mapping of a device turned on does not work is told on both tabs") {
+        val HINT = "Changes are applied and saved at once"
+        def check(common: List[String], lines: String*)(apply: Driver => Unit)(inList: String, inRemap: String)
+                 (using munit.Location): Unit =
+            withFiles(DataID.LR, common, section(BALL_ID) +: lines) {
+                withDialog() { d =>
+                    d.select(BALL_ID)
+                    turn(d, false)
+                    apply(d)
+                    assertEquals(d.status, TURNED_OFF)
+                    assertEquals(d.listStatus, HINT)
+                    turn(d, true)
+                    for (text <- Seq(inList, inRemap)) assertNotEquals(Locale.convLang(DataID.Japanese, text), text)
+                    assertEquals(d.status, inRemap)
+                    assertEquals(d.listStatus, inList)
+                    turn(d, false)
+                    assertEquals(d.listStatus, HINT)
+                }
+            }
+        // Applied while it is off
+        withFiles(DataID.LR, ON, Nil) {
+            withDialog() { d =>
+                d.select(BALL_ID)
+                d.choose(OWN)
+                d.set(left, to(right))
+                turn(d, false)
+                assert(d.apply())
+                turn(d, true)
+                assertEquals(d.listStatus, "The mapping of a device is paused: No Left button")
+                assertEquals(d.status, "Remapping is paused: No Left button")
+            }
+        }
+        for ((target, missing) <- Seq("left=Right" -> "No Left button", "right=Left" -> "No Right button"))
+            check(List("enabled=false"), "remap=own", target) { d =>
+                d.setEnabled(true)
+                assert(d.apply())
+            }(s"The mapping of a device is paused: $missing", s"Remapping is paused: $missing")
+        check(ON, "remap=own", "left=Disabled", "right=Disabled")(_ => ())(
+            "The mapping of a device is paused: No Left or Right button", "Remapping is paused: No Left or Right button")
+        check(ON, "remap=own", "right=Midle")(_ => ())(
+            "The mapping of a device is paused: The settings file contains invalid settings",
+            "The settings file contains invalid settings: this device is not remapped")
+        // Nothing is remapped
+        check(List("enabled=false"), "remap=own", "left=Right")(_ => ())(HINT, APPLY_TEXT)
     }
 
     test("the texts are changed with the language, the dialog as wide whatever is shown") {
@@ -512,7 +598,7 @@ class DeviceRemapDialogSuite extends munit.FunSuite {
                     d.flip(BALL_ID)
                     assertEquals(storedDevices, List(section(BALL_ID), "scroll=false"))
                     assert(d.isDirty)
-                    assertEquals(d.status, APPLY_TEXT)
+                    assertEquals(d.status, TURNED_OFF)
                 }
             }
         }

@@ -15,8 +15,8 @@ import win32ex.User32Ex._
 object RawInput {
     private val logger = Logger.getLogger()
 
-    // A WM_INPUT (its lParam and its time, as the time of the hook events): the move of a device used
-    // for scrolling (DeviceFilter.received) scrolls
+    // A WM_INPUT (its lParam and its time, as the time of the hook events): the move of a device turned
+    // on (DeviceFilter.received) scrolls
     def procInput(hRawInput: Long, time: Int): Unit =
         Host.readRawInput(hRawInput).foreach(m =>
             if (DeviceFilter.received(time, m) && !m.absolute)

@@ -17,15 +17,15 @@ import scala.collection.mutable
 import SettingsUI._
 
 // The dialog of what belongs to the devices (Swing), common to all the profiles, apart from the
-// settings dialog, as in W10Wheel.NET (DeviceForm): a tab for which of them scroll (set and stored at
-// once), and one for the remapping of their buttons, saved and applied only by Apply (Remap.apply);
-// closing with changes of it asks whether to apply them. Closing hides it: it is made once, and shown
-// again (show). On the Swing thread; its refresh methods can be called from any thread.
+// settings dialog, as in W10Wheel.NET (DeviceForm): a tab for which of them W10Wheel is used with (set
+// and stored at once), and one for the remapping of their buttons, saved and applied only by Apply
+// (Remap.apply); closing with changes of it asks whether to apply them. Closing hides it: it is made once,
+// and shown again (show). On the Swing thread; its refresh methods can be called from any thread.
 //
 // conv: the English texts converted to the current language; convTarget: the texts of the targets
 // (Locale.convRemapTarget); isAdmin: remapping works only as administrator (else the restart is
-// offered: restartAsAdmin, enabled while canRestart); setScroll: whether the device of an ID is used for
-// scrolling, set by the user; onApplied: after Apply (e.g. the trigger's paused status in the settings
+// offered: restartAsAdmin, enabled while canRestart); setScroll: whether W10Wheel is used with the
+// device of an ID, set by the user; onApplied: after Apply (e.g. the trigger's paused status in the settings
 // dialog); removeDevice: the settings of a device not connected removed by the user, whether they were
 // (asked first, over the dialog).
 final class DeviceDialog(conv: String => String, convTarget: String => String, isAdmin: () => Boolean,
@@ -83,6 +83,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
 
     private val NOT_SAVED = "The changes could not be saved to the settings file"
     private val INVALID_REMAPPING = "Invalid remapping in the settings file: remapping is disabled"
+    private val TURNED_OFF = "Turned off in Target Devices"
     // The last Apply could not be written, and there are changes left
     private var notSaved = false
     // The writes of the settings file then (Settings.getWrites)
@@ -96,7 +97,13 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     }
     private def isChangeable: Boolean = Settings.getLoadError.isEmpty
 
-    private val deviceList = new DeviceList(setScroll, removeRow)
+    // The device turned on last, since the dialog was opened: if its mapping is stopped, that is told first
+    private var turnedOn: Option[String] = None
+    private def turn(id: String, isOn: Boolean): Unit = {
+        if (isOn) turnedOn = Some(id)
+        setScroll(id, isOn)
+    }
+    private val deviceList = new DeviceList(turn, removeRow)
 
     private def withRefreshing(f: => Unit): Unit = {
         val before = refreshing
@@ -130,6 +137,9 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
         case None => draft.choice != Remap.Choice.Common
     })
     private def changedDevices: Vector[String] = drafts.keys.filter(isChanged).toVector
+
+    // The device shown is turned off on the first tab: its mapping does not work, and is only looked at
+    private def isShownOff: Boolean = selected.exists(DeviceSettings.isExcluded)
 
     private def shownChoice: Remap.Choice =
         selected.map(draftOf(_).choice).getOrElse(Remap.Choice.Common)
@@ -179,6 +189,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
             "No Right button",
             NOT_SAVED,
             INVALID_REMAPPING,
+            TURNED_OFF,
             "Available only as administrator") ++
             Remap.triggerButtons.flatMap(b => Seq(Remap.conflictMessage(b), Remap.pausedMessage(b)))
         val icon = statusRow.getFontMetrics(statusRow.getFont).getHeight + UIScale.scale(4)
@@ -225,15 +236,11 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
 
     // The state of the mapping shown, if it is as applied: why it does not work
     private def stoppedText: Option[String] = {
-        if (isEnabledDirty) None
+        if (isEnabledDirty || isShownOff) None
         else selected.filter(_ => shownChoice != Remap.Choice.Common) match {
             case Some(id) =>
                 if (isChanged(id)) None
-                else appliedOf(id).flatMap(_.stopped).map {
-                    case Remap.Stopped.ByTrigger(b) => Remap.pausedMessage(b)
-                    case Remap.Stopped.InvalidFile =>
-                        "The settings file contains invalid settings: this device is not remapped"
-                }
+                else appliedOf(id).flatMap(_.stopped).map(Remap.stoppedMessage)
             case None => if (isCommonDirty) None else Remap.getPausedMessage
         }
     }
@@ -257,7 +264,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
         // The devices can be chosen to look at their settings while they cannot be changed
         val canChange = isAdmin() && isChangeable
         enabledCheck.setEnabled(canChange)
-        val changeable = canChange && enabledCheck.isSelected
+        val changeable = canChange && enabledCheck.isSelected && !isShownOff
         mappingCombo.setEnabled(changeable)
         val editable = changeable && (selected.isEmpty || shownChoice == Remap.Choice.Own)
         combos.foreach(_.setEnabled(editable))
@@ -280,6 +287,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
                 else None)
         status = warning match {
             case Some((text, _)) => (NoteKind.Warning, text)
+            case None if isShownOff => (NoteKind.Info, conv(TURNED_OFF))
             case None => (NoteKind.Plain, conv("Click Apply to save and activate changes"))
         }
         setTip(statusRow, warning.flatMap(_._2))
@@ -292,8 +300,8 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
         val warning =
             if (!isChangeable) loadErrorText
             else if (Settings.getStoreError.isDefined) Some(NOT_SAVED)
-            // A device used for scrolling again: the trigger takes a button of its mapping
-            else if (isAdmin()) Remap.getDevicePausedMessage
+            // A device turned on again: its mapping does not work (e.g. the trigger takes a button of it)
+            else if (isAdmin()) Remap.getDeviceStoppedMessage(turnedOn)
             else None
         listStatus = warning match {
             case Some(text) => (NoteKind.Warning, conv(text))
@@ -450,6 +458,7 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
     private def setOpen(b: Boolean): Unit = {
         isOpen = b
         if (b) {
+            turnedOn = None
             DeviceNames.askAgain()
             Devices.setChanged(Some(() => SwingUtilities.invokeLater(() =>
                 if (isOpen && !later.isRunning) later.start())))
@@ -473,9 +482,9 @@ final class DeviceDialog(conv: String => String, convTarget: String => String, i
             frame.setTitle(s"${Context.PROGRAM_NAME} - ${conv("Device Settings")}")
             tabs.setTitleAt(Tab.Devices.ordinal, conv("Target Devices"))
             tabs.setTitleAt(Tab.Remapping.ordinal, conv("Remapping"))
-            headingLabel.setText(conv("Devices Used for Scrolling"))
+            headingLabel.setText(conv("Devices Used with W10Wheel"))
             explanationLabel.setText(
-                conv("Mice, trackballs and other pointing devices\nThe buttons of a device turned off are not triggers"))
+                conv("Mice, trackballs and other pointing devices\nTriggers and remapping do not work on a device turned off"))
             sameLabel.setText(conv("Devices of the same model are shown as one"))
             adminNote.setText(conv("Available only as administrator"))
             restartButton.setText(conv("Restart as administrator"))
